@@ -17,8 +17,12 @@ namespace R2MEGA::Core
         registers_.fill(0);
         vram_.clear();
         cram_.clear();
+        rgbPalette_.fill(0);
         vsram_.clear();
         pixels_.fill(0xff000000);
+        dithering_->samples.fill({});
+        dithering_->visibleSprites.fill({});
+        dithering_->outputPosition = {};
         spriteLine_.fill({});
         spriteCollision_ = false;
         spriteOverflow_ = false;
@@ -61,9 +65,19 @@ namespace R2MEGA::Core
             const auto x = (cycleInLine_ - 860) / cyclesPerDot;
             if (x < visibleWidth())
             {
+                auto &samples = dithering_->samples[line_];
+                auto &visibleSprites = dithering_->visibleSprites[line_];
                 if (x == 0)
+                {
                     prepareSpriteLine(line_);
-                pixels_[line_ * width + x] = renderPixel(x, line_);
+                    samples.fill(0);
+                    visibleSprites.reset();
+                }
+                const auto sample = renderSample(x, line_);
+                samples[x] = sample.background;
+                visibleSprites[x] = sample.spriteColor != 0;
+                pixels_[line_ * width + x] = sample.spriteColor ? paletteColor(sample.spriteColor)
+                                                                : sample.background | 0xff000000u;
             }
         }
         if (++cycleInLine_ != masterCyclesPerLine)
@@ -138,7 +152,9 @@ namespace R2MEGA::Core
         const unsigned verticalIndex = (registers_[11] & 4) ? 2 * (x >> 4) + plane : plane;
         const unsigned verticalScroll = vsram_.read(verticalIndex) & 0x3ff;
         const unsigned sourceX = (x - horizontalScroll) & (cellsWide * 8 - 1);
-        const unsigned sourceY = (y + verticalScroll) % (cellsHigh * 8);
+        const unsigned scrolledY = y + verticalScroll;
+        // As alturas de 32, 64 e 128 células permitem usar uma máscara para a rolagem.
+        const unsigned sourceY = cellsHigh == 96 ? scrolledY % (96 * 8) : scrolledY & (cellsHigh * 8 - 1);
         const unsigned cellX = sourceX >> 3;
         const unsigned cellY = sourceY >> 3;
         const unsigned base = plane == 0
@@ -264,37 +280,122 @@ namespace R2MEGA::Core
         }
     }
 
-    std::uint32_t VDP::renderPixel(unsigned x, unsigned y) const
+    VDP::RasterSample VDP::renderSample(unsigned x, unsigned y) const
     {
         if (!(registers_[1] & 0x40))
-            return backdropColor();
-        // A janela substitui o plano A inclusive nos pixels transparentes.
-        const auto a = windowVisible(x, y) ? windowPixel(x, y) : planePixel(0, x, y);
-        const auto b = planePixel(1, x, y);
+            return {backdropColor()};
         const auto sprite = spriteLine_[x];
-        // Ordem do modo 5: sprites altos, A alta, B alta, sprites baixos, A baixa e B baixa.
-        if (sprite.color && sprite.priority)
-            return paletteColor(sprite.color);
+        const std::uint8_t highSprite = sprite.priority ? sprite.color : 0;
+        // A janela substitui o plano A inclusive nos pixels transparentes.
+        const bool window = windowVisible(x, y);
+        const auto a = window ? windowPixel(x, y) : planePixel(0, x, y);
         if (a.color && a.priority)
-            return paletteColor(a.color);
+            return {window ? paletteColor(a.color) : backgroundSample(a, 0), highSprite};
+        const auto b = planePixel(1, x, y);
         if (b.color && b.priority)
-            return paletteColor(b.color);
-        if (sprite.color)
-            return paletteColor(sprite.color);
+            return {backgroundSample(b, 1), highSprite};
         if (a.color)
-            return paletteColor(a.color);
+            return {window ? paletteColor(a.color) : backgroundSample(a, 0), sprite.color};
         if (b.color)
-            return paletteColor(b.color);
-        return backdropColor();
+            return {backgroundSample(b, 1), sprite.color};
+        return {backdropColor(), sprite.color};
     }
 
-    std::uint32_t VDP::paletteColor(unsigned index) const
+    std::uint32_t VDP::backgroundSample(PlanePixel pixel, unsigned plane) const
     {
-        const auto color = cram_.read(index);
-        const auto red = ((color >> 1) & 7) * 36;
-        const auto green = ((color >> 5) & 7) * 36;
-        const auto blue = ((color >> 9) & 7) * 36;
-        return 0xff000000u | (red << 16) | (green << 8) | blue;
+        // Usa o byte alto para guardar plano e prioridade. Janela e backdrop ficam com $FF.
+        const auto source = 1u + plane + 2u * pixel.priority;
+        return rgbPalette_[pixel.color] | (source << 24);
+    }
+
+    const VDP::Pixels &VDP::filteredPixels() const
+    {
+        const auto visible = visibleWidth();
+        const std::array<std::uint64_t, 4> position{frame_, line_, cycleInLine_, visible};
+        auto &frame = *dithering_;
+        // Filtra apenas quadros solicitados para exibição e reaproveita o resultado durante a pausa.
+        if (frame.outputPosition != position)
+        {
+            frame.hasBlendedPixels = false;
+            for (unsigned line = 1; line < height; ++line)
+                blendBackgroundDithering(line, visible);
+            frame.outputPosition = position;
+        }
+        return frame.hasBlendedPixels ? frame.output : pixels_;
+    }
+
+    void VDP::blendBackgroundDithering(unsigned line, unsigned visible) const
+    {
+        const unsigned top = line - 1;
+        auto &frame = *dithering_;
+        const auto &samples = frame.samples;
+        const auto &row0 = samples[top];
+        const auto &row1 = samples[line];
+        for (unsigned x = 0; x + 3 < visible;)
+        {
+            const auto first = row0[x];
+            const auto second = row0[x + 1];
+            const auto source = first >> 24;
+            if (source == 0 || source == 0xff || source != (second >> 24) || first == second ||
+                row0[x + 2] != first || row0[x + 3] != second || row1[x] != second ||
+                row1[x + 1] != first || row1[x + 2] != second || row1[x + 3] != first)
+            {
+                ++x;
+                continue;
+            }
+
+            unsigned end = x + 4;
+            while (end < visible && row0[end] == row0[end - 2] && row1[end] == row1[end - 2])
+                ++end;
+            // Média RGB por canal. A máscara impede que o deslocamento misture canais vizinhos.
+            const auto rgb = (first & second & 0x00ffffffu) + (((first ^ second) & 0x00fefefeu) >> 1);
+            const auto paint = [this, &frame, rgb](unsigned y, unsigned start, unsigned stop)
+            {
+                if (!frame.hasBlendedPixels)
+                {
+                    frame.output = pixels_;
+                    frame.hasBlendedPixels = true;
+                }
+                const auto color = 0xff000000u | rgb;
+                auto *output = frame.output.data() + y * width;
+                const auto &sprites = frame.visibleSprites[y];
+                if (sprites.none())
+                {
+                    std::fill(output + start, output + stop, color);
+                    return;
+                }
+                // O xadrez é detectado no fundo. Só os pixels visíveis dos sprites cobrem a mistura.
+                for (unsigned column = start; column < stop; ++column)
+                    if (!sprites[column])
+                        output[column] = color;
+            };
+
+            // Duas linhas precisam repetir o xadrez por pelo menos seis colunas.
+            const bool wide = end - x >= 6;
+            if (wide)
+            {
+                paint(top, x, end);
+                paint(line, x, end);
+            }
+
+            // As duas linhas anteriores ainda podem completar um xadrez de 4×4.
+            if (top >= 2)
+            {
+                const auto &previous0 = samples[top - 2];
+                const auto &previous1 = samples[top - 1];
+                const unsigned last = wide ? top - 1 : line;
+                for (unsigned column = x; column < end; ++column)
+                {
+                    const unsigned start = column;
+                    while (column < end && previous0[column] == row0[column] && previous1[column] == row1[column])
+                        ++column;
+                    if (column - start >= 4)
+                        for (unsigned y = top - 2; y <= last; ++y)
+                            paint(y, start, column);
+                }
+            }
+            x = end;
+        }
     }
 
     std::uint32_t VDP::backdropColor() const
@@ -382,8 +483,15 @@ namespace R2MEGA::Core
             break;
         }
         case 3:
-            cram_.write((address >> 1) & 0x3f, value & 0x0eee);
+        {
+            const auto index = (address >> 1) & 0x3f;
+            cram_.write(index, value & 0x0eee);
+            const auto red = ((value >> 1) & 7) * 36u;
+            const auto green = ((value >> 5) & 7) * 36u;
+            const auto blue = ((value >> 9) & 7) * 36u;
+            rgbPalette_[index] = (red << 16) | (green << 8) | blue;
             break;
+        }
         case 5:
         {
             const unsigned index = (address & 0x7e) >> 1;

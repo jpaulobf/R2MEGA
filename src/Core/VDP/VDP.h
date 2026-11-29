@@ -2,7 +2,9 @@
 
 #include <cstdint>
 #include <array>
+#include <bitset>
 #include <functional>
+#include <memory>
 #include "Core/Memory/VRAM.h"
 #include "Core/Memory/CRAM.h"
 #include "Core/Memory/VSRAM.h"
@@ -64,13 +66,20 @@ namespace R2MEGA::Core
         static constexpr unsigned width = 320;
         static constexpr unsigned height = visibleLines;
         unsigned visibleWidth() const { return (registers_[12] & 1) ? width : h32Width; }
-        const std::array<std::uint32_t, width * height> &pixels() const { return pixels_; }
+        using Pixels = std::array<std::uint32_t, width * height>;
+        const Pixels &pixels() const { return pixels_; }
+        const Pixels &filteredPixels() const;
 
     private:
         struct PlanePixel
         {
             std::uint8_t color = 0;
             bool priority = false;
+        };
+        struct RasterSample
+        {
+            std::uint32_t background;
+            std::uint8_t spriteColor = 0;
         };
         enum class DmaMode
         {
@@ -83,8 +92,10 @@ namespace R2MEGA::Core
         bool windowVisible(unsigned x, unsigned y) const;
         void prepareSpriteLine(unsigned y);
         std::uint16_t vramWord(unsigned address) const;
-        std::uint32_t renderPixel(unsigned x, unsigned y) const;
-        std::uint32_t paletteColor(unsigned index) const;
+        RasterSample renderSample(unsigned x, unsigned y) const;
+        std::uint32_t backgroundSample(PlanePixel pixel, unsigned plane) const;
+        void blendBackgroundDithering(unsigned line, unsigned visible) const;
+        std::uint32_t paletteColor(unsigned index) const { return 0xff000000u | rgbPalette_[index]; }
         std::uint32_t backdropColor() const;
         void startDma(DmaMode mode);
         bool externalAccessSlot();
@@ -105,8 +116,18 @@ namespace R2MEGA::Core
         std::array<std::uint8_t, 24> registers_{};
         VRAM vram_;
         CRAM cram_;
+        std::array<std::uint32_t, CRAM::size()> rgbPalette_{};
         VSRAM vsram_;
-        std::array<std::uint32_t, width * height> pixels_{};
+        Pixels pixels_{};
+        struct DitheringFrame
+        {
+            std::array<std::array<std::uint32_t, width>, height> samples{};
+            std::array<std::bitset<width>, height> visibleSprites{};
+            Pixels output{};
+            std::array<std::uint64_t, 4> outputPosition{};
+            bool hasBlendedPixels = false;
+        };
+        std::unique_ptr<DitheringFrame> dithering_ = std::make_unique<DitheringFrame>();
         std::array<PlanePixel, width> spriteLine_{};
         bool spriteCollision_ = false;
         bool spriteOverflow_ = false;
