@@ -68,6 +68,7 @@ namespace R2MEGA::Systems
             Input input;
             bool running = false;
             bool paused = false;
+            bool ditheringFilter = false;
             bool resetTiming = true;
             using Clock = FrameCounter::Clock;
             FrameCounter frameCounter;
@@ -160,6 +161,8 @@ namespace R2MEGA::Systems
                 if (board)
                     board->setAudioSettings(audioSettings);
             };
+            emulationCallbacks.setDitheringFilter = [&ditheringFilter](bool enabled)
+            { ditheringFilter = enabled; };
             const auto openRom = [&](const std::filesystem::path &path)
             {
                 auto cartridge = Core::Cartridge::load(path);
@@ -172,8 +175,12 @@ namespace R2MEGA::Systems
                 resetSession();
                 return name;
             };
-            Window::Window window(openRom, [&board]() -> const std::uint32_t *
-                                  { return board ? board->vdp().pixels().data() : nullptr; }, [&running]()
+            Window::Window window(openRom, [&board, &ditheringFilter]() -> const std::uint32_t *
+                                  {
+                if (!board)
+                    return nullptr;
+                const auto &vdp = board->vdp();
+                return (ditheringFilter ? vdp.filteredPixels() : vdp.pixels()).data(); }, [&running]()
                                   { return running; }, [&board, &paused, &lastError, &lastBusAccess, &firstCpuException]()
                                   {
                 Window::Window::VideoStatus status;
