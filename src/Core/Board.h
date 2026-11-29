@@ -12,7 +12,7 @@
 #include "Core/Memory/AudioRAM.h"
 #include "Core/VDP/VDP.h"
 #include "Core/Scheduler/Scheduler.h"
-#include<array>
+#include <array>
 #include <functional>
 #include <vector>
 
@@ -46,6 +46,7 @@ namespace R2MEGA::Core
 
         // Entrega e consome o PCM estéreo intercalado produzido desde a última chamada.
         void takeAudio(std::vector<float> &samples);
+        void setAudioSettings(const Common::AudioSettings &settings);
 
         // Atualiza os botões lógicos das duas portas antes da leitura pela ROM.
         void setControllerButtons(unsigned player, std::uint16_t buttons) { controllers_.setButtons(player, buttons); }
@@ -83,6 +84,7 @@ namespace R2MEGA::Core
         void clockZ80() override;
         void sampleAudio();
         bool z80BusGranted() const;
+        bool z80BusUnavailable(std::uint32_t address) const;
         void setZ80BusRequest(bool requested);
         void setZ80Reset(bool asserted);
         void writeZ80BankBit(std::uint8_t value);
@@ -106,6 +108,7 @@ namespace R2MEGA::Core
         std::uint64_t nextM68KBusDelay_ = 0;
         unsigned m68kBusWait_ = 0;
         std::vector<float> audioSamples_;
+        double masterAudioGain_ = 1.0;
         unsigned audioPhase_ = 0;
         std::array<std::int64_t, AudioChannels> audioArea_{};
         std::array<double, AudioChannels> audioPreviousInput_{}, audioPreviousOutput_{};

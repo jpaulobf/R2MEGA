@@ -170,8 +170,15 @@ namespace R2MEGA::Core
             audioPreviousInput_[channel] = input;
             audioPreviousOutput_[channel] = output;
             if (accept)
-                audioSamples_.push_back(static_cast<float>(std::clamp(output, -1.0, 1.0)));
+                audioSamples_.push_back(static_cast<float>(std::clamp(output, -1.0, 1.0) * masterAudioGain_));
         }
+    }
+
+    void Board::setAudioSettings(const Common::AudioSettings &settings)
+    {
+        masterAudioGain_ = settings.master.effectiveVolume() / 100.0;
+        sn76489_.setAudioControls(settings.psg);
+        ym2612_.setAudioControls(settings.fm, settings.dac);
     }
 
     void Board::takeAudio(std::vector<float> &samples)
@@ -183,6 +190,10 @@ namespace R2MEGA::Core
     {
         return z80ResetAsserted_ ||
                (z80BusRequested_ && (z80_.pins().signals & Z80Pins::BusAck));
+    }
+    bool Board::z80BusUnavailable(std::uint32_t address) const
+    {
+        return address >= 0xa00000 && address <= 0xa0ffff && !z80BusGranted();
     }
     void Board::setZ80BusRequest(bool requested)
     {
@@ -206,22 +217,20 @@ namespace R2MEGA::Core
     }
     std::uint8_t Board::readByte(std::uint32_t address)
     {
+        // Sem o barramento do Z80, a leitura vê o pré-fetch do 68000 (open bus).
+        if (z80BusUnavailable(address))
+        {
+            const auto word = cpu_.state().prefetch[1];
+            return (address & 1) ? std::uint8_t(word) : std::uint8_t(word >> 8);
+        }
         if (address <= Cartridge::windowEnd)
             return cartridge_.readByte(address);
         if (address >= 0xa10000 && address <= 0xa1001f)
             return controllers_.readByte(address - 0xa10000);
         if (address >= 0xa00000 && address <= 0xa03fff)
-        {
-            if (!z80BusGranted())
-                throw std::logic_error("Barramento do Z80 ainda não concedido ao 68000");
             return audioRam_.read(address & 0x1fff);
-        }
         if (address >= 0xa04000 && address < 0xa06000)
-        {
-            if (!z80BusGranted())
-                throw std::logic_error("Barramento do Z80 ainda não concedido ao 68000");
             return ym2612_.readPort(address & 3);
-        }
         if (address == 0xa11100)
             return z80BusGranted() ? 0 : 1;
         if (address == 0xa11101)
@@ -246,6 +255,8 @@ namespace R2MEGA::Core
     {
         if (address & 1)
             throw std::invalid_argument("Unaligned 68000 word read");
+        if (z80BusUnavailable(address))
+            return cpu_.state().prefetch[1];
         if (address >= 0xa00000 && address < 0xa06000)
         {
             const auto value = readByte(address);
@@ -274,6 +285,8 @@ namespace R2MEGA::Core
 
     void Board::writeByte(std::uint32_t address, std::uint8_t value)
     {
+        if (z80BusUnavailable(address))
+            return;
         if (address <= Cartridge::windowEnd)
         {
             cartridge_.writeByte(address, value);
@@ -293,15 +306,11 @@ namespace R2MEGA::Core
         }
         if (address >= 0xa04000 && address < 0xa06000)
         {
-            if (!z80BusGranted())
-                throw std::logic_error("Barramento do Z80 ainda não concedido ao 68000");
             ym2612_.writePort(address & 3, value);
             return;
         }
         if (address >= 0xa06000 && address <= 0xa060ff && !(address & 1))
         {
-            if (!z80BusGranted())
-                throw std::logic_error("Barramento do Z80 ainda não concedido ao 68000");
             writeZ80BankBit(value);
             return;
         }
@@ -313,8 +322,6 @@ namespace R2MEGA::Core
         }
         if (address >= 0xa00000 && address <= 0xa03fff)
         {
-            if (!z80BusGranted())
-                throw std::logic_error("Barramento do Z80 ainda não concedido ao 68000");
             audioRam_.write(address & 0x1fff, value);
             return;
         }
@@ -347,6 +354,8 @@ namespace R2MEGA::Core
     {
         if (address & 1)
             throw std::invalid_argument("Unaligned 68000 word write");
+        if (z80BusUnavailable(address))
+            return;
         if (address == Cartridge::saveControlAddress - 1)
         {
             writeByte(Cartridge::saveControlAddress, std::uint8_t(value));
@@ -432,6 +441,8 @@ namespace R2MEGA::Core
             return audioRam_.read(address & 0x1fff);
         if (address >= 0x4000 && address < 0x6000)
             return ym2612_.readPort(address & 3);
+        if (address >= 0x6100 && address < 0x7f00)
+            return 0xff; // Faixa sem dispositivo conectado no barramento do Z80.
         if (address >= 0x8000)
         {
             const auto mapped = (std::uint32_t(z80Bank_) << 15) | (address & 0x7fff);
@@ -454,6 +465,8 @@ namespace R2MEGA::Core
             writeZ80BankBit(value);
             return;
         }
+        if (address >= 0x6100 && address < 0x7f00)
+            return;
         if (address >= 0x8000)
         {
             const auto mapped = (std::uint32_t(z80Bank_) << 15) | (address & 0x7fff);
@@ -465,6 +478,11 @@ namespace R2MEGA::Core
             if (mapped >= 0xe00000)
             {
                 workRam_.write(mapped & 0xffff, value);
+                return;
+            }
+            if (mapped >= 0xc00010 && mapped <= 0xc00017)
+            {
+                writeByte(mapped, value);
                 return;
             }
             notImplemented();
