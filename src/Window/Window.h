@@ -1,4 +1,5 @@
 #pragma once
+#include "Common/AudioSettings.h"
 #include <memory>
 #include <filesystem>
 #include <functional>
@@ -70,6 +71,8 @@ namespace R2MEGA::Window
             std::function<bool()> hasRom;
             std::function<void()> reset;
             std::function<void()> unload;
+            std::function<Common::AudioSettings()> audioSettings;
+            std::function<void(const Common::AudioSettings &)> setAudioSettings;
         };
 
         explicit Window(OpenHandler openHandler = {}, VideoProvider videoProvider = {}, RunningProvider runningProvider = {},

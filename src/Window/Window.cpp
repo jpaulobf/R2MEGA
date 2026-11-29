@@ -290,6 +290,40 @@ namespace R2MEGA::Window
                 ImGui::MenuItem("Integer Scaling", nullptr, &s.integerScaling);
                 ImGui::EndMenu();
             }
+            if (ImGui::BeginMenu("Audio", s.emulationCallbacks.audioSettings && s.emulationCallbacks.setAudioSettings))
+            {
+                auto settings = s.emulationCallbacks.audioSettings();
+                bool changed = false;
+                const auto drawControl = [&changed](const char *label, Common::AudioControl &control)
+                {
+                    ImGui::PushID(label);
+                    ImGui::SeparatorText(label);
+                    changed |= ImGui::Checkbox("Mute", &control.muted);
+                    ImGui::SameLine();
+                    ImGui::SetNextItemWidth(160.0f);
+                    changed |= ImGui::SliderInt("Volume", &control.volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::PopID();
+                };
+                drawControl("Master", settings.master);
+                if (ImGui::BeginMenu("PSG (SN76489)"))
+                {
+                    constexpr const char *labels[] = {"Tone 1", "Tone 2", "Tone 3", "Noise"};
+                    for (unsigned channel = 0; channel < settings.psg.size(); ++channel)
+                        drawControl(labels[channel], settings.psg[channel]);
+                    ImGui::EndMenu();
+                }
+                if (ImGui::BeginMenu("YM2612"))
+                {
+                    constexpr const char *labels[] = {"FM 1", "FM 2", "FM 3", "FM 4", "FM 5", "FM 6"};
+                    for (unsigned channel = 0; channel < settings.fm.size(); ++channel)
+                        drawControl(labels[channel], settings.fm[channel]);
+                    drawControl("DAC", settings.dac);
+                    ImGui::EndMenu();
+                }
+                if (changed)
+                    s.emulationCallbacks.setAudioSettings(settings);
+                ImGui::EndMenu();
+            }
             if (ImGui::BeginMenu("Input"))
             {
                 if (ImGui::BeginMenu("Player Controller", s.inputCallbacks.playerUsesJoystick && s.inputCallbacks.setPlayerJoystick))
