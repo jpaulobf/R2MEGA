@@ -39,12 +39,33 @@ namespace
         window.render();
     }
 
+    void testDitheringMenu()
+    {
+        using R2MEGA::Window::Window;
+        bool selected = false, presented = false;
+        Window::EmulationCallbacks emulation;
+        emulation.setDitheringFilter = [&](bool enabled)
+        { selected = enabled; };
+        Window window({}, [&]() -> const std::uint32_t *
+                      { presented = selected; return nullptr; }, {}, {}, {}, std::move(emulation));
+        window.open();
+        window.processEvents();
+        window.render();
+        require(!presented, "The dithering filter must start disabled");
+        activateMenu(window, "Smooth Dithering", "Display");
+        require(presented, "Enabling the filter must affect the current presentation");
+        activateMenu(window, "Smooth Dithering", "Display");
+        require(!presented, "Disabling the filter must restore the original picture immediately");
+    }
+
     void testAudioMenu()
     {
         R2MEGA::Common::AudioSettings settings;
         R2MEGA::Window::Window::EmulationCallbacks emulation;
-        emulation.audioSettings = [&]() { return settings; };
-        emulation.setAudioSettings = [&](const auto &next) { settings = next; };
+        emulation.audioSettings = [&]()
+        { return settings; };
+        emulation.setAudioSettings = [&](const auto &next)
+        { settings = next; };
         R2MEGA::Window::Window window({}, {}, {}, {}, {}, std::move(emulation));
         window.open();
         window.processEvents();
@@ -626,6 +647,7 @@ int main()
         testPauseShortcut();
         testAbout();
         testAudioMenu();
+        testDitheringMenu();
         testRomSelection();
         testVideoOutput();
         testIntegerScaling();

@@ -45,9 +45,112 @@ static void clockFrame(VDP &vdp)
         vdp.clock();
 }
 
+static void testBackgroundDithering()
+{
+    VDP vdp;
+    vdp.reset();
+    setRegister(vdp, 1, 0x40);
+    setRegister(vdp, 2, 0x30); // Plano A em $C000.
+    setRegister(vdp, 3, 0x2c); // Janela em $B000.
+    setRegister(vdp, 4, 7);    // Plano B em $E000.
+    setRegister(vdp, 5, 0x68); // Sprites em $D000.
+    setRegister(vdp, 13, 0x3c);
+    setRegister(vdp, 15, 2);
+    setRegister(vdp, 17, 0x83); // Janela a partir de x=48.
+    writeCram(vdp, 1, 0x0002);
+    writeCram(vdp, 2, 0x0e06);
+    writeCram(vdp, 3, 0x00e0);
+    for (unsigned row = 0; row < 8; ++row)
+        for (unsigned word = 0; word < 2; ++word)
+        {
+            writeVram(vdp, 32 + row * 4 + word * 2, (row & 1) ? 0x2121 : 0x1212);
+            writeVram(vdp, 64 + row * 4 + word * 2, (row & 1) ? 0x0101 : 0x1010);
+            writeVram(vdp, 96 + row * 4 + word * 2, 0x3333);
+        }
+    writeVram(vdp, 130, 0x1200);
+    writeVram(vdp, 134, 0x2100);
+    for (unsigned row = 0; row < 4; ++row)
+    {
+        const auto checker = (row & 1) ? 0x2121 : 0x1212;
+        if (row < 3)
+        {
+            writeVram(vdp, 160 + row * 4, checker);
+            writeVram(vdp, 162 + row * 4, checker);
+        }
+        if (row < 2)
+        {
+            writeVram(vdp, 192 + row * 4, checker);
+            writeVram(vdp, 194 + row * 4, checker & 0xf000);
+            writeVram(vdp, 256 + row * 4, checker);
+            writeVram(vdp, 258 + row * 4, checker & 0xff00);
+        }
+        writeVram(vdp, 224 + row * 4, checker);
+    }
+    writeVram(vdp, 0xe000, 1);
+    writeVram(vdp, 0xe002, 1);
+    writeVram(vdp, 0xe004, 4); // Xadrez isolado de 2×2.
+    writeVram(vdp, 0xe006, 3);
+    writeVram(vdp, 0xe00e, 5); // 8×3.
+    writeVram(vdp, 0xe012, 6); // 5×2.
+    writeVram(vdp, 0xe016, 7); // 4×4.
+    writeVram(vdp, 0xe01a, 8); // 6×2.
+    writeVram(vdp, 0xc006, 2); // Xadrez transparente sobre o verde de B.
+    writeVram(vdp, 0xf002, 1); // Desloca B um pixel para testar xadrez fora da grade.
+    writeVram(vdp, 0xd000, 128);
+    writeVram(vdp, 0xd002, 1);
+    writeVram(vdp, 0xd004, 1);
+    writeVram(vdp, 0xd006, 168); // Sprite quadriculado em x=40.
+    writeVram(vdp, 0xd008, 128);
+    writeVram(vdp, 0xd00c, 0x8009);
+    writeVram(vdp, 0xd00e, 237); // Sprite alto sobre o xadrez 6×2, começando em x=109.
+    writeVram(vdp, 288, 0x1033); // A cor em x=109 coincide com a cor do fundo.
+    writeVram(vdp, 292, 0x3033); // O pixel transparente em x=110 revela o fundo.
+    writeVram(vdp, 0xb00c, 1);   // Janela quadriculada em x=48.
+
+    clockFrame(vdp);
+    constexpr auto first = 0xff240000u, second = 0xff6c00fcu;
+    require(vdp.pixels()[1] == first && vdp.pixels()[2] == second);
+    const auto &filtered = vdp.filteredPixels();
+    const auto pixel = [&filtered](unsigned x, unsigned y)
+    { return filtered[y * VDP::width + x]; };
+    require(pixel(0, 0) == 0xff000000);
+    for (unsigned y = 0; y < 8; ++y)
+        for (unsigned x = 1; x <= 16; ++x)
+            require(pixel(x, y) == 0xff48007e);
+    require(pixel(21, 0) == first && pixel(22, 0) == second);
+    require(pixel(26, 0) == first && pixel(27, 0) == 0xff00fc00);
+    require(pixel(26, 1) == 0xff00fc00 && pixel(27, 1) == first);
+    require(pixel(40, 0) == first && pixel(41, 0) == second);
+    require(pixel(48, 0) == first && pixel(49, 0) == second);
+    for (unsigned y = 0; y < 3; ++y)
+        for (unsigned x = 57; x <= 64; ++x)
+            require(pixel(x, y) == 0xff48007e);
+    require(pixel(57, 3) == 0xff000000);
+    require(pixel(73, 0) == first && pixel(74, 0) == second);
+    require(pixel(89, 0) == 0xff48007e && pixel(92, 3) == 0xff48007e);
+    for (unsigned y = 0; y < 2; ++y)
+        for (unsigned x = 105; x <= 108; ++x)
+            require(pixel(x, y) == 0xff48007e);
+    require(pixel(109, 0) == first && pixel(109, 1) == 0xff00fc00);
+    require(pixel(110, 0) == 0xff48007e && pixel(110, 1) == 0xff48007e);
+    require(pixel(111, 0) == 0xff00fc00 && pixel(105, 2) == 0xff000000);
+    require(vdp.pixels()[1] == first && vdp.pixels()[2] == second); // Alternar na pausa recupera o quadro original.
+    writeVram(vdp, 0xe01a, 0x8008);                                 // Plano B alto cobre o sprite baixo.
+    writeVram(vdp, 0xd00c, 9);
+    clockFrame(vdp);
+    require(vdp.pixels()[VDP::width + 109] == second);
+    require(vdp.filteredPixels()[VDP::width + 109] == 0xff48007e);
+    writeCram(vdp, 1, 0x000e);
+    clockFrame(vdp);
+    require(vdp.filteredPixels()[1] == 0xffb4007e);
+    vdp.reset();
+    require(vdp.filteredPixels()[1] == 0xff000000);
+}
+
 int main(int argc, char **argv)
 {
     require(argc == 2);
+    testBackgroundDithering();
     VDP vdp;
     vdp.reset();
     setRegister(vdp, 1, 0x40); // Exibição ativa.
