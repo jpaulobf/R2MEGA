@@ -64,6 +64,7 @@ namespace R2MEGA::Systems
         try
         {
             std::unique_ptr<Core::Board> board;
+            Common::AudioSettings audioSettings;
             Input input;
             bool running = false;
             bool paused = false;
@@ -151,6 +152,14 @@ namespace R2MEGA::Systems
                 board.reset();
                 resetSession();
             };
+            emulationCallbacks.audioSettings = [&audioSettings]()
+            { return audioSettings; };
+            emulationCallbacks.setAudioSettings = [&](const Common::AudioSettings &settings)
+            {
+                audioSettings = settings;
+                if (board)
+                    board->setAudioSettings(audioSettings);
+            };
             const auto openRom = [&](const std::filesystem::path &path)
             {
                 auto cartridge = Core::Cartridge::load(path);
@@ -158,6 +167,7 @@ namespace R2MEGA::Systems
                 auto next = std::make_unique<Core::Board>();
                 reportLoadedCartridge(cartridge);
                 next->insertCartridge(std::move(cartridge));
+                next->setAudioSettings(audioSettings);
                 board = std::move(next);
                 resetSession();
                 return name;
