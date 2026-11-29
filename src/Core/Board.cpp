@@ -292,13 +292,8 @@ namespace R2MEGA::Core
             cartridge_.writeByte(address, value);
             return;
         }
-        if (address == Cartridge::saveControlAddress)
-        {
-            cartridge_.writeSaveControl(value);
+        if (cartridge_.writeControl(address, value))
             return;
-        }
-        if (address == Cartridge::saveControlAddress - 1)
-            return; // O registrador usa somente o byte baixo.
         if (address >= 0xc00000 && address <= 0xc00003)
         {
             vdp_.writeData(vdpDataByte(value));
@@ -356,11 +351,8 @@ namespace R2MEGA::Core
             throw std::invalid_argument("Unaligned 68000 word write");
         if (z80BusUnavailable(address))
             return;
-        if (address == Cartridge::saveControlAddress - 1)
-        {
-            writeByte(Cartridge::saveControlAddress, std::uint8_t(value));
+        if (cartridge_.writeControl(address + 1, std::uint8_t(value)))
             return;
-        }
         if (address <= Cartridge::windowEnd)
         {
             cartridge_.writeByte(address, std::uint8_t(value >> 8));
@@ -475,6 +467,8 @@ namespace R2MEGA::Core
                 cartridge_.writeByte(mapped, value);
                 return;
             }
+            if (cartridge_.writeControl(mapped, value))
+                return;
             if (mapped >= 0xe00000)
             {
                 workRam_.write(mapped & 0xffff, value);

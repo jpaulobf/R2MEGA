@@ -11,15 +11,22 @@
 #include <cstdio>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace R2MEGA::Window
 {
     struct Window::Impl
     {
         static constexpr char applicationTitle[] = "R2MEGA v." R2_APP_VERSION;
+        static constexpr unsigned frameStride = 320, frameHeight = 224;
         SDL_Window *window = nullptr;
         SDL_Renderer *renderer = nullptr;
         SDL_Texture *videoTexture = nullptr;
+        unsigned textureWidth = 0;
+        unsigned windowVideoWidth = 0;
+        unsigned pendingWindowScale = 0;
+        float displayedWindowScale = 3;
+        std::vector<std::uint32_t> scanlinePixels;
         bool sdlReady = false, contextReady = false, platformReady = false, rendererReady = false;
         bool running = true;
         bool aboutOpen = false;
@@ -38,6 +45,8 @@ namespace R2MEGA::Window
         bool vsyncEnabled = true, fastForwardEnabled = true;
         bool integerScaling = true;
         bool ditheringFilter = false;
+        bool bilinearFilterEnabled = false, scanlinesEnabled = false;
+        unsigned scanlineLevel = 5;
         bool vsyncActive = false;
         std::uint64_t refreshPeriod = 0;
         explicit Impl(OpenHandler handler, VideoProvider video,
@@ -54,6 +63,104 @@ namespace R2MEGA::Window
         bool hasRom() const
         {
             return emulationCallbacks.hasRom && emulationCallbacks.hasRom();
+        }
+
+        float videoScale(float scale) const
+        {
+            return integerScaling && scale >= 1 ? std::floor(scale) : scale;
+        }
+
+        bool windowed() const
+        {
+            return !(SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED));
+        }
+
+        void centerWindow()
+        {
+            if (windowed())
+            {
+                const auto center = SDL_WINDOWPOS_CENTERED_DISPLAY(SDL_GetDisplayForWindow(window));
+                SDL_SetWindowPosition(window, center, center);
+            }
+        }
+
+        void requestWindowScale(unsigned scale)
+        {
+            pendingWindowScale = scale;
+            if (SDL_GetWindowFlags(window) & SDL_WINDOW_MAXIMIZED)
+                SDL_RestoreWindow(window);
+        }
+
+        void fitWindowToVideo(unsigned width, float menuHeight)
+        {
+            if ((!pendingWindowScale && windowVideoWidth == width) || !windowed())
+                return;
+
+            int windowWidth = 0, windowHeight = 0, pixelWidth = 0, pixelHeight = 0;
+            if (!SDL_GetWindowSize(window, &windowWidth, &windowHeight) ||
+                !SDL_GetWindowSizeInPixels(window, &pixelWidth, &pixelHeight) ||
+                pixelWidth <= 0 || pixelHeight <= 0 || (!pendingWindowScale && pixelHeight <= menuHeight))
+                return;
+
+            const float scale = pendingWindowScale ? static_cast<float>(pendingWindowScale)
+                                                   : videoScale((pixelHeight - menuHeight) / frameHeight);
+            const int targetWidth = std::max(1, static_cast<int>(
+                                                    std::ceil(double(width) * scale * windowWidth / pixelWidth)));
+            const int targetHeight = (pendingWindowScale || (integerScaling && scale >= 1))
+                                         ? static_cast<int>(std::ceil((frameHeight * double(scale) + menuHeight) *
+                                                                      windowHeight / pixelHeight))
+                                         : windowHeight;
+            pendingWindowScale = 0;
+            windowVideoWidth = width;
+            if ((targetWidth != windowWidth || targetHeight != windowHeight) &&
+                !SDL_SetWindowSize(window, targetWidth, targetHeight))
+                std::fprintf(stderr, "R2MEGA: Não foi possível ajustar o tamanho da janela: %s\n", SDL_GetError());
+        }
+
+        void uploadVideo(const std::uint32_t *pixels, unsigned width)
+        {
+            // Limita a amostragem bilinear à área visível também no modo H32.
+            if (textureWidth != width)
+            {
+                auto *texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
+                                                  SDL_TEXTUREACCESS_STREAMING, width, frameHeight);
+                if (!texture)
+                    throw std::runtime_error(SDL_GetError());
+                if (videoTexture)
+                    SDL_DestroyTexture(videoTexture);
+                videoTexture = texture;
+                textureWidth = width;
+            }
+
+            unsigned pitch = frameStride * sizeof(*pixels);
+            if (scanlinesEnabled)
+            {
+                scanlinePixels.resize(width * frameHeight);
+                const unsigned brightness = 100 - scanlineLevel;
+                for (unsigned y = 0; y < frameHeight; ++y)
+                {
+                    const auto *row = pixels + y * frameStride;
+                    auto *destination = scanlinePixels.data() + y * width;
+                    if (y % 2 == 0)
+                    {
+                        std::copy_n(row, width, destination);
+                        continue;
+                    }
+                    for (unsigned x = 0; x < width; ++x)
+                    {
+                        const auto pixel = row[x];
+                        const auto red = ((pixel >> 16) & 0xff) * brightness / 100;
+                        const auto green = ((pixel >> 8) & 0xff) * brightness / 100;
+                        const auto blue = (pixel & 0xff) * brightness / 100;
+                        destination[x] = (pixel & 0xff000000u) | (red << 16) | (green << 8) | blue;
+                    }
+                }
+                pixels = scanlinePixels.data();
+                pitch = width * sizeof(*pixels);
+            }
+            if (!SDL_SetTextureScaleMode(videoTexture, bilinearFilterEnabled ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST) ||
+                !SDL_UpdateTexture(videoTexture, nullptr, pixels, pitch))
+                throw std::runtime_error(SDL_GetError());
         }
 
         void updateRefreshPeriod()
@@ -124,14 +231,6 @@ namespace R2MEGA::Window
         s.renderer = SDL_CreateRenderer(s.window, nullptr);
         if (!s.renderer)
             throw std::runtime_error(SDL_GetError());
-        if (s.videoProvider)
-        {
-            s.videoTexture = SDL_CreateTexture(s.renderer, SDL_PIXELFORMAT_ARGB8888,
-                                               SDL_TEXTUREACCESS_STREAMING, 320, 224);
-            if (!s.videoTexture)
-                throw std::runtime_error(SDL_GetError());
-            SDL_SetTextureScaleMode(s.videoTexture, SDL_SCALEMODE_NEAREST);
-        }
         synchronizeVSync(false);
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
@@ -157,12 +256,16 @@ namespace R2MEGA::Window
         auto &s = *impl_;
         if (!s.rendererReady)
             throw std::logic_error("Open the window before processing events.");
+        bool resized = false;
+        const auto windowID = SDL_GetWindowID(s.window);
         SDL_Event event;
         while (SDL_PollEvent(&event))
         {
-            if (s.keyboardDialog.processEvent(event, SDL_GetWindowID(s.window)))
+            if (s.keyboardDialog.processEvent(event, windowID))
                 continue;
             ImGui_ImplSDL3_ProcessEvent(&event);
+            if (event.type == SDL_EVENT_WINDOW_RESIZED && event.window.windowID == windowID)
+                resized = true;
             if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED && event.window.windowID == SDL_GetWindowID(s.window))
                 s.focused = true;
             if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && event.window.windowID == SDL_GetWindowID(s.window))
@@ -192,10 +295,16 @@ namespace R2MEGA::Window
             if (event.type == SDL_EVENT_KEY_DOWN && event.key.windowID == SDL_GetWindowID(s.window) &&
                 !event.key.repeat && event.key.key == SDLK_F1)
                 s.debugVisible = !s.debugVisible;
+            if (event.type == SDL_EVENT_KEY_DOWN && event.key.windowID == windowID && !event.key.repeat &&
+                (event.key.mod & SDL_KMOD_CTRL) && !(event.key.mod & (SDL_KMOD_ALT | SDL_KMOD_SHIFT | SDL_KMOD_GUI)) &&
+                event.key.key >= SDLK_1 && event.key.key <= SDLK_5 && !s.files.isOpen() && !s.aboutOpen)
+                s.requestWindowScale(static_cast<unsigned>(event.key.key - SDLK_1 + 1));
             const bool keyEvent = event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP;
             if (s.inputCallbacks.event && (!keyEvent || event.key.windowID == SDL_GetWindowID(s.window)))
                 s.inputCallbacks.event(event, acceptsInput());
         }
+        if (resized)
+            s.centerWindow();
         return s.running;
     }
 
@@ -288,10 +397,33 @@ namespace R2MEGA::Window
             if (ImGui::BeginMenu("Display"))
             {
                 ImGui::MenuItem("VSync", nullptr, &s.vsyncEnabled);
+                ImGui::Separator();
                 ImGui::MenuItem("Integer Scaling", nullptr, &s.integerScaling);
+                ImGui::Separator();
+                for (unsigned scale = 1; scale <= 5; ++scale)
+                {
+                    char label[] = "1X", shortcut[] = "Ctrl+1";
+                    label[0] = shortcut[5] = static_cast<char>('0' + scale);
+                    if (ImGui::MenuItem(label, shortcut, std::abs(s.displayedWindowScale - scale) < 0.01f))
+                        s.requestWindowScale(scale);
+                }
+                ImGui::Separator();
                 if (ImGui::MenuItem("Smooth Dithering", nullptr, &s.ditheringFilter,
                                     static_cast<bool>(s.emulationCallbacks.setDitheringFilter)))
                     s.emulationCallbacks.setDitheringFilter(s.ditheringFilter);
+                ImGui::MenuItem("Bilinear Filter", nullptr, &s.bilinearFilterEnabled);
+                ImGui::Separator();
+                ImGui::MenuItem("Scanlines", nullptr, &s.scanlinesEnabled);
+                if (ImGui::BeginMenu("Scanline Levels", s.scanlinesEnabled))
+                {
+                    for (unsigned level = 5; level <= 25; level += 5)
+                    {
+                        const auto label = std::to_string(level) + "%";
+                        if (ImGui::MenuItem(label.c_str(), nullptr, s.scanlineLevel == level))
+                            s.scanlineLevel = level;
+                    }
+                    ImGui::EndMenu();
+                }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Audio", s.emulationCallbacks.audioSettings && s.emulationCallbacks.setAudioSettings))
@@ -363,15 +495,11 @@ namespace R2MEGA::Window
         }
         s.files.draw();
         const auto *pixels = s.videoProvider ? s.videoProvider() : nullptr;
-        if (s.videoTexture && pixels)
-        {
-            if (!SDL_UpdateTexture(s.videoTexture, nullptr, pixels, 320 * sizeof(std::uint32_t)))
-                throw std::runtime_error(SDL_GetError());
-        }
         const auto *viewport = ImGui::GetMainViewport();
         auto *background = ImGui::GetBackgroundDrawList();
         const auto status = pixels && s.videoStatusProvider ? s.videoStatusProvider() : VideoStatus{};
-        const unsigned videoWidth = std::clamp(status.width, 1u, 320u);
+        const unsigned videoWidth = pixels ? std::clamp(status.width, 1u, Impl::frameStride)
+                                           : (s.windowVideoWidth ? s.windowVideoWidth : Impl::frameStride);
         if (s.debugVisible && pixels && s.videoStatusProvider)
         {
             char counter[96];
@@ -482,25 +610,27 @@ namespace R2MEGA::Window
             return true; });
         s.updateTitle();
         ImGui::Render();
+        const float menuHeight = std::ceil(ImGui::GetFrameHeight() * ImGui::GetIO().DisplayFramebufferScale.y);
+        if (pixels || s.pendingWindowScale)
+            s.fitWindowToVideo(videoWidth, menuHeight);
         if (!SDL_SetRenderDrawColor(s.renderer, 0, 0, 0, 255) || !SDL_RenderClear(s.renderer))
             throw std::runtime_error(SDL_GetError());
-        if (s.videoTexture && pixels)
+        int outputWidth = 0, outputHeight = 0;
+        if (!SDL_GetRenderOutputSize(s.renderer, &outputWidth, &outputHeight))
+            throw std::runtime_error(SDL_GetError());
+        const float availableHeight = std::max(0.0f, outputHeight - menuHeight);
+        const float videoHeight = Impl::frameHeight;
+        const float scale = s.videoScale(std::min(outputWidth / float(videoWidth), availableHeight / videoHeight));
+        s.displayedWindowScale = scale;
+        if (pixels)
         {
-            int outputWidth = 0, outputHeight = 0;
-            if (!SDL_GetRenderOutputSize(s.renderer, &outputWidth, &outputHeight))
-                throw std::runtime_error(SDL_GetError());
-            const float menuHeight = std::ceil(ImGui::GetFrameHeight() * ImGui::GetIO().DisplayFramebufferScale.y);
-            const float availableHeight = std::max(0.0f, outputHeight - menuHeight);
-            float scale = std::min(outputWidth / float(videoWidth), availableHeight / 224.0f);
-            if (s.integerScaling && scale >= 1)
-                scale = std::floor(scale);
+            s.uploadVideo(pixels, videoWidth);
             if (scale > 0)
             {
-                const SDL_FRect source{0, 0, float(videoWidth), 224};
                 const SDL_FRect destination{std::floor((outputWidth - videoWidth * scale) * 0.5f),
-                                            menuHeight + std::floor((availableHeight - 224.0f * scale) * 0.5f),
-                                            videoWidth * scale, 224.0f * scale};
-                if (!SDL_RenderTexture(s.renderer, s.videoTexture, &source, &destination))
+                                            menuHeight + std::floor((availableHeight - videoHeight * scale) * 0.5f),
+                                            videoWidth * scale, videoHeight * scale};
+                if (!SDL_RenderTexture(s.renderer, s.videoTexture, nullptr, &destination))
                     throw std::runtime_error(SDL_GetError());
             }
         }
