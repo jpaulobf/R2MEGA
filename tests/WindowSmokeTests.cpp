@@ -39,6 +39,34 @@ namespace
         window.render();
     }
 
+    void testAudioMenu()
+    {
+        R2MEGA::Common::AudioSettings settings;
+        R2MEGA::Window::Window::EmulationCallbacks emulation;
+        emulation.audioSettings = [&]() { return settings; };
+        emulation.setAudioSettings = [&](const auto &next) { settings = next; };
+        R2MEGA::Window::Window window({}, {}, {}, {}, {}, std::move(emulation));
+        window.open();
+        window.processEvents();
+
+        auto *menu = openMenu(window, "Audio");
+        const auto toggleMute = [&](ImGuiWindow *popup, const char *control)
+        {
+            ImGui::ActivateItemByID(ImHashStr("Mute", 0, ImHashStr(control, 0, popup->ID)));
+            window.render();
+        };
+        toggleMute(menu, "Master");
+        require(settings.master.muted && menu->Active, "Master mute must apply and leave Audio open");
+
+        ImGui::ActivateItemByID(ImHashStr("YM2612", 0, menu->ID));
+        window.render();
+        auto *subMenu = ImGui::FindWindowByName("###Menu_01");
+        require(subMenu && subMenu->Active, "YM2612 submenu must open");
+        toggleMute(subMenu, "DAC");
+        require(settings.dac.muted && !settings.fm[5].muted && subMenu->Active,
+                "DAC mute must be independent of FM 6 and leave the submenu open");
+    }
+
     void testAbout()
     {
         R2MEGA::Window::Window window;
@@ -597,6 +625,7 @@ int main()
         testShortcutAndClose();
         testPauseShortcut();
         testAbout();
+        testAudioMenu();
         testRomSelection();
         testVideoOutput();
         testIntegerScaling();

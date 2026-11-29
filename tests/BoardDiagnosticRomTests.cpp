@@ -139,11 +139,32 @@ namespace
         check(risingEdges >= 43 && risingEdges <= 45, "A ROM deve gerar um tom de aproximadamente 440 Hz");
 
         const auto firstCount = samples.size();
+        const auto fullVolume = samples;
         board->takeAudio(samples);
         check(samples.empty(), "A coleta deve esvaziar a fila PCM");
         run(234567);
         board->takeAudio(samples);
         check(firstCount + samples.size() == produced(), "A fase de amostragem deve sobreviver à coleta");
+
+        R2MEGA::Common::AudioSettings settings;
+        settings.master.volume = 50;
+        board->setAudioSettings(settings);
+        board->reset();
+        run(Scheduler::MasterClock / 10);
+        board->takeAudio(samples);
+        check(samples.size() == fullVolume.size() &&
+                  std::equal(samples.begin(), samples.end(), fullVolume.begin(), [](float half, float full)
+                             { return half == full * 0.5f; }),
+              "O volume Master deve reduzir o PCM estéreo pela metade mesmo após o reset");
+
+        settings.master.muted = true;
+        board->setAudioSettings(settings);
+        run(10000);
+        board->takeAudio(samples);
+        check(!samples.empty() && std::all_of(samples.begin(), samples.end(), [](float value)
+                                              { return value == 0.0f; }),
+              "O mute Master deve silenciar o PCM estéreo");
+        board->setAudioSettings({});
 
         run(10000); // Deixa áudio pendente antes de trocar a ROM.
         putWord(rom, 0x112, 0x9f);

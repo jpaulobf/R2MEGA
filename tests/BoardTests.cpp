@@ -311,6 +311,8 @@ int main(int argc, char **argv)
     dmaRom[7] = 8;
     dmaRom[8] = 0x60;
     dmaRom[9] = 0xfe; // BRA para si mesmo.
+    dmaRom[10] = 0x4e;
+    dmaRom[11] = 0x71; // NOP vem no pré-fetch, mas não é executado.
     dmaRom[0x40] = 0x12;
     dmaRom[0x41] = 0x34;
     dmaRom[0x42] = 0x56;
@@ -403,18 +405,18 @@ int main(int argc, char **argv)
     require(z80Board->readWord(0xa11100) == 0);
     z80Board->writeByte(0xa00001, 0x12);
     require(z80Board->readMemory(1) == 0x12);
+    for (unsigned i = 0; i < 256 && !z80Board->m68k().resetComplete(); ++i)
+        z80Board->clock();
+    require(z80Board->m68k().resetComplete());
     z80Board->writeWord(0xa11100, 0);
     require(z80Board->readWord(0xa11100) == 0x0100);
-    bool denied = false;
-    try
-    {
-        z80Board->readByte(0xa00000);
-    }
-    catch (const std::logic_error &)
-    {
-        denied = true;
-    }
-    require(denied);
+    constexpr std::uint16_t openBus = 0x4e71;
+    require(z80Board->readWord(0xa00000) == openBus);
+    require(z80Board->readByte(0xa00000) == std::uint8_t(openBus >> 8));
+    require(z80Board->readByte(0xa00001) == std::uint8_t(openBus));
+    z80Board->writeWord(0xa00000, 0x9900);
+    z80Board->writeByte(0xa00001, 0x99);
+    require(z80Board->readMemory(0) == 0x76 && z80Board->readMemory(1) == 0x12);
     z80Board->writeMemory(0x5000, 0x22);
     z80Board->writeMemory(0x5001, 0x08);
     require(z80Board->readMemory(0x5000) == 0x80 && z80Board->ym2612().registerValue(0, 0x22) == 8);
@@ -428,6 +430,13 @@ int main(int argc, char **argv)
     require(z80Board->psg().registerValue(1) == 0);
     z80Board->writeMemory(0x7f11, 0x9f); // O Z80 também alcança o PSG.
     require(z80Board->psg().registerValue(1) == 15);
+    // Banco $C00000: o endereço $8011 do Z80 alcança a porta PSG do 68000.
+    for (unsigned bit = 0; bit < 9; ++bit)
+        z80Board->writeMemory(0x6000, std::uint8_t((0x180 >> bit) & 1));
+    z80Board->writeMemory(0x8010, 0x91); // O byte par não altera o PSG.
+    require(z80Board->psg().registerValue(1) == 15);
+    z80Board->writeMemory(0x8011, 0x93);
+    require(z80Board->psg().registerValue(1) == 3);
     z80Board->insertCartridge(Cartridge::load(dmaPath));
     z80Board->writeByte(0xc00011, 0x82);
     z80Board->writeByte(0xc00011, 0x00);
@@ -437,6 +446,10 @@ int main(int argc, char **argv)
         z80Board->clock(); // O divisor mestre/15 fornece 16 entradas ao PSG.
     require(z80Board->psg().sample() > 0);
     require(z80Board->readMemory(0x8000) == dmaRom[0]); // Banco inicial: ROM na origem.
+    // A faixa sem dispositivo não interfere na seleção de banco.
+    z80Board->writeMemory(0x678f, 1);
+    require(z80Board->readMemory(0x6100) == 0xff && z80Board->readMemory(0x678f) == 0xff &&
+            z80Board->readMemory(0x7eff) == 0xff && z80Board->readMemory(0x8000) == dmaRom[0]);
     for (unsigned bit = 0; bit < 9; ++bit)
         z80Board->writeMemory(0x6000, std::uint8_t((0x1fe >> bit) & 1));
     z80Board->writeByte(0xff0000, 0x5a);

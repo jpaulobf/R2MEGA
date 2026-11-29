@@ -1,6 +1,7 @@
 #include "Core/Audio/YM2612/YM2612.h"
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <iostream>
 #include <stdexcept>
 
@@ -98,6 +99,14 @@ namespace
         }
         check(minimum < -1000 && maximum > 1000, "O canal FM deve oscilar após key-on");
 
+        std::array<R2MEGA::Common::AudioControl, 6> fm{};
+        fm[0].muted = true;
+        fm[5].muted = true;
+        chip.setAudioControls(fm, {});
+        clock(chip, clocksPerSample);
+        check(chip.sample() == std::array<std::int32_t, 2>{} && chip.registerValue(0, 0x28) == 0x80,
+              "O mute FM deve atuar na saída e preservar o key-on");
+
         chip.reset();
         write(chip, 0x1b6, 0x40); // Canal 6 à direita, no banco superior.
         write(chip, 0x2a, 0xe0);
@@ -105,6 +114,15 @@ namespace
         clock(chip, clocksPerSample);
         check(chip.sample()[0] == 0 && chip.sample()[1] > 1000,
               "O DAC deve substituir o canal 6 e usar seu panorama");
+        const auto fullDac = chip.sample()[1];
+        chip.setAudioControls(fm, {false, 50});
+        clock(chip, clocksPerSample);
+        check(chip.sample()[0] == 0 && std::abs(2 * chip.sample()[1] - fullDac) <= 2,
+              "O volume do DAC deve ser independente do mute do FM 6");
+        chip.setAudioControls(fm, {true, 50});
+        clock(chip, clocksPerSample);
+        check(chip.sample() == std::array<std::int32_t, 2>{}, "O mute do DAC deve silenciar sua saída");
+        chip.setAudioControls(fm, {});
         write(chip, 0x2a, 0x20);
         clock(chip, clocksPerSample);
         check(chip.sample()[0] == 0 && chip.sample()[1] < -1000, "A amostra do DAC deve atualizar sua saída");

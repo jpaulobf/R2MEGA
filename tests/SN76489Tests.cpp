@@ -42,4 +42,16 @@ int main()
 
     psg.reset();
     require(psg.sample() == 0 && psg.noiseShiftRegister() == 0x8000);
+
+    psg.write(0x90); // Tone 1
+    psg.write(0xf0); // Noise
+    require(psg.sample() == -4096);
+    std::array<R2MEGA::Common::AudioControl, 4> controls{};
+    controls[0].muted = true;
+    controls[3].volume = 50;
+    psg.setAudioControls(controls);
+    require(psg.sample() == -1024 && psg.registerValue(1) == 0 && psg.registerValue(7) == 0);
+    controls[0].muted = false;
+    psg.setAudioControls(controls);
+    require(psg.sample() == -3072);
 }
