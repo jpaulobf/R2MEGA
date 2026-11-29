@@ -37,6 +37,7 @@ namespace R2MEGA::Window
         bool focused = false, minimized = false;
         bool vsyncEnabled = true, fastForwardEnabled = true;
         bool integerScaling = true;
+        bool ditheringFilter = false;
         bool vsyncActive = false;
         std::uint64_t refreshPeriod = 0;
         explicit Impl(OpenHandler handler, VideoProvider video,
@@ -288,6 +289,9 @@ namespace R2MEGA::Window
             {
                 ImGui::MenuItem("VSync", nullptr, &s.vsyncEnabled);
                 ImGui::MenuItem("Integer Scaling", nullptr, &s.integerScaling);
+                if (ImGui::MenuItem("Smooth Dithering", nullptr, &s.ditheringFilter,
+                                    static_cast<bool>(s.emulationCallbacks.setDitheringFilter)))
+                    s.emulationCallbacks.setDitheringFilter(s.ditheringFilter);
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Audio", s.emulationCallbacks.audioSettings && s.emulationCallbacks.setAudioSettings))
