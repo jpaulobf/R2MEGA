@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Common/AudioSettings.h"
 #include <array>
 #include <cstdint>
 
@@ -14,6 +15,7 @@ namespace R2MEGA::Core
         // Um tick de entrada a cada 15 ciclos mestres; o chip divide por 16.
         void clock();
         std::int16_t sample() const;
+        void setAudioControls(const std::array<Common::AudioControl, 4> &controls);
         std::uint16_t registerValue(unsigned index) const { return registers_.at(index); }
         std::uint16_t noiseShiftRegister() const { return noiseShift_; }
 
@@ -23,6 +25,7 @@ namespace R2MEGA::Core
         std::array<bool, 4> volumeWritten_{};
         std::array<unsigned, 4> counters_{};
         std::array<bool, 4> polarity_{};
+        std::array<int, 4> channelVolumes_{100, 100, 100, 100};
         std::uint16_t noiseShift_ = 0x8000;
         unsigned divider_ = 0;
         unsigned latched_ = 3;

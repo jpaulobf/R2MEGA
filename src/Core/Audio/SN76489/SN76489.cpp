@@ -65,9 +65,15 @@ namespace R2MEGA::Core
         }
     }
 
+    void SN76489::setAudioControls(const std::array<Common::AudioControl, 4> &controls)
+    {
+        for (unsigned channel = 0; channel < controls.size(); ++channel)
+            channelVolumes_[channel] = controls[channel].effectiveVolume();
+    }
+
     std::int16_t SN76489::sample() const
     {
-        // Degraus de aproximadamente 2 dB; saída bruta para o futuro mixer.
+        // Degraus de aproximadamente 2 dB; o ganho do mixer é aplicado por canal.
         static constexpr std::array<int, 16> levels{
             2048, 1627, 1292, 1026, 815, 647, 514, 408,
             324, 257, 204, 162, 129, 102, 81, 0};
@@ -75,10 +81,10 @@ namespace R2MEGA::Core
         for (unsigned channel = 0; channel < 3; ++channel)
         {
             const int level = volumeWritten_[channel] ? levels[registers_[channel * 2 + 1]] : 0;
-            mixed += polarity_[channel] ? level : -level;
+            mixed += (polarity_[channel] ? level : -level) * channelVolumes_[channel];
         }
         const int noiseLevel = volumeWritten_[3] ? levels[registers_[7]] : 0;
-        mixed += (noiseShift_ & 1) ? noiseLevel : -noiseLevel;
-        return static_cast<std::int16_t>(mixed);
+        mixed += ((noiseShift_ & 1) ? noiseLevel : -noiseLevel) * channelVolumes_[3];
+        return static_cast<std::int16_t>(mixed / 100);
     }
 }

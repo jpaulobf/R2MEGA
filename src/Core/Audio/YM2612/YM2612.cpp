@@ -27,7 +27,7 @@ namespace R2MEGA::Core
             nextEvent = std::min({nextSample, timerClocks[0], timerClocks[1]});
         }
 
-        void clock()
+        void clock(const std::array<std::int32_t, 6> &fmVolumes, std::int32_t dacVolume)
         {
             if (++now < nextEvent)
                 return;
@@ -42,7 +42,7 @@ namespace R2MEGA::Core
             if (nextSample == now)
             {
                 ymfm::ym2612::output_data sample;
-                synth.generate(&sample);
+                synth.generate(&sample, 1, fmVolumes.data(), dacVolume);
                 // Nível de repouso introduzido pela descontinuidade do DAC do YM2612.
                 constexpr int silence = 4 * 128 * 64 / 65;
                 output = {sample.data[0] - silence, sample.data[1] - silence};
@@ -68,9 +68,16 @@ namespace R2MEGA::Core
         registers_.fill(0);
     }
 
-    void YM2612::clock() { chip_->clock(); }
+    void YM2612::clock() { chip_->clock(fmVolumes_, dacVolume_); }
     std::uint8_t YM2612::readPort(unsigned port) const { return chip_->synth.read(port); }
     const std::array<std::int32_t, 2> &YM2612::sample() const { return chip_->output; }
+
+    void YM2612::setAudioControls(const std::array<Common::AudioControl, 6> &fm, const Common::AudioControl &dac)
+    {
+        for (unsigned channel = 0; channel < fm.size(); ++channel)
+            fmVolumes_[channel] = fm[channel].effectiveVolume();
+        dacVolume_ = dac.effectiveVolume();
+    }
 
     void YM2612::writePort(unsigned port, std::uint8_t value)
     {

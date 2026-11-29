@@ -1,5 +1,6 @@
 ﻿#pragma once
 
+#include "Common/AudioSettings.h"
 #include <array>
 #include <cstdint>
 #include <memory>
@@ -18,6 +19,7 @@ namespace R2MEGA::Core
         std::uint8_t readPort(unsigned port) const;
         void writePort(unsigned port, std::uint8_t value);
         const std::array<std::int32_t, 2> &sample() const;
+        void setAudioControls(const std::array<Common::AudioControl, 6> &fm, const Common::AudioControl &dac);
         std::uint8_t registerValue(unsigned bank, unsigned index) const { return registers_.at(bank * 256 + index); }
 
     private:
@@ -25,5 +27,7 @@ namespace R2MEGA::Core
         std::unique_ptr<Chip> chip_;
         unsigned address_ = 0;
         std::array<std::uint8_t, 512> registers_{};
+        std::array<std::int32_t, 6> fmVolumes_{100, 100, 100, 100, 100, 100};
+        std::int32_t dacVolume_ = 100;
     };
 }
