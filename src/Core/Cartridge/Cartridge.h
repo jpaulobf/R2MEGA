@@ -1,5 +1,6 @@
 #pragma once
 #include "Core/Memory/CartridgeSRAM.h"
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -14,7 +15,6 @@ namespace R2MEGA::Core
     {
     public:
         static constexpr std::uint32_t windowEnd = 0x3fffff;
-        static constexpr std::uint32_t saveControlAddress = 0xa130f1;
 
         struct Header
         {
@@ -40,7 +40,8 @@ namespace R2MEGA::Core
 
         std::uint8_t readByte(std::uint32_t address) const;
         void writeByte(std::uint32_t address, std::uint8_t value);
-        void writeSaveControl(std::uint8_t value);
+        // Retorna verdadeiro quando o cartucho atende o endereço de controle.
+        bool writeControl(std::uint32_t address, std::uint8_t value);
         void resetMapper();
 
     private:
@@ -49,6 +50,8 @@ namespace R2MEGA::Core
         std::string romName_;
         std::vector<std::uint8_t> rom_;
         std::uint32_t romMask_ = 0;
+        bool ssf2Mapper_ = false;
+        std::array<std::uint8_t, 8> romBanks_{};
         CartridgeSRAM saveRam_;
         bool bankedSaveRam_ = false;
         bool saveRamEnabled_ = true;

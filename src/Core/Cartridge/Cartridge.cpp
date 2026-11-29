@@ -10,6 +10,9 @@ namespace R2MEGA::Core
     namespace
     {
         constexpr std::uint32_t saveRamBase = 0x200000;
+        constexpr std::uint32_t controlStart = 0xa130f0;
+        constexpr std::uint32_t controlEnd = 0xa130ff;
+        constexpr std::uint32_t romBankSize = 0x80000;
     }
 
     Cartridge Cartridge::load(const std::filesystem::path &path)
@@ -44,6 +47,8 @@ namespace R2MEGA::Core
             result.romMask_ = (result.romMask_ << 1) | 1;
 
         const auto header = result.header();
+        result.ssf2Mapper_ = header && result.rom_.size() == 10 * romBankSize &&
+                             header->productCode.rfind("GM T-12056 ", 0) == 0;
         if (header && result.rom_.size() == saveRamBase)
         {
             // A placa do FIFA '97 tem SRAM de 8 KiB e o cabeçalho omite o campo RA.
@@ -60,15 +65,30 @@ namespace R2MEGA::Core
         return result;
     }
 
-    void Cartridge::writeSaveControl(std::uint8_t value)
+    bool Cartridge::writeControl(std::uint32_t address, std::uint8_t value)
     {
-        if (bankedSaveRam_)
-            saveRamEnabled_ = (value & 1) != 0;
+        if (address < controlStart || address > controlEnd)
+            return false;
+
+        const auto slot = (address - controlStart) / 2;
+        // O SSF2 mantém a primeira janela fixa e usa o byte baixo nas demais.
+        if (slot == 0)
+        {
+            if (bankedSaveRam_ && (address & 1))
+                saveRamEnabled_ = (value & 1) != 0;
+        }
+        else if (!ssf2Mapper_)
+            return false;
+        else if (address & 1)
+            romBanks_[slot] = value & 0x0f;
+        return true;
     }
 
     void Cartridge::resetMapper()
     {
         saveRamEnabled_ = !bankedSaveRam_;
+        for (unsigned slot = 0; slot < romBanks_.size(); ++slot)
+            romBanks_[slot] = static_cast<std::uint8_t>(slot);
     }
 
     bool Cartridge::selectsSaveRam(std::uint32_t address) const
@@ -81,7 +101,9 @@ namespace R2MEGA::Core
     {
         if (selectsSaveRam(address))
             return address & 1 ? saveRam_.read((address - saveRamBase) / 2) : 0xff;
-        const auto offset = address & romMask_;
+        auto offset = address & romMask_;
+        if (ssf2Mapper_)
+            offset = romBanks_[offset / romBankSize] * romBankSize + offset % romBankSize;
         return offset < rom_.size() ? rom_[offset] : 0xff;
     }
 
