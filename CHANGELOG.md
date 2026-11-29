@@ -2,6 +2,17 @@
 
 Todas as mudanças notáveis do R2MEGA são documentadas aqui.
 
+## v0.3.2 — Tamanho da janela
+
+- A janela se ajusta automaticamente ao quadro de 256 × 224 em H32 ou 320 × 224 em H40, respeitando a escala do vídeo e reservando espaço para a barra de menu.
+- A janela é recentralizada no monitor a cada mudança de tamanho, inclusive ao redimensionar manualmente.
+- O menu `Display` oferece escalas de 1× a 5×, com atalhos de `Ctrl+1` a `Ctrl+5`. A escala acompanha as trocas entre H32 e H40.
+
+## v0.3.1 — Filtros de vídeo
+
+- `Display > Bilinear Filter` suaviza a imagem ampliada com o filtro bilinear nativo do SDL3.
+- `Display > Scanlines` escurece linhas alternadas da imagem. Com o efeito ativo, `Display > Scanline Levels` permite escolher entre 5%, 10%, 15%, 20% e 25%, com 5% como intensidade inicial.
+
 ## v0.2.9 — Compatibilidade
 
 - Corrigido o travamento na inicialização de **Alex Kidd in the Enchanted Castle (USA)** ao encaminhar ao PSG as escritas feitas pela janela de banco do Z80.
