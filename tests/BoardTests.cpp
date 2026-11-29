@@ -532,6 +532,46 @@ int main(int argc, char **argv)
         require(board.readWord(0x200000) == 0xff42 && board.readWord(0x2003fe) == 0xff6b);
     }
 
+    {
+        constexpr unsigned bankSize = 0x80000;
+        std::vector<unsigned char> bankedRom(10 * bankSize);
+        const std::string_view console = "SEGA GENESIS", product = "GM T-12056 -00";
+        std::copy(console.begin(), console.end(), bankedRom.begin() + 0x100);
+        std::copy(product.begin(), product.end(), bankedRom.begin() + 0x180);
+        for (unsigned bank = 0; bank < 10; ++bank)
+        {
+            bankedRom[bank * bankSize + 0x200] = static_cast<unsigned char>(bank);
+            bankedRom[bank * bankSize + 0x201] = 0xa5;
+        }
+        const auto mapperPath = directory / "board-ssf2.bin";
+        std::ofstream file(mapperPath, std::ios::binary);
+        file.write(reinterpret_cast<const char *>(bankedRom.data()), bankedRom.size());
+        file.close();
+        require(bool(file));
+        board.insertCartridge(Cartridge::load(mapperPath));
+        for (unsigned slot = 0; slot < 8; ++slot)
+            require(board.readWord(slot * bankSize + 0x200) == (slot << 8 | 0xa5));
+
+        board.writeByte(0xa130f2, 8);
+        require(board.readWord(0x080200) == 0x01a5);
+        board.writeByte(0xa130f3, 0x18);
+        board.writeWord(0xa130fc, 0x0809);
+        board.writeWord(0xa130f0, 0x0009);
+        require(board.readWord(0x080200) == 0x08a5 && board.readWord(0x300200) == 0x09a5);
+        require(board.readWord(0x000200) == 0x00a5 && board.readWord(0x380200) == 0x07a5);
+        for (unsigned bit = 0; bit < 9; ++bit)
+            board.writeMemory(0x6000, std::uint8_t((0x10 >> bit) & 1));
+        require(board.readMemory(0x8200) == 8);
+        for (unsigned bit = 0; bit < 9; ++bit)
+            board.writeMemory(0x6000, std::uint8_t(((0xa130f3 >> 15) >> bit) & 1));
+        board.writeMemory(0xb0f3, 9);
+        require(board.readWord(0x080200) == 0x09a5);
+        board.writeByte(0xa130f3, 0x0f);
+        require(board.readWord(0x080200) == 0xffff);
+        board.reset();
+        require(board.readWord(0x080200) == 0x01a5 && board.readWord(0x300200) == 0x06a5);
+    }
+
     const auto framePath = directory / "vdp-dma-frame.ppm";
     {
         std::ofstream frame(framePath, std::ios::binary);

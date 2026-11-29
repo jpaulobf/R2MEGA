@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>
 #include <imgui.h>
 #include <imgui_internal.h>
+#include <cmath>
 #include <filesystem>
 #include <array>
 #include <fstream>
@@ -386,6 +387,7 @@ namespace
         require(windows && count == 1, "Expected one SDL window to verify scaling");
         auto *native = windows[0];
         SDL_free(windows);
+        window.render();
         require(SDL_SetWindowSize(native, 800, 600), "Could not resize the test window");
         window.processEvents();
         const auto videoAt = [&](int x)
@@ -403,6 +405,145 @@ namespace
                 "Integer scaling must center the 256-pixel image at exactly 2x");
         activateMenu(window, "Integer Scaling", "Display");
         require(videoAt(143) && videoAt(656), "Disabling integer scaling must fit more of the window");
+    }
+
+    void testWindowSizes()
+    {
+        using Window = R2MEGA::Window::Window;
+        std::array<std::uint32_t, 320 * 224> pixels{};
+        Window::VideoStatus status;
+        Window window({}, [&]()
+                      { return pixels.data(); }, {}, [&]()
+                      { return status; });
+        window.open();
+        int count = 0;
+        SDL_Window **windows = SDL_GetWindows(&count);
+        require(windows && count == 1, "Expected one SDL window to verify window sizes");
+        auto *native = windows[0];
+        SDL_free(windows);
+        const auto display = SDL_GetDisplayForWindow(native);
+        window.render();
+        const int menuHeight = static_cast<int>(std::ceil(ImGui::GetFrameHeight() * ImGui::GetIO().DisplayFramebufferScale.y));
+        const auto checkSizeAndCenter = [&](int expectedWidth, int expectedHeight)
+        {
+            window.processEvents();
+            int width = 0, height = 0, x = 0, y = 0;
+            require(SDL_GetWindowSize(native, &width, &height) &&
+                        width == expectedWidth && height == expectedHeight,
+                    "Unexpected window size for the selected scale");
+            SDL_Rect bounds{};
+            require(SDL_GetDisplayUsableBounds(display, &bounds), "Could not read display bounds");
+            if (width > bounds.w || height > bounds.h)
+                require(SDL_GetDisplayBounds(display, &bounds), "Could not read full display bounds");
+            require(SDL_GetWindowPosition(native, &x, &y) &&
+                        x == bounds.x + (bounds.w - width) / 2 && y == bounds.y + (bounds.h - height) / 2,
+                    "The window must be centered after resizing");
+        };
+
+        activateMenu(window, "2X", "Display");
+        checkSizeAndCenter(512, 448 + menuHeight);
+        for (int scale = 1; scale <= 5; ++scale)
+        {
+            SDL_Event key{};
+            key.type = SDL_EVENT_KEY_DOWN;
+            key.key.windowID = SDL_GetWindowID(native);
+            key.key.key = static_cast<SDL_Keycode>(SDLK_1 + scale - 1);
+            key.key.mod = SDL_KMOD_CTRL;
+            require(SDL_PushEvent(&key) && window.processEvents(), "Could not process the window scale shortcut");
+            window.render();
+            checkSizeAndCenter(256 * scale, 224 * scale + menuHeight);
+        }
+
+        status.width = 320;
+        window.render();
+        checkSizeAndCenter(1600, 1120 + menuHeight);
+        require(SDL_SetWindowPosition(native, 50, 50) && SDL_SetWindowSize(native, 700, 600),
+                "Could not resize the window manually");
+        window.render();
+        checkSizeAndCenter(700, 600);
+    }
+
+    void testDisplayFilters()
+    {
+        constexpr std::uint32_t leftColor = 0xff786450, rightColor = 0xfff0c8a0, padding = 0xffff00ff;
+        std::array<std::uint32_t, 320 * 224> pixels{};
+        for (unsigned y = 0; y < 224; ++y)
+            for (unsigned x = 0; x < 320; ++x)
+                pixels[y * 320 + x] = x < 128 ? leftColor : x < 256 ? rightColor
+                                                                    : padding;
+
+        using Window = R2MEGA::Window::Window;
+        Window::VideoStatus status;
+        Window window({}, [&]()
+                      { return pixels.data(); }, {}, [&]()
+                      { return status; });
+        window.open();
+        int count = 0;
+        SDL_Window **windows = SDL_GetWindows(&count);
+        require(windows && count == 1, "Expected one SDL window to verify display filters");
+        auto *native = windows[0];
+        SDL_free(windows);
+        auto *renderer = SDL_GetRenderer(native);
+        require(SDL_SetWindowSize(native, 800, 600), "Could not resize the filter test window");
+        window.processEvents();
+        window.render();
+        const int menuHeight = static_cast<int>(std::ceil(ImGui::GetFrameHeight() * ImGui::GetIO().DisplayFramebufferScale.y));
+        const auto checkWindowSize = [&](int expectedWidth)
+        {
+            int width = 0, height = 0;
+            require(SDL_GetWindowSize(native, &width, &height) &&
+                        width == expectedWidth && height == menuHeight + 448,
+                    "Video mode must fit the window to the 2x frame and the menu bar");
+        };
+        checkWindowSize(512);
+
+        const auto videoAt = [&](int x, int y)
+        {
+            const SDL_Rect rect{x, menuHeight + y, 1, 1};
+            const std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> pixel(
+                SDL_RenderReadPixels(renderer, &rect), SDL_DestroySurface);
+            Uint8 red, green, blue, alpha;
+            require(pixel && SDL_ReadSurfacePixel(pixel.get(), 0, 0, &red, &green, &blue, &alpha),
+                    "Could not read the filtered output");
+            return 0xff000000u | (std::uint32_t{red} << 16) | (std::uint32_t{green} << 8) | blue;
+        };
+
+        require(videoAt(0, 0) == leftColor && videoAt(511, 447) == rightColor &&
+                    videoAt(255, 64) == leftColor && videoAt(256, 64) == rightColor,
+                "H32 video must fill the area below the menu and start with nearest filtering");
+        activateMenu(window, "Bilinear Filter", "Display");
+        const auto blended = videoAt(255, 64);
+        require(blended > leftColor && blended < rightColor && videoAt(511, 64) == rightColor,
+                "Bilinear filtering must blend pixels only within the visible frame");
+        status.width = 320;
+        window.render();
+        checkWindowSize(640);
+        require(videoAt(0, 0) == leftColor && videoAt(639, 447) == padding,
+                "H40 video must fill the area below the menu with the filter active");
+        status.width = 256;
+        activateMenu(window, "Bilinear Filter", "Display");
+        checkWindowSize(512);
+        require(videoAt(255, 64) == leftColor && videoAt(511, 64) == rightColor,
+                "Disabling bilinear filtering must restore nearest filtering");
+
+        require(videoAt(240, 360) == leftColor && videoAt(240, 362) == leftColor,
+                "Scanlines must start disabled");
+        activateMenu(window, "Scanlines", "Display");
+        require(videoAt(240, 360) == leftColor && videoAt(240, 362) == 0xff725f4c,
+                "The default scanline level must darken only odd source rows by 5 percent");
+
+        auto *menu = openMenu(window, "Display");
+        ImGui::ActivateItemByID(ImHashStr("Scanline Levels", 0, menu->ID));
+        window.render();
+        auto *levels = ImGui::FindWindowByName("###Menu_01");
+        require(levels && levels->Active, "Scanline Levels did not open");
+        ImGui::ActivateItemByID(ImHashStr("25%", 0, levels->ID));
+        window.render();
+        require(videoAt(240, 360) == leftColor && videoAt(240, 362) == 0xff5a4b3c &&
+                    pixels[181 * 320] == leftColor,
+                "Selecting 25 percent must darken the output and preserve the source frame");
+        activateMenu(window, "Scanlines", "Display");
+        require(videoAt(240, 362) == leftColor, "Disabling scanlines must restore the original output");
     }
 
     void testInputMenu()
@@ -651,6 +792,8 @@ int main()
         testRomSelection();
         testVideoOutput();
         testIntegerScaling();
+        testWindowSizes();
+        testDisplayFilters();
         testInputMenu();
         testKeyboardToWindow();
         testSpeedControls();
