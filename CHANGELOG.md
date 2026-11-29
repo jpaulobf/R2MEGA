@@ -2,6 +2,18 @@
 
 Todas as mudanças notáveis do R2MEGA são documentadas aqui.
 
+## v0.2.9 — Compatibilidade
+
+- Corrigido o travamento na inicialização de **Alex Kidd in the Enchanted Castle (USA)** ao encaminhar ao PSG as escritas feitas pela janela de banco do Z80.
+- Corrigido o travamento na inicialização de **Alien 3 (USA, Europe)** e da **Rev A**. Escritas do 68000 na área do Z80 sem acesso ao barramento agora são ignoradas, e as leituras retornam o valor de barramento aberto.
+- Corrigido o travamento no primeiro ato de **Arcus Odyssey (USA)** durante a reprodução de áudio. Leituras do Z80 na faixa não mapeada `$6100–$7EFF` agora retornam `$FF`, e as escritas são ignoradas.
+
+## v0.2.7 — Estabilidade, áudio e vídeo
+
+- Várias correções de estabilidade e de cadência dos quadros (frame pacing).
+- Menu `Audio` com controles de volume e mute para o Master e para cada canal do PSG e do YM2612, com controle independente para o DAC.
+- Opção `Display > Integer Scaling` para ampliar a imagem em múltiplos inteiros.
+
 ## v0.2.1 — Menu File
 
 - `File > Recent Files` reabre até 10 ROMs carregadas com sucesso, da mais recente à mais antiga, sem duplicatas.
