@@ -71,15 +71,35 @@ namespace R2MEGA::Core
         const Pixels &filteredPixels() const;
 
     private:
+        static constexpr unsigned horizontalScrollWidth = 1024;
+
         struct PlanePixel
         {
             std::uint8_t color = 0;
             bool priority = false;
+            std::uint16_t sourceX = 0;
+        };
+        struct BackgroundSample
+        {
+            std::uint32_t color = 0;
+            std::uint16_t sourceX = 0;
+
+            unsigned source() const { return color >> 24; }
+            bool fromPlane() const { return source() >= 1 && source() <= 4; }
+            unsigned plane() const { return (source() - 1) & 1; }
         };
         struct RasterSample
         {
-            std::uint32_t background;
+            BackgroundSample background;
             std::uint8_t spriteColor = 0;
+        };
+        using BackgroundRow = std::array<BackgroundSample, width>;
+        struct DitheringColumns
+        {
+            std::array<std::array<std::uint16_t, horizontalScrollWidth>, 2> columns;
+
+            void index(const BackgroundRow &row, unsigned visible);
+            unsigned screenX(BackgroundSample sample) const { return columns[sample.plane()][sample.sourceX]; }
         };
         enum class DmaMode
         {
@@ -93,8 +113,10 @@ namespace R2MEGA::Core
         void prepareSpriteLine(unsigned y);
         std::uint16_t vramWord(unsigned address) const;
         RasterSample renderSample(unsigned x, unsigned y) const;
-        std::uint32_t backgroundSample(PlanePixel pixel, unsigned plane) const;
-        void blendBackgroundDithering(unsigned line, unsigned visible) const;
+        BackgroundSample backgroundSample(PlanePixel pixel, unsigned plane) const;
+        void blendBackgroundDithering(unsigned line, unsigned visible,
+                                      const std::array<DitheringColumns, 4> &columns) const;
+        void paintDithering(unsigned line, unsigned x, unsigned count, std::uint32_t rgb) const;
         std::uint32_t paletteColor(unsigned index) const { return 0xff000000u | rgbPalette_[index]; }
         std::uint32_t backdropColor() const;
         void startDma(DmaMode mode);
@@ -121,7 +143,7 @@ namespace R2MEGA::Core
         Pixels pixels_{};
         struct DitheringFrame
         {
-            std::array<std::array<std::uint32_t, width>, height> samples{};
+            std::array<BackgroundRow, height> samples{};
             std::array<std::bitset<width>, height> visibleSprites{};
             Pixels output{};
             std::array<std::uint64_t, 4> outputPosition{};
