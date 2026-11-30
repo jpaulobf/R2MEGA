@@ -217,8 +217,8 @@ namespace R2MEGA::Core
     }
     std::uint8_t Board::readByte(std::uint32_t address)
     {
-        // Sem o barramento do Z80, a leitura vê o pré-fetch do 68000 (open bus).
-        if (z80BusUnavailable(address))
+        // O pré-fetch do 68000 fornece o valor do barramento aberto, inclusive na janela do Mega-CD ausente.
+        if (z80BusUnavailable(address) || (address >= 0x400000 && address <= 0x7fffff))
         {
             const auto word = cpu_.state().prefetch[1];
             return (address & 1) ? std::uint8_t(word) : std::uint8_t(word >> 8);
