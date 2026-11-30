@@ -45,6 +45,7 @@ namespace R2MEGA::Core
         void resetMapper();
 
     private:
+        static constexpr std::uint32_t saveRamBase = 0x200000;
         bool selectsSaveRam(std::uint32_t address) const;
         std::filesystem::path path_;
         std::string romName_;
@@ -53,7 +54,15 @@ namespace R2MEGA::Core
         bool ssf2Mapper_ = false;
         std::array<std::uint8_t, 8> romBanks_{};
         CartridgeSRAM saveRam_;
-        bool bankedSaveRam_ = false;
+        std::uint32_t saveRamStart_ = saveRamBase;
+        enum class SaveRamControl
+        {
+            Fixed,
+            EnableOnly,
+            EnableAndProtect
+        };
+        SaveRamControl saveRamControl_ = SaveRamControl::Fixed;
         bool saveRamEnabled_ = true;
+        bool saveRamWriteProtected_ = false;
     };
 }

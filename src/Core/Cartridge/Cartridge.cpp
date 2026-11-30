@@ -9,7 +9,6 @@ namespace R2MEGA::Core
 {
     namespace
     {
-        constexpr std::uint32_t saveRamBase = 0x200000;
         constexpr std::uint32_t controlStart = 0xa130f0;
         constexpr std::uint32_t controlEnd = 0xa130ff;
         constexpr std::uint32_t romBankSize = 0x80000;
@@ -51,14 +50,32 @@ namespace R2MEGA::Core
                              header->productCode.rfind("GM T-12056 ", 0) == 0;
         if (header && result.rom_.size() == saveRamBase)
         {
-            // A placa do FIFA '97 tem SRAM de 8 KiB e o cabeçalho omite o campo RA.
-            if (header->productCode == "GM T-172156-01")
-                result.saveRam_ = CartridgeSRAM(0x2000, 0xff);
             // O Sonic 3 seleciona a FRAM de 512 bytes no byte baixo da janela $200000-$2003FF.
-            else if (header->productCode == "GM MK-1079 -00")
+            if (header->productCode == "GM MK-1079 -00")
             {
                 result.saveRam_ = CartridgeSRAM(0x200, 0xff);
-                result.bankedSaveRam_ = true;
+                result.saveRamControl_ = SaveRamControl::EnableOnly;
+            }
+            // A placa do FIFA '97 tem SRAM de 8 KiB e o cabeçalho omite o campo RA.
+            else if (header->productCode == "GM T-172156-01")
+                result.saveRam_ = CartridgeSRAM(0x2000, 0xff);
+        }
+        if (header && result.saveRam_.size() == 0 && result.rom_[0x1b0] == 'R' && result.rom_[0x1b1] == 'A' &&
+            result.rom_[0x1b2] == 0xf8 && result.rom_[0x1b3] == 0x20)
+        {
+            // $F820 indica SRAM de 8 bits ligada aos endereços ímpares. O 68000 usa 24 bits de endereço.
+            const auto readAddress = [&result](std::size_t offset)
+            {
+                const auto *bytes = result.rom_.data() + offset;
+                return (std::uint32_t(bytes[1]) << 16) | (std::uint32_t(bytes[2]) << 8) | bytes[3];
+            };
+            const auto start = readAddress(0x1b4) | 1u;
+            const auto end = readAddress(0x1b8);
+            if (start >= saveRamBase && start <= end && end <= windowEnd)
+            {
+                result.saveRamStart_ = start - 1;
+                result.saveRam_ = CartridgeSRAM((end - start) / 2 + 1, 0xff);
+                result.saveRamControl_ = SaveRamControl::EnableAndProtect;
             }
         }
         result.resetMapper();
@@ -74,8 +91,11 @@ namespace R2MEGA::Core
         // O SSF2 mantém a primeira janela fixa e usa o byte baixo nas demais.
         if (slot == 0)
         {
-            if (bankedSaveRam_ && (address & 1))
+            if (saveRamControl_ != SaveRamControl::Fixed && (address & 1))
+            {
                 saveRamEnabled_ = (value & 1) != 0;
+                saveRamWriteProtected_ = saveRamControl_ == SaveRamControl::EnableAndProtect && (value & 2) != 0;
+            }
         }
         else if (!ssf2Mapper_)
             return false;
@@ -86,21 +106,22 @@ namespace R2MEGA::Core
 
     void Cartridge::resetMapper()
     {
-        saveRamEnabled_ = !bankedSaveRam_;
+        saveRamEnabled_ = saveRamControl_ != SaveRamControl::EnableOnly && saveRamStart_ >= rom_.size();
+        saveRamWriteProtected_ = false;
         for (unsigned slot = 0; slot < romBanks_.size(); ++slot)
             romBanks_[slot] = static_cast<std::uint8_t>(slot);
     }
 
     bool Cartridge::selectsSaveRam(std::uint32_t address) const
     {
-        return saveRamEnabled_ && address >= saveRamBase &&
-               (address - saveRamBase) / 2 < saveRam_.size();
+        return saveRamEnabled_ && address >= saveRamStart_ &&
+               (address - saveRamStart_) / 2 < saveRam_.size();
     }
 
     std::uint8_t Cartridge::readByte(std::uint32_t address) const
     {
         if (selectsSaveRam(address))
-            return address & 1 ? saveRam_.read((address - saveRamBase) / 2) : 0xff;
+            return address & 1 ? saveRam_.read((address - saveRamStart_) / 2) : 0xff;
         auto offset = address & romMask_;
         if (ssf2Mapper_)
             offset = romBanks_[offset / romBankSize] * romBankSize + offset % romBankSize;
@@ -109,8 +130,8 @@ namespace R2MEGA::Core
 
     void Cartridge::writeByte(std::uint32_t address, std::uint8_t value)
     {
-        if ((address & 1) && selectsSaveRam(address))
-            saveRam_.write((address - saveRamBase) / 2, value);
+        if (!saveRamWriteProtected_ && (address & 1) && selectsSaveRam(address))
+            saveRam_.write((address - saveRamStart_) / 2, value);
     }
 
     std::optional<Cartridge::Header> Cartridge::header() const
