@@ -421,6 +421,8 @@ namespace
         require(windows && count == 1, "Expected one SDL window to verify window sizes");
         auto *native = windows[0];
         SDL_free(windows);
+        require(!(SDL_GetWindowFlags(native) & SDL_WINDOW_RESIZABLE),
+                "Window borders must not allow resizing");
         const auto display = SDL_GetDisplayForWindow(native);
         window.render();
         const int menuHeight = static_cast<int>(std::ceil(ImGui::GetFrameHeight() * ImGui::GetIO().DisplayFramebufferScale.y));
@@ -458,7 +460,7 @@ namespace
         window.render();
         checkSizeAndCenter(1600, 1120 + menuHeight);
         require(SDL_SetWindowPosition(native, 50, 50) && SDL_SetWindowSize(native, 700, 600),
-                "Could not resize the window manually");
+                "Could not resize the window programmatically");
         window.render();
         checkSizeAndCenter(700, 600);
     }

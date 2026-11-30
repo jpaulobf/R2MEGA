@@ -175,10 +175,14 @@ int main(int argc, char **argv)
         rejected = true;
     }
     require(rejected);
+    const auto prefetchedWord = board.m68k().state().prefetch[1];
+    require(board.readWord(0x400000) == prefetchedWord);
+    require(board.readByte(0x41586d) == std::uint8_t(prefetchedWord));
+    require(board.readByte(0x7ffffe) == std::uint8_t(prefetchedWord >> 8));
     rejected = false;
     try
     {
-        board.readByte(0x400000);
+        board.readByte(0x800000);
     }
     catch (const std::logic_error &)
     {
@@ -530,6 +534,35 @@ int main(int argc, char **argv)
         require(board.readWord(0x200000) == 0x0019);
         board.writeByte(0xa130f1, 1);
         require(board.readWord(0x200000) == 0xff42 && board.readWord(0x2003fe) == 0xff6b);
+
+        // SRAM declarada no cabeçalho de um cartucho cuja ROM ocupa a mesma janela.
+        saveRom.resize(0x400000);
+        const unsigned char ramHeader[]{'R', 'A', 0xf8, 0x20, 0, 0x20, 0, 0, 0, 0x20, 0xff, 0xff};
+        std::copy(std::begin(ramHeader), std::end(ramHeader), saveRom.begin() + 0x1b0);
+        saveRom[0x200000] = 0x12;
+        saveRom[0x200001] = 0x34;
+        saveRom[0x210001] = 0x56;
+        board.insertCartridge(makeSaveRom(directory / "board-header-save.bin", "GM 00000000-00"));
+        require(board.readWord(0x200000) == 0x1234);
+        board.writeWord(0x200000, 0x789a);
+        board.writeByte(0xa130f1, 1);
+        require(board.readWord(0x200000) == 0xffff);
+        board.writeWord(0x200000, 0xab06);
+        board.writeByte(0x20ffff, 0xcd);
+        board.writeByte(0x210001, 0xef);
+        require(board.readWord(0x200000) == 0xff06);
+        require(board.readWord(0x20fffe) == 0xffcd && board.readByte(0x210001) == 0x56);
+        board.writeWord(0xa130f0, 3);
+        board.writeWord(0x200000, 0x0bcd);
+        require(board.readWord(0x200000) == 0xff06);
+        board.writeByte(0xa130f1, 0);
+        require(board.readWord(0x200000) == 0x1234);
+        board.writeByte(0xa130f1, 1);
+        board.writeByte(0x200001, 0x65);
+        board.reset();
+        require(board.readWord(0x200000) == 0x1234);
+        board.writeByte(0xa130f1, 1);
+        require(board.readWord(0x200000) == 0xff65 && board.readWord(0x20fffe) == 0xffcd);
     }
 
     {

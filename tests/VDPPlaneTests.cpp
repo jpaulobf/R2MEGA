@@ -143,6 +143,27 @@ static void testBackgroundDithering()
     writeCram(vdp, 1, 0x000e);
     clockFrame(vdp);
     require(vdp.filteredPixels()[1] == 0xffb4007e);
+
+    // O deslocamento por linha alinha a fase na tela, mas o xadrez do plano continua alternado.
+    setRegister(vdp, 11, 3);
+    writeVram(vdp, 0xe008, 10);
+    for (unsigned y = 0; y < 8; ++y)
+    {
+        writeVram(vdp, 0xf002 + 4 * y, std::uint16_t(y + 1));
+        writeVram(vdp, 320 + 4 * y, 0x1212);
+        writeVram(vdp, 322 + 4 * y, 0x1212);
+    }
+    clockFrame(vdp);
+    const auto raw = [&vdp](unsigned x, unsigned y)
+    { return vdp.pixels()[y * VDP::width + x]; };
+    require(raw(4, 0) == second && raw(4, 1) == second);
+    require(vdp.filteredPixels()[4] == 0xffb4007e && pixel(4, 1) == 0xffb4007e);
+    require(raw(36, 0) == second && raw(36, 1) == 0xfffc0000);
+    require(pixel(36, 0) == raw(36, 0) && pixel(36, 1) == raw(36, 1));
+    for (unsigned y = 0; y < 4; ++y)
+        for (unsigned x = 89 + y; x <= 92 + y; ++x)
+            require(pixel(x, y) == 0xffb4007e);
+
     vdp.reset();
     require(vdp.filteredPixels()[1] == 0xff000000);
 }
