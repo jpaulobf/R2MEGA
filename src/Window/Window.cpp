@@ -221,8 +221,7 @@ namespace R2MEGA::Window
         s.keyboardDialog.setMapping(s.keyboardConfig.load());
         if (s.inputCallbacks.setKeyboardMapping)
             s.inputCallbacks.setKeyboardMapping(s.keyboardDialog.mapping());
-        s.window = SDL_CreateWindow(Impl::applicationTitle, 960, 720,
-                                    SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        s.window = SDL_CreateWindow(Impl::applicationTitle, 960, 720, SDL_WINDOW_HIGH_PIXEL_DENSITY);
         if (!s.window)
             throw std::runtime_error(SDL_GetError());
         s.updateRefreshPeriod();
