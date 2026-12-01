@@ -1,4 +1,5 @@
 #pragma once
+#include "Core/Cartridge/EEPROM24C04.h"
 #include "Core/Memory/CartridgeSRAM.h"
 #include <array>
 #include <cstddef>
@@ -38,8 +39,10 @@ namespace R2MEGA::Core
         // A referência permanece válida enquanto o cartucho e sua imagem existirem.
         const std::vector<std::uint8_t> &rom() const { return rom_; }
 
-        std::uint8_t readByte(std::uint32_t address) const;
+        std::uint8_t readByte(std::uint32_t address, std::uint8_t openBus = 0) const;
+        std::uint16_t readWord(std::uint32_t address) const;
         void writeByte(std::uint32_t address, std::uint8_t value);
+        void writeWord(std::uint32_t address, std::uint16_t value);
         // Retorna verdadeiro para escritas no bloco de controle, inclusive em registradores ausentes.
         bool writeControl(std::uint32_t address, std::uint8_t value);
         void resetMapper();
@@ -53,6 +56,8 @@ namespace R2MEGA::Core
         std::uint32_t romMask_ = 0;
         bool ssf2Mapper_ = false;
         std::array<std::uint8_t, 8> romBanks_{};
+        std::optional<EEPROM24C04> acclaimEeprom_;
+        bool acclaimEepromSelected_ = false;
         CartridgeSRAM saveRam_;
         std::uint32_t saveRamStart_ = saveRamBase;
         enum class SaveRamControl

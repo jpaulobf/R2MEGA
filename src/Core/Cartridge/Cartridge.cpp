@@ -12,6 +12,11 @@ namespace R2MEGA::Core
         constexpr std::uint32_t controlStart = 0xa130f0;
         constexpr std::uint32_t controlEnd = 0xa130ff;
         constexpr std::uint32_t romBankSize = 0x80000;
+
+        constexpr bool acclaimEepromWindow(std::uint32_t address)
+        {
+            return address >= 0x200000 && address < 0x300000;
+        }
     }
 
     Cartridge Cartridge::load(const std::filesystem::path &path)
@@ -48,6 +53,8 @@ namespace R2MEGA::Core
         const auto header = result.header();
         result.ssf2Mapper_ = header && result.rom_.size() == 10 * romBankSize &&
                              header->productCode.rfind("GM T-12056 ", 0) == 0;
+        if (header && result.rom_.size() == 0x400000 && header->productCode.rfind("GM T-81406 ", 0) == 0)
+            result.acclaimEeprom_.emplace();
         if (header && result.rom_.size() == saveRamBase)
         {
             // O Sonic 3 seleciona a FRAM de 512 bytes no byte baixo da janela $200000-$2003FF.
@@ -78,6 +85,10 @@ namespace R2MEGA::Core
                 result.saveRamControl_ = SaveRamControl::EnableAndProtect;
             }
         }
+        // Buck Rogers omite a SRAM de 8 KiB em $200001-$203FFF no cabeçalho.
+        if (header && result.saveRam_.size() == 0 && result.rom_.size() == 0x100000 &&
+            header->productCode == "GM T-50286 -00")
+            result.saveRam_ = CartridgeSRAM(0x2000, 0xff);
         result.resetMapper();
         return result;
     }
@@ -105,6 +116,9 @@ namespace R2MEGA::Core
 
     void Cartridge::resetMapper()
     {
+        acclaimEepromSelected_ = false;
+        if (acclaimEeprom_)
+            acclaimEeprom_->resetBus();
         saveRamEnabled_ = saveRamControl_ != SaveRamControl::EnableOnly && saveRamStart_ >= rom_.size();
         saveRamWriteProtected_ = false;
         for (unsigned slot = 0; slot < romBanks_.size(); ++slot)
@@ -117,8 +131,10 @@ namespace R2MEGA::Core
                (address - saveRamStart_) / 2 < saveRam_.size();
     }
 
-    std::uint8_t Cartridge::readByte(std::uint32_t address) const
+    std::uint8_t Cartridge::readByte(std::uint32_t address, std::uint8_t openBus) const
     {
+        if (acclaimEepromSelected_ && acclaimEepromWindow(address))
+            return (address & 1) ? acclaimEeprom_->data() : openBus;
         if (selectsSaveRam(address))
             return address & 1 ? saveRam_.read((address - saveRamStart_) / 2) : 0xff;
         auto offset = address & romMask_;
@@ -127,10 +143,35 @@ namespace R2MEGA::Core
         return offset < rom_.size() ? rom_[offset] : 0xff;
     }
 
+    std::uint16_t Cartridge::readWord(std::uint32_t address) const
+    {
+        return (std::uint16_t(readByte(address)) << 8) | readByte(address + 1);
+    }
+
     void Cartridge::writeByte(std::uint32_t address, std::uint8_t value)
     {
+        if (acclaimEeprom_ && acclaimEepromWindow(address))
+        {
+            if (address & 1)
+                acclaimEeprom_->setData(value & 1);
+            else
+                acclaimEeprom_->setClock(value & 1);
+            return;
+        }
         if (!saveRamWriteProtected_ && (address & 1) && selectsSaveRam(address))
             saveRam_.write((address - saveRamStart_) / 2, value);
+    }
+
+    void Cartridge::writeWord(std::uint32_t address, std::uint16_t value)
+    {
+        // Na placa Acclaim de 32 Mbit, a escrita com ambas as vias seleciona a fonte das leituras.
+        if (acclaimEeprom_ && acclaimEepromWindow(address))
+        {
+            acclaimEepromSelected_ = (value & 1) == 0;
+            return;
+        }
+        writeByte(address, std::uint8_t(value >> 8));
+        writeByte(address + 1, std::uint8_t(value));
     }
 
     std::optional<Cartridge::Header> Cartridge::header() const
