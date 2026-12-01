@@ -14,6 +14,16 @@ namespace R2MEGA::Core
         constexpr double pcmScale = 1.0 / (32768.0 * Scheduler::MasterClock);
         const double audioHighPass = std::exp(-2.0 * 3.14159265358979323846 * 20.0 / Board::AudioSampleRate);
 
+        constexpr bool unusedIoRegisters(std::uint32_t address)
+        {
+            return address >= 0xa10020 && address <= 0xa100ff;
+        }
+
+        constexpr bool edgeModemWindow(std::uint32_t address)
+        {
+            return address >= 0xb80000 && address <= 0xb9ffff;
+        }
+
         [[noreturn]] void notImplemented()
         {
             throw std::logic_error("R2MEGA machine emulation is not implemented yet");
@@ -217,12 +227,16 @@ namespace R2MEGA::Core
     }
     std::uint8_t Board::readByte(std::uint32_t address)
     {
-        // O pré-fetch do 68000 fornece o valor do barramento aberto, inclusive na janela do Mega-CD ausente.
-        if (z80BusUnavailable(address) || (address >= 0x400000 && address <= 0x7fffff))
+        // O pré-fetch do 68000 fornece o valor do barramento aberto quando nenhum dispositivo responde.
+        if (z80BusUnavailable(address) || (address >= 0x400000 && address <= 0x7fffff) ||
+            unusedIoRegisters(address))
         {
             const auto word = cpu_.state().prefetch[1];
             return (address & 1) ? std::uint8_t(word) : std::uint8_t(word >> 8);
         }
+        // Estado inativo da janela do Edge 16 para jogos executados sem modem.
+        if (edgeModemWindow(address))
+            return 0;
         if (address <= Cartridge::windowEnd)
             return cartridge_.readByte(address);
         if (address >= 0xa10000 && address <= 0xa1001f)
@@ -285,7 +299,7 @@ namespace R2MEGA::Core
 
     void Board::writeByte(std::uint32_t address, std::uint8_t value)
     {
-        if (z80BusUnavailable(address))
+        if (z80BusUnavailable(address) || unusedIoRegisters(address) || edgeModemWindow(address))
             return;
         if (address <= Cartridge::windowEnd)
         {
@@ -349,7 +363,7 @@ namespace R2MEGA::Core
     {
         if (address & 1)
             throw std::invalid_argument("Unaligned 68000 word write");
-        if (z80BusUnavailable(address))
+        if (z80BusUnavailable(address) || unusedIoRegisters(address) || edgeModemWindow(address))
             return;
         if (cartridge_.writeControl(address + 1, std::uint8_t(value)))
             return;
