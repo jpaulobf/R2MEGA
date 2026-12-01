@@ -59,4 +59,31 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 | Asterix and the Great Rescue | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Atomic Robo-Kid | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Atomic Runner | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| B.O.B. (Rev A) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Baby Boom (Proto) (1994-06-03) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Baby Boom (Proto) (1994-06-06) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Baby Boom (Proto) (1994-08-11) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Back to the Future Part III | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Ballz 3D - Fighting at Its Ballziest ~ Ballz 3D - The Battle of the Ballz | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Barbie Super Model | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Barbie Vacation Adventure (Proto) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Barkley Shut Up and Jam 2 | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Barkley Shut Up and Jam! | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Bass Masters Classic - Pro Edition | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Bass Masters Classic | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Batman - Revenge of the Joker | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Batman - The Video Game | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Battle Squadron (1991-01-18) (Sega Channel) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Battle Squadron | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Battlemaster | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| BattleTech - A Game of Armored Combat | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Battletoads | World | ⭐⭐⭐⭐⭐ | SFI - rodado até a fase 3 |
+| Battletoads-Double Dragon | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Beast Wrestler | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Beauty and the Beast - Roar of the Beast | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Beavis and Butt-Head | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Best of the Best - Championship Karate | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Beyond Oasis | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Beyond Zero Tolerance (Proto) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Bible Adventures (Unl) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Sonic The Hedgehog | USA | ⭐⭐⭐⭐⭐ | SFI - rodado até o início do mundo 2 |
