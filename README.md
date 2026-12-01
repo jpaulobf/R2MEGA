@@ -1,7 +1,7 @@
 # R2MEGA
 
 <div align="center">
-  <img src="https://github.com/jpaulobf/R2SEGA8/blob/main/assets/r2mega.png" height="380"/>
+  <img src="https://github.com/jpaulobf/R2MEGA/blob/main/assets/r2mega.png" height="380"/>
 </div>
 
 <br>
