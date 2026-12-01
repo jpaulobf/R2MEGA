@@ -6,16 +6,81 @@
 
 <br>
 
-Emulador de Sega Mega Drive / Genesis em C++17, em desenvolvimento. O núcleo
-inclui M68000, Z80, VDP, PSG, YM2612 e controles de três botões. A precisão de
-ciclos e a renderização dot a dot ainda estão em evolução.
+O **R2MEGA** é um emulador de **Sega Mega Drive / Genesis** para revisitar os
+jogos do console no computador. Dá para jogar sozinho ou em dupla, usar
+teclado ou controle e ajustar a imagem e o som do seu jeito.
 
-Consulte os resultados dos testes na [lista de compatibilidade](COMPATIBILITY_LIST.md).
+## O que melhorou
 
-## Compilação
+- **Mais jogos funcionando.** *Beyond Oasis* agora abre, *Blades of Vengeance*
+  passa da tela de título e a tela dividida de *Bonanza Bros.* foi corrigida.
+- **Mais opções de imagem.** A janela se ajusta ao jogo. Você pode aumentar a
+  imagem mantendo os pixels bem definidos, suavizá-la ou usar linhas de
+  varredura para lembrar uma TV de tubo.
+- **Som estéreo com volume ajustável.** Dá para mudar o volume geral ou
+  ajustar e silenciar canais de som individualmente.
+
+O emulador segue em desenvolvimento. Na versão 0.3.5, todos os 23 títulos e
+variantes adicionados à lista na letra B chegaram à primeira fase ou ao
+primeiro trecho jogável nos testes.
+Veja as observações de cada jogo na [lista de compatibilidade](COMPATIBILITY_LIST.md)
+e acompanhe as mudanças por versão no [changelog](CHANGELOG.md).
+
+## Como jogar
+
+Baixe o pacote para Windows ou Linux, extraia o arquivo e abra o emulador.
+Os downloads ficam na [página de versões do R2MEGA](https://github.com/jpaulobf/R2MEGA/releases).
+
+- Use **File > Open...** ou **Ctrl+O** para abrir uma ROM em `.md`, `.gen`,
+  `.bin`, `.smd` ou um `.zip` com uma ROM compatível. O seletor abre na pasta
+  do último jogo carregado.
+- **File > Recent Files** reabre até dez jogos recentes. Pressione **F12**
+  para reiniciar o jogo atual ou use **File > Unload** para voltar à tela inicial.
+- Para acelerar o jogo, ative **Hacks > Enable Fast-Forward** e segure **Tab**.
+
+## Controles
+
+Os dois jogadores começam com o teclado, usando o esquema de três botões
+do Mega Drive.
+
+| Função | Jogador 1 | Jogador 2 |
+| --- | --- | --- |
+| Direções | W, S, A, D | Setas |
+| A | J | Z |
+| B | K | X |
+| C | L | C |
+| Start | Enter | 1 |
+
+Para usar um controle, escolha o jogador em **Input > Player Controller** e
+selecione **Joystick**. Use o direcional ou o analógico esquerdo para se mover.
+Os botões da esquerda, de baixo e da direita correspondem a A, B e C. O botão
+Start funciona como no console.
+
+Para trocar as teclas, abra **Input > Configure Keyboard...** e clique em
+**Save** para guardar suas preferências. **Default** restaura as teclas
+originais no diálogo.
+
+## Imagem e som
+
+- **Tamanho da janela.** No menu **Display**, escolha de **1X** a **5X** ou
+  use os atalhos de **Ctrl+1** a **Ctrl+5**.
+- **Nitidez.** **Display > Integer Scaling** vem ativado e mantém os pixels
+  do mesmo tamanho ao ampliar a imagem. **Bilinear Filter** suaviza a imagem
+  ampliada.
+- **Efeito de TV de tubo.** Ative **Display > Scanlines** e ajuste a
+  intensidade em **Scanline Levels**.
+- **Sincronização com o monitor.** **Display > VSync** vem ativado e ajuda a
+  evitar cortes na imagem durante o movimento.
+- **Volume.** No menu **Audio**, ajuste o volume geral em **Master** ou use
+  **Mute** para silenciar. Você também pode ajustar cada canal individualmente.
+
+<details>
+<summary>Compilação e testes para quem desenvolve</summary>
+
+### Compilação
 
 Requer CMake 3.16+, compilador C++17 e Git. A configuração gráfica obtém zlib,
-SDL3 e Dear ImGui na primeira execução:
+SDL3 e Dear ImGui na primeira execução.
 
 ```sh
 cmake -S . -B build -DR2MEGA_BUILD_GUI=ON
@@ -25,7 +90,7 @@ ctest --test-dir build -C Debug --output-on-failure
 
 Para compilar somente o núcleo, use `-DR2MEGA_BUILD_GUI=OFF`.
 
-## Auditoria do MC68000
+### Auditoria do MC68000
 
 O alvo `m68k_vector_runner` executa os vetores independentes com a CPU isolada.
 Baixe os dois arquivos ZIP nas revisões usadas pela auditoria e salve-os como
@@ -43,52 +108,7 @@ se o gerador CMake usar múltiplas configurações. Use `--opcode 4e76` para
 executar apenas os casos de um opcode. O CSV contém as 65.536 palavras, os
 totais por fonte e o primeiro caso divergente por opcode.
 
-## ROMs e controles
-
-`File > Open...` ou `Ctrl+O` carrega arquivos `.md`, `.gen`, `.bin`, `.smd` e
-arquivos `.zip` com uma ROM compatível. `File > Reset` ou `F12` reinicia o jogo
-atual. `File > Unload` descarrega a ROM e volta à tela inicial do emulador.
-
-O controle padrão de ambos os jogadores é o teclado.
-
-| Função | Jogador 1 | Jogador 2 |
-| --- | --- | --- |
-| Direções | W, S, A, D | Setas |
-| A | J | Z |
-| B | K | X |
-| C | L | C |
-| Start | Enter | 1 |
-
-Em `Input > Player Controller`, cada jogador pode escolher `Keyboard` ou
-`Joystick`. Os gamepads SDL usam D-pad ou analógico esquerdo para as direções,
-Oeste para A, Sul para B, Leste para C e Start para Start. O primeiro gamepad
-conectado atende o primeiro jogador que estiver configurado como Joystick.
-
-`Input > Configure Keyboard...` altera as teclas dos dois jogadores. `Save`
-grava o mapeamento em `resources/keyboard.ini`, relativo ao diretório de
-trabalho; `Default` restaura o padrão no diálogo.
-
-## Apresentação
-
-`Display > VSync` começa ativado e sincroniza a apresentação com o monitor.
-A emulação segue o relógio do console em ambos os modos, a cerca de 59,92 FPS
-no perfil NTSC atual. Num monitor mais rápido, a janela pode reapresentar o
-último quadro. O título mostra os FPS emulados.
-
-`Display > Integer Scaling` começa ativado e usa o maior múltiplo inteiro que
-cabe na janela. Isso mantém todos os pixels do jogo com o mesmo tamanho durante
-o scroll. A janela usa escala fracionária quando o vídeo fica menor que a
-resolução original ou quando a opção está desativada.
-
-`Hacks > Enable Fast-Forward` permite acelerar enquanto Tab estiver pressionado
-e suspende temporariamente o VSync durante o avanço rápido.
-
-## Áudio
-
-O áudio estéreo a 48 kHz combina os tons e o ruído do SN76489 com a
-síntese FM e o DAC do YM2612. O SDL3 usa o dispositivo de áudio padrão.
-Ao pausar, trocar de ROM ou alternar o avanço rápido, o emulador descarta
-as amostras enfileiradas.
+</details>
 
 ## Licença
 
