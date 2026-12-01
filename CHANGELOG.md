@@ -2,6 +2,11 @@
 
 Todas as mudanças notáveis do R2MEGA são documentadas aqui.
 
+## v0.3.3 — Compatibilidade
+
+- Corrigido o corte no logotipo da Sega na abertura de **Bass Masters Classic - Pro Edition (USA)**. O VDP agora ignora escritas nos registradores exclusivos do Modo 5 enquanto esse modo está desativado.
+- Corrigido o travamento na inicialização de **Beyond Oasis (USA)**. Cartuchos sem o mapeador SSF2 agora ignoram escritas nos registradores de seleção de bancos.
+
 ## v0.3.2 — Tamanho da janela
 
 - A janela se ajusta automaticamente ao quadro de 256 × 224 em H32 ou 320 × 224 em H40, respeitando a escala do vídeo e reservando espaço para a barra de menu.
