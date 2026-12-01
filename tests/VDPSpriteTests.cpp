@@ -66,7 +66,7 @@ static std::uint32_t pixel(const VDP &vdp, unsigned x, unsigned y)
 static void setup(VDP &vdp)
 {
     vdp.reset();
-    setRegister(vdp, 1, 0x40);
+    setRegister(vdp, 1, 0x44);
     setRegister(vdp, 2, 0x30);
     setRegister(vdp, 4, 7);
     setRegister(vdp, 5, 0x68); // Tabela de sprites em $D000.

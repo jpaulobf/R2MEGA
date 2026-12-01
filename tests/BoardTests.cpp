@@ -71,6 +71,7 @@ int main(int argc, char **argv)
         require(counterBoard->readWord(0xc00008) == 1 &&
                 counterBoard->readByte(0xc00008) == 0 &&
                 counterBoard->readByte(0xc00009) == 1);
+        counterBoard->writeWord(0xc00004, 0x8104);
         counterBoard->writeWord(0xc00004, 0x8f02);
         counterBoard->writeWord(0xc00004, 0x4000);
         counterBoard->writeWord(0xc00004, 0);
@@ -91,7 +92,7 @@ int main(int argc, char **argv)
         counterBoard->writeByte(0xc00002, 0x66);
         require(counterBoard->vdp().vramByte(10) == 0x66 && counterBoard->vdp().vramByte(11) == 0x66);
 
-        counterBoard->writeWord(0xc00004, 0x8110); // Habilita DMA.
+        counterBoard->writeWord(0xc00004, 0x8114); // Habilita DMA.
         counterBoard->writeWord(0xc00004, 0x8f01); // Incremento de um byte.
         counterBoard->writeWord(0xc00004, 0x9304);
         counterBoard->writeWord(0xc00004, 0x9400);
@@ -114,6 +115,7 @@ int main(int argc, char **argv)
         require(response.kind == M68KInterruptResponse::Kind::Autovector &&
                 interruptBoard->vdp().interruptLevel() == 0);
     }
+    board.writeWord(0xc00004, 0x8104);
     board.writeWord(0xc00004, 0x8f02); // Incremento automático de dois bytes.
     board.writeWord(0xc00004, 0xc000); // Endereço zero da CRAM.
     board.writeWord(0xc00006, 0x0000);
@@ -179,6 +181,15 @@ int main(int argc, char **argv)
     require(board.readWord(0x400000) == prefetchedWord);
     require(board.readByte(0x41586d) == std::uint8_t(prefetchedWord));
     require(board.readByte(0x7ffffe) == std::uint8_t(prefetchedWord >> 8));
+    require(board.readByte(0xa10020) == std::uint8_t(prefetchedWord >> 8));
+    require(board.readWord(0xa100fe) == prefetchedWord);
+    require(board.readByte(0xa100ff) == std::uint8_t(prefetchedWord));
+    board.writeWord(0xa100fe, 0xffff);
+    require(board.readWord(0xa100fe) == prefetchedWord);
+    board.writeByte(0xb8000c, 0xff);
+    board.writeWord(0xb9fffe, 0xffff);
+    require(board.readByte(0xb8000c) == 0);
+    require(board.readWord(0xb9fffe) == 0);
     rejected = false;
     try
     {
@@ -335,7 +346,7 @@ int main(int argc, char **argv)
     auto dmaBoardStorage = std::make_unique<Board>();
     Board &dmaBoard = *dmaBoardStorage;
     dmaBoard.insertCartridge(Cartridge::load(dmaPath));
-    dmaBoard.writeWord(0xc00004, 0x8110); // Habilita DMA.
+    dmaBoard.writeWord(0xc00004, 0x8114); // Habilita DMA.
     dmaBoard.writeWord(0xc00004, 0x8f02); // Incremento de dois bytes.
     dmaBoard.writeWord(0xc00004, 0x9302); // Duas palavras.
     dmaBoard.writeWord(0xc00004, 0x9400);
@@ -359,7 +370,7 @@ int main(int argc, char **argv)
     dmaBoard.writeWord(0xc00004, 0x0000);
     dmaBoard.writeWord(0xc00000, 0);
     dmaBoard.writeWord(0xc00000, 0);
-    dmaBoard.writeWord(0xc00004, 0x8150); // DMA e exibição habilitadas.
+    dmaBoard.writeWord(0xc00004, 0x8154); // DMA e exibição habilitadas.
     dmaBoard.writeWord(0xc00004, 0x9301);
     dmaBoard.writeWord(0xc00004, 0x9400);
     dmaBoard.writeWord(0xc00004, 0x9522); // Origem: cor em $000044.
@@ -539,10 +550,15 @@ int main(int argc, char **argv)
         saveRom.resize(0x400000);
         const unsigned char ramHeader[]{'R', 'A', 0xf8, 0x20, 0, 0x20, 0, 0, 0, 0x20, 0xff, 0xff};
         std::copy(std::begin(ramHeader), std::end(ramHeader), saveRom.begin() + 0x1b0);
+        saveRom[0x080000] = 0x5a;
         saveRom[0x200000] = 0x12;
         saveRom[0x200001] = 0x34;
         saveRom[0x210001] = 0x56;
         board.insertCartridge(makeSaveRom(directory / "board-header-save.bin", "GM 00000000-00"));
+        // Cartuchos sem o mapeador SSF2 ignoram escritas nos registradores de banco.
+        require(board.tryWriteByte(0xa130f3, 0));
+        require(board.tryWriteWord(0xa130fe, 0));
+        require(board.readByte(0x080000) == 0x5a);
         require(board.readWord(0x200000) == 0x1234);
         board.writeWord(0x200000, 0x789a);
         board.writeByte(0xa130f1, 1);

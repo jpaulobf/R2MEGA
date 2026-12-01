@@ -44,6 +44,23 @@ int main()
     vdp.reset();
     require(vdp.frame() == 0 && vdp.line() == 0 && vdp.cycleInLine() == 0);
 
+    vdp.writeControl(0x8b03); // Primeiro registrador exclusivo do modo 5.
+    require(vdp.registerValue(11) == 0);
+    vdp.writeControl(0x8104);
+    vdp.writeControl(0x8f02);
+    vdp.writeControl(0x8120); // Desliga o modo 5, como na abertura de Bass Masters.
+    vdp.writeControl(0x8a05);
+    vdp.writeControl(0x8c81);
+    vdp.writeControl(0x8f01);
+    vdp.writeControl(0x9001);
+    vdp.writeControl(0x8164);
+    require(vdp.registerValue(10) == 5 && vdp.registerValue(15) == 2);
+    require(vdp.visibleWidth() == VDP::h32Width && vdp.registerValue(16) == 0);
+    vdp.writeControl(0x8c81);
+    vdp.writeControl(0x9001);
+    require(vdp.visibleWidth() == VDP::width && vdp.registerValue(16) == 1);
+    vdp.reset();
+
     VDP vertical;
     vertical.writeControl(0x8120); // Habilita a interrupção vertical com a imagem desligada.
     for (std::uint32_t i = 0; i < VDP::visibleLines * VDP::masterCyclesPerLine + VDP::verticalInterruptCycle; ++i)
@@ -117,6 +134,7 @@ int main()
 
     auto wideCounter = std::make_unique<VDP>();
     wideCounter->reset();
+    wideCounter->writeControl(0x8104);
     wideCounter->writeControl(0x8c01); // H40.
     while (wideCounter->readHvCounter() != 0x00b6)
         wideCounter->clock();
@@ -129,7 +147,7 @@ int main()
 
     auto fifo = std::make_unique<VDP>();
     fifo->reset();
-    fifo->writeControl(0x8140); // Exibição ativa reduz os slots disponíveis.
+    fifo->writeControl(0x8144); // Exibição ativa reduz os slots disponíveis.
     fifo->writeControl(0x8f02);
     fifo->writeControl(0x4000); // VRAM $0000.
     fifo->writeControl(0);
@@ -152,6 +170,7 @@ int main()
     require(fifo->cramWord(0) == 0x00e0);
 
     auto interruptedWrite = std::make_unique<VDP>();
+    interruptedWrite->writeControl(0x8104);
     interruptedWrite->writeControl(0x8f02);
     interruptedWrite->writeControl(0x50b2);
     interruptedWrite->writeControl(0x0003); // Escrita na VRAM em $D0B2.
@@ -180,7 +199,7 @@ int main()
     require(blankFifo->readStatus() == 0x0200 && blankFifo->cramWord(0) == 0x000e);
 
     auto h32Slots = std::make_unique<VDP>();
-    h32Slots->writeControl(0x8140);
+    h32Slots->writeControl(0x8144);
     h32Slots->writeControl(0xc000);
     h32Slots->writeControl(0);
     require(h32Slots->tryWriteData(0x000e));
@@ -191,7 +210,7 @@ int main()
     require(h32Slots->cramWord(0) == 0x000e);
 
     auto h40Slots = std::make_unique<VDP>();
-    h40Slots->writeControl(0x8140);
+    h40Slots->writeControl(0x8144);
     h40Slots->writeControl(0x8c01);
     h40Slots->writeControl(0xc000);
     h40Slots->writeControl(0);
@@ -205,7 +224,7 @@ int main()
     auto contested = std::make_unique<VDP>();
     contested->setDmaReader([](std::uint32_t)
                             { return std::uint16_t(0x00e0); });
-    contested->writeControl(0x8150); // Exibição e DMA habilitadas.
+    contested->writeControl(0x8154); // Exibição e DMA habilitadas.
     contested->writeControl(0x8f02);
     contested->writeControl(0x9301);
     contested->writeControl(0x9400);
@@ -228,7 +247,7 @@ int main()
     for (unsigned h40 = 0; h40 < 2; ++h40)
     {
         auto timedFill = std::make_unique<VDP>();
-        timedFill->writeControl(0x8110);
+        timedFill->writeControl(0x8114);
         timedFill->writeControl(std::uint16_t(0x8c00 | h40));
         timedFill->writeControl(0x8f01);
         timedFill->writeControl(0x932c); // 300 bytes de preenchimento.
@@ -254,6 +273,7 @@ int main()
     priority.acknowledgeInterrupt(4);
     require(priority.interruptLevel() == 0);
 
+    vdp.writeControl(0x8104);
     vdp.writeControl(0x8f02); // Incremento automático de dois bytes.
     vdp.writeControl(0x5234); // Escrita na VRAM em $1234.
     vdp.writeControl(0x0000);
@@ -294,7 +314,7 @@ int main()
     require((vdp.readStatus() & 0x0300) == 0x0200 &&
             vdp.vsramWord(39) == 0x0456 && vdp.vsramWord(0) == 0x0123 &&
             vdp.vsramWord(1) == 0);
-    vdp.writeControl(0x8140); // Habilita a exibição.
+    vdp.writeControl(0x8144); // Habilita a exibição.
     require(vdp.readStatus() == 0x0200);
     for (unsigned i = 0; i <= 860; ++i)
         vdp.clock();
@@ -310,7 +330,7 @@ int main()
     require(vdp.cramWord(0) == 0 && vdp.vramByte(0x1234) == 0);
 
     VDP dma;
-    dma.writeControl(0x8110); // Habilita DMA com a exibição desligada.
+    dma.writeControl(0x8114); // Habilita DMA com a exibição desligada.
     dma.writeControl(0x8f01); // Incremento de um byte.
     dma.writeControl(0x9310); // Comprimento: 16 bytes.
     dma.writeControl(0x9400);

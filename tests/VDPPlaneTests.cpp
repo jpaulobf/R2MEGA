@@ -45,11 +45,34 @@ static void clockFrame(VDP &vdp)
         vdp.clock();
 }
 
+static void testPlaneNameTableWrap()
+{
+    VDP vdp;
+    vdp.reset();
+    setRegister(vdp, 1, 0x44);
+    setRegister(vdp, 2, 0x28);  // Plano A em $A000.
+    setRegister(vdp, 16, 0x13); // 128 por 64 células nos registradores.
+    writeCram(vdp, 1, 0x000e);
+    writeCram(vdp, 2, 0x00e0);
+    writeVsram(vdp, 0, 0x07fa); // -6 pixels no topo da tela.
+
+    writeVram(vdp, 32 + 2 * 4, 0x1000);
+    writeVram(vdp, 64 + 2 * 4, 0x2000);
+    writeVram(vdp, 0xbf02, 1); // Linha 31, coluna 1.
+    writeVram(vdp, 0xdf02, 2); // Linha 63 sem o limite de endereçamento.
+    writeVram(vdp, 0xa002, 2); // Linha 0, coluna 1.
+    writeVram(vdp, 64, 0x2000);
+
+    clockFrame(vdp);
+    require(vdp.pixels()[8] == 0xfffc0000);
+    require(vdp.pixels()[6 * VDP::width + 8] == 0xff00fc00);
+}
+
 static void testBackgroundDithering()
 {
     VDP vdp;
     vdp.reset();
-    setRegister(vdp, 1, 0x40);
+    setRegister(vdp, 1, 0x44);
     setRegister(vdp, 2, 0x30); // Plano A em $C000.
     setRegister(vdp, 3, 0x2c); // Janela em $B000.
     setRegister(vdp, 4, 7);    // Plano B em $E000.
@@ -171,10 +194,11 @@ static void testBackgroundDithering()
 int main(int argc, char **argv)
 {
     require(argc == 2);
+    testPlaneNameTableWrap();
     testBackgroundDithering();
     VDP vdp;
     vdp.reset();
-    setRegister(vdp, 1, 0x40); // Exibição ativa.
+    setRegister(vdp, 1, 0x44); // Exibição ativa.
     setRegister(vdp, 2, 0x30); // Plano A em $C000.
     setRegister(vdp, 4, 0x07); // Plano B em $E000.
     setRegister(vdp, 15, 2);
@@ -231,6 +255,7 @@ int main(int argc, char **argv)
 
     vdp.reset();
     require(vdp.pixels()[0] == 0xff000000);
+    setRegister(vdp, 1, 0x04);
     setRegister(vdp, 2, 0x30);
     setRegister(vdp, 4, 0x07);
     setRegister(vdp, 15, 2);
@@ -239,13 +264,13 @@ int main(int argc, char **argv)
     writeVram(vdp, 0xe000, 1);
     clockFrame(vdp);
     require(vdp.pixels()[0] == 0xff000000); // Exibição desligada oculta os planos.
-    setRegister(vdp, 1, 0x40);
+    setRegister(vdp, 1, 0x44);
     clockFrame(vdp);
     require(vdp.pixels()[0] == 0xfffc0000 && vdp.pixels()[1] == 0xff000000);
 
     VDP scroll;
     scroll.reset();
-    setRegister(scroll, 1, 0x40);
+    setRegister(scroll, 1, 0x44);
     setRegister(scroll, 4, 7);
     setRegister(scroll, 13, 0x3c);
     setRegister(scroll, 15, 2);
@@ -296,7 +321,7 @@ int main(int argc, char **argv)
 
     VDP window;
     window.reset();
-    setRegister(window, 1, 0x40);
+    setRegister(window, 1, 0x44);
     setRegister(window, 2, 0x30); // Plano A em $C000.
     setRegister(window, 3, 0x2c); // Janela em $B000.
     setRegister(window, 4, 7);    // Plano B em $E000.
