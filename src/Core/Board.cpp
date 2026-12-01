@@ -238,7 +238,7 @@ namespace R2MEGA::Core
         if (edgeModemWindow(address))
             return 0;
         if (address <= Cartridge::windowEnd)
-            return cartridge_.readByte(address);
+            return cartridge_.readByte(address, std::uint8_t(cpu_.state().prefetch[1] >> 8));
         if (address >= 0xa10000 && address <= 0xa1001f)
             return controllers_.readByte(address - 0xa10000);
         if (address >= 0xa00000 && address <= 0xa03fff)
@@ -269,6 +269,8 @@ namespace R2MEGA::Core
     {
         if (address & 1)
             throw std::invalid_argument("Unaligned 68000 word read");
+        if (address <= Cartridge::windowEnd)
+            return cartridge_.readWord(address);
         if (z80BusUnavailable(address))
             return cpu_.state().prefetch[1];
         if (address >= 0xa00000 && address < 0xa06000)
@@ -369,8 +371,7 @@ namespace R2MEGA::Core
             return;
         if (address <= Cartridge::windowEnd)
         {
-            cartridge_.writeByte(address, std::uint8_t(value >> 8));
-            cartridge_.writeByte(address + 1, std::uint8_t(value));
+            cartridge_.writeWord(address, value);
             return;
         }
         if (address >= 0xa04000 && address < 0xa06000)
@@ -447,13 +448,13 @@ namespace R2MEGA::Core
             return audioRam_.read(address & 0x1fff);
         if (address >= 0x4000 && address < 0x6000)
             return ym2612_.readPort(address & 3);
-        if (address >= 0x6100 && address < 0x7f00)
-            return 0xff; // Faixa sem dispositivo conectado no barramento do Z80.
+        if (address >= 0x6000 && address < 0x7f00)
+            return 0xff; // O seletor de banco só aceita escrita. O restante da faixa está livre.
         if (address >= 0x8000)
         {
             const auto mapped = (std::uint32_t(z80Bank_) << 15) | (address & 0x7fff);
             if (mapped <= Cartridge::windowEnd)
-                return cartridge_.readByte(mapped);
+                return cartridge_.readByte(mapped, std::uint8_t(cpu_.state().prefetch[1] >> 8));
             if (mapped >= 0xe00000)
                 return workRam_.read(mapped & 0xffff);
         }
