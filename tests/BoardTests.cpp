@@ -468,6 +468,7 @@ int main(int argc, char **argv)
     for (unsigned bit = 0; bit < 9; ++bit)
         z80Board->writeMemory(0x6000, std::uint8_t((0x1fe >> bit) & 1));
     z80Board->writeByte(0xff0000, 0x5a);
+    require(z80Board->readMemory(0x6000) == 0xff && z80Board->readMemory(0x60ff) == 0xff);
     require(z80Board->readMemory(0x8000) == 0x5a); // Banco $FF0000: Work RAM.
     z80Board->writeMemory(0x8001, 0x3c);
     require(z80Board->readByte(0xff0001) == 0x3c);
@@ -479,7 +480,103 @@ int main(int argc, char **argv)
     require(z80Board->readMemory(0x8000) == 0x76); // O 68000 também programa o banco.
 
     {
-        std::vector<unsigned char> saveRom(0x200000);
+        std::vector<unsigned char> acclaimRom(0x400000);
+        const std::string_view console = "SEGA MEGA DRIVE";
+        const std::string_view product = "GM T-81406 -00";
+        std::copy(console.begin(), console.end(), acclaimRom.begin() + 0x100);
+        std::copy(product.begin(), product.end(), acclaimRom.begin() + 0x180);
+        acclaimRom[0x200000] = 0x12;
+        acclaimRom[0x200001] = 0x34;
+        acclaimRom[0x2fffff] = 0x56;
+        acclaimRom[0x300000] = 0x78;
+        const auto acclaimPath = directory / "board-acclaim-eeprom.bin";
+        std::ofstream file(acclaimPath, std::ios::binary);
+        file.write(reinterpret_cast<const char *>(acclaimRom.data()), acclaimRom.size());
+        file.close();
+        require(bool(file));
+        board.insertCartridge(Cartridge::load(acclaimPath));
+
+        const auto clock = [&](bool high)
+        { board.writeByte(0x200000, high); };
+        const auto data = [&](bool high)
+        { board.writeByte(0x200001, high); };
+        const auto start = [&]
+        {
+            data(true);
+            clock(true);
+            data(false);
+            clock(false);
+        };
+        const auto stop = [&]
+        {
+            data(false);
+            clock(true);
+            data(true);
+        };
+        const auto send = [&](std::uint8_t value)
+        {
+            for (unsigned bit = 0x80; bit; bit >>= 1)
+            {
+                data(value & bit);
+                clock(true);
+                clock(false);
+            }
+            data(true);
+            clock(true);
+            const bool acknowledged = board.readWord(0x200000) == 0;
+            clock(false);
+            return acknowledged;
+        };
+        const auto receive = [&](bool acknowledge)
+        {
+            std::uint8_t value = 0;
+            for (unsigned bit = 0; bit < 8; ++bit)
+            {
+                clock(true);
+                value = std::uint8_t((value << 1) | board.readByte(0x200001));
+                clock(false);
+            }
+            data(!acknowledge);
+            clock(true);
+            clock(false);
+            data(true);
+            return value;
+        };
+
+        require(board.readWord(0x200000) == 0x1234 && board.readByte(0x2fffff) == 0x56);
+        board.writeWord(0x2ffffe, 0);
+        require(board.readWord(0x200000) == 1 && board.readByte(0x300000) == 0x78);
+        data(false);
+        require(board.readByte(0x200001) == 0);
+        data(true);
+        require(board.readByte(0x200001) == 1);
+        start();
+        require(!send(0x80));
+        stop();
+        start();
+        require(send(0xa2) && send(0x0f) && send(0x42) && send(0x73));
+        stop();
+        board.writeWord(0x200000, 1);
+        require(board.readWord(0x200000) == 0x1234);
+        board.writeWord(0x200000, 0);
+        board.reset();
+        require(board.readWord(0x200000) == 0x1234);
+        board.writeWord(0x200000, 0);
+        start();
+        require(send(0xa2) && send(0x00));
+        start();
+        require(send(0xa3));
+        require(receive(true) == 0x73 && receive(false) == 0xff);
+        stop();
+        start();
+        require(send(0xa2) && send(0x0f));
+        start();
+        require(send(0xa3) && receive(false) == 0x42);
+        stop();
+    }
+
+    {
+        std::vector<unsigned char> saveRom(0x100000);
         const char console[] = "SEGA GENESIS";
         std::copy_n(console, sizeof(console) - 1, saveRom.begin() + 0x100);
         const auto makeSaveRom = [&](const std::filesystem::path &romPath, std::string_view product)
@@ -493,6 +590,18 @@ int main(int argc, char **argv)
         };
         saveRom[1] = 0x19;
         saveRom[0x4001] = 0x27;
+        board.insertCartridge(makeSaveRom(directory / "board-buck-rogers-save.bin", "GM T-50286 -00"));
+        require(board.readWord(0x200004) == 0xffff);
+        board.writeByte(0x200005, 0x12);
+        board.writeByte(0x200007, 0x34);
+        board.writeWord(0x203ffe, 0xabcd);
+        board.writeByte(0x204001, 0x56);
+        board.writeByte(0xa130f1, 0);
+        require(board.readWord(0x200004) == 0xff12 && board.readByte(0x200007) == 0x34);
+        board.reset();
+        require(board.readWord(0x203ffe) == 0xffcd && board.readByte(0x204001) == 0x27);
+
+        saveRom.resize(0x200000);
 
         const auto savePath = directory / "board-save-ram.bin";
         board.insertCartridge(makeSaveRom(savePath, "GM T-172156-01"));

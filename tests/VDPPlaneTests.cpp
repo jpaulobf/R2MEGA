@@ -294,6 +294,15 @@ int main(int argc, char **argv)
     require(scroll.pixels()[8] == 0xfffc0000);
     require(scroll.pixels()[16] == 0xff00fc00);
 
+    while (scroll.cycleInLine() < 1000)
+        scroll.clock();
+    writeVram(scroll, 0xf002, 0);
+    writeVsram(scroll, 1, 8);
+    clockFrame(scroll);
+    require(scroll.pixels()[16] == 0xff00fc00);         // A linha em andamento usa a rolagem anterior.
+    require(scroll.pixels()[VDP::width] == 0xff0000fc); // A próxima linha usa as duas novas rolagens.
+    writeVram(scroll, 0xf002, 8);
+
     writeVsram(scroll, 1, 8); // Desce a leitura do plano B uma célula.
     clockFrame(scroll);
     require(scroll.pixels()[8] == 0xff0000fc);
