@@ -86,4 +86,27 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 | Beyond Oasis | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Beyond Zero Tolerance (Proto) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Bible Adventures (Unl) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Bill Walsh College Football | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Bill Walsh College Football 95 | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Bimini Run | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Bio Hazard Battle | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Blades of Vengeance | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. Corrigida a trava após o Start. |
+| Blaster Master 2 | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Blockbuster World Video Game Championship II | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. Tela de faixas na inicialização corrigida com a emulação da EEPROM. |
+| Bonanza Bros. (Rev B) | USA, Europe, Korea | ⭐⭐⭐⭐⭐ | Triagem inicial. Corrigidas as falhas de rolagem nas linhas da tela dividida. |
+| Bonkers | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Boogerman - A Pick and Flick Adventure | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Boxing Legends of the Ring | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Breach (Proto) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Brett Hull Hockey 95 | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Brutal - Paws of Fury | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Bubble and Squeak | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Bubsy II | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Bubsy in - Claws Encounters of the Furred Kind | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Buck Rogers - Countdown to Doomsday | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. Tela de faixas na inicialização corrigida com o mapeamento da SRAM. |
+| Budokan - The Martial Spirit (Unl) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Bugs Bunny in Double Trouble | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Bulls versus Blazers and the NBA Playoffs | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Bulls vs Lakers and the NBA Playoffs | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Burning Force | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Sonic The Hedgehog | USA | ⭐⭐⭐⭐⭐ | SFI - rodado até o início do mundo 2 |
