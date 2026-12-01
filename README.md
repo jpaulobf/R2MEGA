@@ -1,5 +1,11 @@
 # R2MEGA
 
+<div align="center">
+  <img src="https://github.com/jpaulobf/R2SEGA8/blob/main/assets/r2mega.png" height="380"/>
+</div>
+
+<br>
+
 Emulador de Sega Mega Drive / Genesis em C++17, em desenvolvimento. O núcleo
 inclui M68000, Z80, VDP, PSG, YM2612 e controles de três botões. A precisão de
 ciclos e a renderização dot a dot ainda estão em evolução.
