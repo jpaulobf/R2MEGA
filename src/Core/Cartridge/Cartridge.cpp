@@ -97,9 +97,8 @@ namespace R2MEGA::Core
                 saveRamWriteProtected_ = saveRamControl_ == SaveRamControl::EnableAndProtect && (value & 2) != 0;
             }
         }
-        else if (!ssf2Mapper_)
-            return false;
-        else if (address & 1)
+        // Sem o mapeador SSF2, as escritas nas outras janelas não têm efeito.
+        else if (ssf2Mapper_ && (address & 1))
             romBanks_[slot] = value & 0x0f;
         return true;
     }

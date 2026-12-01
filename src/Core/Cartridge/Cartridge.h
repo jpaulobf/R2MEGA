@@ -40,7 +40,7 @@ namespace R2MEGA::Core
 
         std::uint8_t readByte(std::uint32_t address) const;
         void writeByte(std::uint32_t address, std::uint8_t value);
-        // Retorna verdadeiro quando o cartucho atende o endereço de controle.
+        // Retorna verdadeiro para escritas no bloco de controle, inclusive em registradores ausentes.
         bool writeControl(std::uint32_t address, std::uint8_t value);
         void resetMapper();
 
