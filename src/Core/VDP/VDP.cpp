@@ -162,7 +162,9 @@ namespace R2MEGA::Core
         const unsigned base = plane == 0
                                   ? (unsigned(registers_[2] & 0x38) << 10)
                                   : (unsigned(registers_[4] & 7) << 13);
-        const auto entryAddress = std::uint16_t(base + 2 * (cellY * cellsWide + cellX));
+        // O endereço da tabela de cada plano volta ao início a cada 8 KiB.
+        const unsigned rowOffset = (2 * cellY * cellsWide) & 0x1fff;
+        const auto entryAddress = std::uint16_t(base + rowOffset + 2 * cellX);
         const auto attribute = std::uint16_t((unsigned(vram_.read(entryAddress)) << 8) |
                                              vram_.read(std::uint16_t(entryAddress + 1)));
         const unsigned tileX = (attribute & 0x0800) ? 7 - (sourceX & 7) : sourceX & 7;
@@ -466,7 +468,9 @@ namespace R2MEGA::Core
             if ((value & 0xc000) == 0x8000)
             {
                 const auto index = std::size_t((value >> 8) & 0x1f);
-                if (index < registers_.size())
+                // Os registradores $0B a $17 só aceitam escritas no modo 5.
+                const bool mode5 = (registers_[1] & 0x04) != 0;
+                if (index < (mode5 ? registers_.size() : 0x0b))
                     registers_[index] = std::uint8_t(value);
             }
             else
