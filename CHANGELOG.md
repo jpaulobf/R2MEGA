@@ -2,6 +2,14 @@
 
 Todas as mudanças notáveis do R2MEGA são documentadas aqui.
 
+## v0.3.5 — Compatibilidade
+
+- Corrigida a trava após o Start em **Blades of Vengeance (USA, Europe)**. Leituras do Z80 na faixa do seletor de banco (`$6000–$60FF`) agora retornam `$FF`.
+- Corrigida a tela de faixas azuis e pretas na inicialização de **Blockbuster World Video Game Championship II (USA)** com a emulação da EEPROM serial e da seleção entre ROM e EEPROM na placa Acclaim.
+- Corrigidas as linhas fora de lugar na tela dividida de **Bonanza Bros. (USA, Europe, Korea) (Rev B)**. O VDP agora captura a rolagem horizontal e a vertical de tela inteira no início de cada linha.
+- Corrigida a tela de faixas azuis e pretas na inicialização de **Buck Rogers - Countdown to Doomsday (USA, Europe)**. O emulador agora mapeia os 8 KiB de SRAM que o cabeçalho da ROM omite.
+- Concluída a triagem inicial da letra B, com 23 novos registros na [lista de compatibilidade](COMPATIBILITY_LIST.md). Todos chegaram à primeira fase ou ao primeiro trecho jogável.
+
 ## v0.3.3 — Compatibilidade
 
 - Corrigido o corte no logotipo da Sega na abertura de **Bass Masters Classic - Pro Edition (USA)**. O VDP agora ignora escritas nos registradores exclusivos do Modo 5 enquanto esse modo está desativado.
