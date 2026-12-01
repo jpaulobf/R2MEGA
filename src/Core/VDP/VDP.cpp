@@ -15,6 +15,8 @@ namespace R2MEGA::Core
         horizontalInterruptPending_ = false;
         horizontalInterruptCounter_ = 0;
         registers_.fill(0);
+        lineHorizontalScroll_.fill(0);
+        lineVerticalScroll_.fill(0);
         vram_.clear();
         cram_.clear();
         rgbPalette_.fill(0);
@@ -69,6 +71,7 @@ namespace R2MEGA::Core
                 auto &visibleSprites = dithering_->visibleSprites[line_];
                 if (x == 0)
                 {
+                    latchPlaneScroll(line_);
                     prepareSpriteLine(line_);
                     samples.fill({});
                     visibleSprites.reset();
@@ -135,6 +138,16 @@ namespace R2MEGA::Core
             horizontalInterruptPending_ = false;
     }
 
+    void VDP::latchPlaneScroll(unsigned y)
+    {
+        // A rolagem horizontal e a vertical de tela inteira são capturadas antes dos pixels da linha.
+        static constexpr unsigned lineMasks[4]{0, 7, 0xf8, 0xff};
+        const unsigned scrollLine = y & lineMasks[registers_[11] & 3];
+        const unsigned address = (unsigned(registers_[13] & 0x3f) << 10) + 4 * scrollLine;
+        lineHorizontalScroll_ = {vramWord(address), vramWord(address + 2)};
+        lineVerticalScroll_ = {vsram_.read(0), vsram_.read(1)};
+    }
+
     VDP::PlanePixel VDP::planePixel(unsigned plane, unsigned x, unsigned y) const
     {
         // O registrador 16 define largura e altura em blocos de oito pixels.
@@ -142,17 +155,11 @@ namespace R2MEGA::Core
         static constexpr unsigned heights[4]{32, 64, 96, 128};
         const unsigned cellsWide = widths[registers_[16] & 3];
         const unsigned cellsHigh = heights[(registers_[16] >> 4) & 3];
-        // A tabela horizontal guarda duas palavras por linha: plano A, depois B.
-        static constexpr unsigned lineMasks[4]{0, 7, 0xf8, 0xff};
-        const unsigned scrollLine = y & lineMasks[registers_[11] & 3];
-        const auto scrollAddress = std::uint16_t((unsigned(registers_[13] & 0x3f) << 10) +
-                                                 4 * scrollLine + 2 * plane);
-        const auto horizontalScroll = std::uint16_t((unsigned(vram_.read(scrollAddress)) << 8) |
-                                                    vram_.read(std::uint16_t(scrollAddress + 1)));
-        const unsigned verticalIndex = (registers_[11] & 4) ? 2 * (x >> 4) + plane : plane;
-        const unsigned verticalScroll = vsram_.read(verticalIndex) & 0x3ff;
+        const unsigned verticalScroll = ((registers_[11] & 4) ? vsram_.read(2 * (x >> 4) + plane)
+                                                              : lineVerticalScroll_[plane]) &
+                                        0x3ff;
         // Preserva a coordenada antes da repetição do plano para distinguir cópias na mesma linha.
-        const unsigned scrollX = (x - horizontalScroll) & (horizontalScrollWidth - 1);
+        const unsigned scrollX = (x - lineHorizontalScroll_[plane]) & (horizontalScrollWidth - 1);
         const unsigned sourceX = scrollX & (cellsWide * 8 - 1);
         const unsigned scrolledY = y + verticalScroll;
         // As alturas de 32, 64 e 128 células permitem usar uma máscara para a rolagem.

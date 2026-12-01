@@ -110,6 +110,7 @@ namespace R2MEGA::Core
         PlanePixel planePixel(unsigned plane, unsigned x, unsigned y) const;
         PlanePixel windowPixel(unsigned x, unsigned y) const;
         bool windowVisible(unsigned x, unsigned y) const;
+        void latchPlaneScroll(unsigned y);
         void prepareSpriteLine(unsigned y);
         std::uint16_t vramWord(unsigned address) const;
         RasterSample renderSample(unsigned x, unsigned y) const;
@@ -136,6 +137,8 @@ namespace R2MEGA::Core
         bool horizontalInterruptPending_ = false;
         std::uint8_t horizontalInterruptCounter_ = 0;
         std::array<std::uint8_t, 24> registers_{};
+        std::array<std::uint16_t, 2> lineHorizontalScroll_{};
+        std::array<std::uint16_t, 2> lineVerticalScroll_{};
         VRAM vram_;
         CRAM cram_;
         std::array<std::uint32_t, CRAM::size()> rgbPalette_{};
