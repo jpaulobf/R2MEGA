@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(R2MEGA VERSION 0.3.4 LANGUAGES C CXX)
+project(R2MEGA VERSION 0.3.5 LANGUAGES C CXX)
 
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -23,6 +23,7 @@ add_library(R2MEGA_core STATIC
     src/Core/Board.cpp
     src/Core/Scheduler/Scheduler.cpp
     src/Core/Cartridge/Cartridge.cpp
+    src/Core/Cartridge/EEPROM24C04.cpp
     src/Core/CPU/Moto68000/Moto68000.cpp
     src/Core/CPU/Z80/Z80.cpp
     src/Core/CPU/Z80/Z80Clock.cpp
