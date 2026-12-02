@@ -2,6 +2,11 @@
 
 Todas as mudanças notáveis do R2MEGA são documentadas aqui.
 
+## v0.3.8 — Desempenho e compatibilidade
+
+- Otimizado o avanço rápido com `Tab`. O VDP compõe apenas o quadro que será exibido a cada quatro, mantendo a emulação do hardware em todos eles. Dois testes sintéticos registraram ganhos de 9% e 13% na taxa de quadros emulados.
+- Corrigida a corrupção gráfica na primeira demo automática em tela dividida de **Sonic The Hedgehog 2 (USA, Europe) (Rev A) (Virtual Console)**. O VDP agora renderiza os tiles de 8×16 e os campos alternados do modo entrelaçado 2.
+
 ## v0.3.5 — Compatibilidade
 
 - Corrigida a trava após o Start em **Blades of Vengeance (USA, Europe)**. Leituras do Z80 na faixa do seletor de banco (`$6000–$60FF`) agora retornam `$FF`.
