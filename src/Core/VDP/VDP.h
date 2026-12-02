@@ -25,6 +25,8 @@ namespace R2MEGA::Core
 
         void reset();
         void clock();
+        // Controla apenas a produção de pixels. O estado visível ao jogo continua avançando.
+        void setVideoOutputEnabled(bool enabled) { videoOutputEnabled_ = enabled; }
 
         std::uint32_t cycleInLine() const { return cycleInLine_; }
         std::uint32_t dot() const { return cycleInLine_ / ((registers_[12] & 1) ? h40MasterCyclesPerDot : masterCyclesPerDot); }
@@ -66,6 +68,7 @@ namespace R2MEGA::Core
         static constexpr unsigned width = 320;
         static constexpr unsigned height = visibleLines;
         unsigned visibleWidth() const { return (registers_[12] & 1) ? width : h32Width; }
+        // Em entrelaçamento, o buffer contém um campo de 224 linhas por vez.
         using Pixels = std::array<std::uint32_t, width * height>;
         const Pixels &pixels() const { return pixels_; }
         const Pixels &filteredPixels() const;
@@ -107,12 +110,15 @@ namespace R2MEGA::Core
             Fill,
             Copy
         };
-        PlanePixel planePixel(unsigned plane, unsigned x, unsigned y) const;
-        PlanePixel windowPixel(unsigned x, unsigned y) const;
+        PlanePixel planePixel(unsigned plane, unsigned x, unsigned y, unsigned tileShift) const;
+        PlanePixel windowPixel(unsigned x, unsigned y, unsigned tileShift) const;
         bool windowVisible(unsigned x, unsigned y) const;
         void latchPlaneScroll(unsigned y);
         void prepareSpriteLine(unsigned y);
         std::uint16_t vramWord(unsigned address) const;
+        unsigned patternColor(unsigned tile, unsigned x, unsigned y, unsigned tileShift) const;
+        bool interlaceMode2() const { return interlaceMode_ == 3; }
+        unsigned rasterLine(unsigned y) const { return interlaceMode2() ? 2 * y + oddField_ : y; }
         RasterSample renderSample(unsigned x, unsigned y) const;
         BackgroundSample backgroundSample(PlanePixel pixel, unsigned plane) const;
         void blendBackgroundDithering(unsigned line, unsigned visible,
@@ -132,6 +138,9 @@ namespace R2MEGA::Core
         std::uint32_t cycleInLine_ = 0;
         std::uint32_t line_ = 0;
         std::uint64_t frame_ = 0;
+        bool videoOutputEnabled_ = true;
+        std::uint8_t interlaceMode_ = 0;
+        bool oddField_ = false;
         bool verticalInterruptPending_ = false;
         bool verticalInterruptFlag_ = false;
         bool horizontalInterruptPending_ = false;

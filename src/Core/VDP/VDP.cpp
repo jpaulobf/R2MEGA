@@ -10,6 +10,9 @@ namespace R2MEGA::Core
         cycleInLine_ = 0;
         line_ = 0;
         frame_ = 0;
+        videoOutputEnabled_ = true;
+        interlaceMode_ = 0;
+        oddField_ = false;
         verticalInterruptPending_ = false;
         verticalInterruptFlag_ = false;
         horizontalInterruptPending_ = false;
@@ -59,34 +62,53 @@ namespace R2MEGA::Core
             else
                 --horizontalInterruptCounter_;
         }
-        // A janela ativa usa dez clocks por pixel em H32 e oito em H40.
-        const auto cyclesPerDot = (registers_[12] & 1) ? h40MasterCyclesPerDot : masterCyclesPerDot;
-        if (line_ < height && cycleInLine_ >= 860 &&
-            (cycleInLine_ - 860) % cyclesPerDot == 0)
+        constexpr unsigned activeStart = 860;
+        static_assert(masterCyclesPerLine - activeStart == width * h40MasterCyclesPerDot);
+        static_assert(masterCyclesPerLine - activeStart == h32Width * masterCyclesPerDot);
+        if (line_ < height && cycleInLine_ >= activeStart)
         {
-            const auto x = (cycleInLine_ - 860) / cyclesPerDot;
-            if (x < visibleWidth())
+            const auto offset = cycleInLine_ - activeStart;
+            if (offset == 0)
             {
-                auto &samples = dithering_->samples[line_];
-                auto &visibleSprites = dithering_->visibleSprites[line_];
-                if (x == 0)
+                latchPlaneScroll(line_);
+                prepareSpriteLine(line_);
+            }
+            if (videoOutputEnabled_)
+            {
+                // Cada modo usa um divisor constante no trecho executado a cada pixel.
+                const bool h40 = (registers_[12] & 1) != 0;
+                const bool atDot = h40 ? offset % h40MasterCyclesPerDot == 0
+                                       : offset % masterCyclesPerDot == 0;
+                if (atDot)
                 {
-                    latchPlaneScroll(line_);
-                    prepareSpriteLine(line_);
-                    samples.fill({});
-                    visibleSprites.reset();
+                    const auto x = h40 ? offset / h40MasterCyclesPerDot : offset / masterCyclesPerDot;
+                    auto &samples = dithering_->samples[line_];
+                    auto &visibleSprites = dithering_->visibleSprites[line_];
+                    if (x == 0)
+                    {
+                        samples.fill({});
+                        visibleSprites.reset();
+                    }
+                    const auto sample = renderSample(x, line_);
+                    samples[x] = sample.background;
+                    visibleSprites[x] = sample.spriteColor != 0;
+                    pixels_[line_ * width + x] = sample.spriteColor ? paletteColor(sample.spriteColor)
+                                                                    : sample.background.color | 0xff000000u;
                 }
-                const auto sample = renderSample(x, line_);
-                samples[x] = sample.background;
-                visibleSprites[x] = sample.spriteColor != 0;
-                pixels_[line_ * width + x] = sample.spriteColor ? paletteColor(sample.spriteColor)
-                                                                : sample.background.color | 0xff000000u;
             }
         }
         if (++cycleInLine_ != masterCyclesPerLine)
             return;
         cycleInLine_ = 0;
-        if (++line_ != linesPerFrame)
+        ++line_;
+        if (line_ == visibleLines)
+        {
+            // O modo é capturado no VBlank. O primeiro campo de um novo modo é par.
+            const auto nextMode = (registers_[12] >> 1) & 3;
+            oddField_ = (nextMode & 1) && nextMode == interlaceMode_ && !oddField_;
+            interlaceMode_ = nextMode;
+        }
+        if (line_ != linesPerFrame)
             return;
         line_ = 0;
         ++frame_;
@@ -102,6 +124,8 @@ namespace R2MEGA::Core
             status |= 0x0002;
         if (line_ >= visibleLines)
             status |= 0x0008; // VBlank.
+        if (oddField_)
+            status |= 0x0010;
         // Janela inicial H32; será ajustada junto ao contador HV e aos modos de vídeo.
         if (cycleInLine_ >= 280 && cycleInLine_ < 860)
             status |= 0x0004; // HBlank.
@@ -120,7 +144,12 @@ namespace R2MEGA::Core
     std::uint16_t VDP::readHvCounter() const
     {
         // No NTSC de 224 linhas, V recua de $EA para $E5 no fim do quadro.
-        const unsigned vertical = line_ <= 0xea ? line_ : 0xe5 + line_ - 0xeb;
+        unsigned vertical = line_ <= 0xea ? line_ : 0xe5 + line_ - 0xeb;
+        if (interlaceMode_ & 1)
+        {
+            vertical <<= interlaceMode2();
+            vertical = (vertical & 0xfe) | ((vertical >> 8) & 1);
+        }
         const bool h40 = (registers_[12] & 1) != 0;
         const unsigned firstRange = h40 ? 0xb7 : 0x94;
         const unsigned secondRange = h40 ? 0xe4 : 0xe9;
@@ -148,7 +177,7 @@ namespace R2MEGA::Core
         lineVerticalScroll_ = {vsram_.read(0), vsram_.read(1)};
     }
 
-    VDP::PlanePixel VDP::planePixel(unsigned plane, unsigned x, unsigned y) const
+    VDP::PlanePixel VDP::planePixel(unsigned plane, unsigned x, unsigned y, unsigned tileShift) const
     {
         // O registrador 16 define largura e altura em blocos de oito pixels.
         static constexpr unsigned widths[4]{32, 64, 32, 128};
@@ -157,28 +186,26 @@ namespace R2MEGA::Core
         const unsigned cellsHigh = heights[(registers_[16] >> 4) & 3];
         const unsigned verticalScroll = ((registers_[11] & 4) ? vsram_.read(2 * (x >> 4) + plane)
                                                               : lineVerticalScroll_[plane]) &
-                                        0x3ff;
+                                        ((128u << tileShift) - 1);
         // Preserva a coordenada antes da repetição do plano para distinguir cópias na mesma linha.
         const unsigned scrollX = (x - lineHorizontalScroll_[plane]) & (horizontalScrollWidth - 1);
         const unsigned sourceX = scrollX & (cellsWide * 8 - 1);
         const unsigned scrolledY = y + verticalScroll;
         // As alturas de 32, 64 e 128 células permitem usar uma máscara para a rolagem.
-        const unsigned sourceY = cellsHigh == 96 ? scrolledY % (96 * 8) : scrolledY & (cellsHigh * 8 - 1);
+        const unsigned row = scrolledY >> tileShift;
+        const unsigned cellY = cellsHigh == 96 ? row % 96 : row & (cellsHigh - 1);
         const unsigned cellX = sourceX >> 3;
-        const unsigned cellY = sourceY >> 3;
         const unsigned base = plane == 0
                                   ? (unsigned(registers_[2] & 0x38) << 10)
                                   : (unsigned(registers_[4] & 7) << 13);
         // O endereço da tabela de cada plano volta ao início a cada 8 KiB.
         const unsigned rowOffset = (2 * cellY * cellsWide) & 0x1fff;
         const auto entryAddress = std::uint16_t(base + rowOffset + 2 * cellX);
-        const auto attribute = std::uint16_t((unsigned(vram_.read(entryAddress)) << 8) |
-                                             vram_.read(std::uint16_t(entryAddress + 1)));
+        const auto attribute = vramWord(entryAddress);
         const unsigned tileX = (attribute & 0x0800) ? 7 - (sourceX & 7) : sourceX & 7;
-        const unsigned tileY = (attribute & 0x1000) ? 7 - (sourceY & 7) : sourceY & 7;
-        const auto patternAddress = std::uint16_t((attribute & 0x07ff) * 32 + tileY * 4 + (tileX >> 1));
-        const auto pattern = vram_.read(patternAddress);
-        const unsigned color = (tileX & 1) ? (pattern & 15) : (pattern >> 4);
+        const unsigned rowMask = (1u << tileShift) - 1;
+        const unsigned tileY = (scrolledY ^ ((attribute & 0x1000) ? rowMask : 0)) & rowMask;
+        const unsigned color = patternColor(attribute, tileX, tileY, tileShift);
         if (color == 0)
             return {};
         return {std::uint8_t(((attribute >> 9) & 0x30) | color), (attribute & 0x8000) != 0,
@@ -196,18 +223,17 @@ namespace R2MEGA::Core
         return horizontal || vertical;
     }
 
-    VDP::PlanePixel VDP::windowPixel(unsigned x, unsigned y) const
+    VDP::PlanePixel VDP::windowPixel(unsigned x, unsigned y, unsigned tileShift) const
     {
         const bool h40 = (registers_[12] & 1) != 0;
         const unsigned base = unsigned(registers_[3] & (h40 ? 0x3c : 0x3e)) << 10;
         const unsigned cellsWide = h40 ? 64 : 32;
-        const auto entryAddress = std::uint16_t(base + 2 * ((y >> 3) * cellsWide + (x >> 3)));
+        const auto entryAddress = std::uint16_t(base + 2 * ((y >> tileShift) * cellsWide + (x >> 3)));
         const auto attribute = vramWord(entryAddress);
         const unsigned tileX = (attribute & 0x0800) ? 7 - (x & 7) : x & 7;
-        const unsigned tileY = (attribute & 0x1000) ? 7 - (y & 7) : y & 7;
-        const auto patternAddress = std::uint16_t((attribute & 0x07ff) * 32 + tileY * 4 + (tileX >> 1));
-        const auto pattern = vram_.read(patternAddress);
-        const unsigned color = (tileX & 1) ? pattern & 15 : pattern >> 4;
+        const unsigned rowMask = (1u << tileShift) - 1;
+        const unsigned tileY = (y ^ ((attribute & 0x1000) ? rowMask : 0)) & rowMask;
+        const unsigned color = patternColor(attribute, tileX, tileY, tileShift);
         if (color == 0)
             return {};
         return {std::uint8_t(((attribute >> 9) & 0x30) | color), (attribute & 0x8000) != 0};
@@ -219,6 +245,14 @@ namespace R2MEGA::Core
                              vram_.read(std::uint16_t(address + 1)));
     }
 
+    unsigned VDP::patternColor(unsigned tile, unsigned x, unsigned y, unsigned tileShift) const
+    {
+        // A VRAM tem 2048 tiles de 8×8 ou 1024 de 8×16. O endereço de 16 bits faz a volta.
+        const auto address = std::uint16_t((tile << (tileShift + 2)) + y * 4 + (x >> 1));
+        const auto pattern = vram_.read(address);
+        return (x & 1) ? pattern & 15 : pattern >> 4;
+    }
+
     void VDP::prepareSpriteLine(unsigned y)
     {
         spriteLine_.fill({});
@@ -226,6 +260,10 @@ namespace R2MEGA::Core
             return;
 
         const bool h40 = (registers_[12] & 1) != 0;
+        const unsigned tileShift = 3 + interlaceMode2();
+        const unsigned tileHeight = 1u << tileShift;
+        const unsigned yMask = (64u << tileShift) - 1;
+        const unsigned spriteY = rasterLine(y) + (16u << tileShift);
         const unsigned maxSprites = h40 ? 80 : 64;
         const unsigned maxLineSprites = h40 ? 20 : 16;
         const unsigned base = unsigned(registers_[5] & (h40 ? 0x7e : 0x7f)) << 9;
@@ -236,16 +274,16 @@ namespace R2MEGA::Core
         for (unsigned visited = 0; visited < maxSprites; ++visited)
         {
             const unsigned entry = base + link * 8;
-            const unsigned positionY = vramWord(entry) & 0x1ff;
+            const unsigned positionY = vramWord(entry) & yMask;
             const unsigned sizeAndLink = vramWord(entry + 2);
             const unsigned attribute = vramWord(entry + 4);
             const unsigned positionX = vramWord(entry + 6) & 0x1ff;
             const unsigned tilesWide = ((sizeAndLink >> 10) & 3) + 1;
             const unsigned tilesHigh = ((sizeAndLink >> 8) & 3) + 1;
-            const unsigned localY = (y + 128 - positionY) & 0x1ff;
+            const unsigned localY = (spriteY - positionY) & yMask;
             const unsigned next = sizeAndLink & 0x7f;
 
-            if (localY < tilesHigh * 8)
+            if (localY < tilesHigh * tileHeight)
             {
                 if (lineSprites == maxLineSprites || remainingDots == 0)
                 {
@@ -261,7 +299,7 @@ namespace R2MEGA::Core
                 if (positionX == 0)
                     break;
 
-                const unsigned sourceY = (attribute & 0x1000) ? tilesHigh * 8 - 1 - localY : localY;
+                const unsigned sourceY = (attribute & 0x1000) ? tilesHigh * tileHeight - 1 - localY : localY;
                 for (unsigned localX = 0; localX < drawnDots; ++localX)
                 {
                     const int x = int(positionX) - 128 + int(localX);
@@ -269,12 +307,8 @@ namespace R2MEGA::Core
                         continue;
                     const unsigned sourceX = (attribute & 0x0800) ? spriteWidth - 1 - localX : localX;
                     // Os tiles de um sprite avançam primeiro na vertical.
-                    const unsigned tile = ((attribute & 0x07ff) +
-                                           (sourceX >> 3) * tilesHigh + (sourceY >> 3)) &
-                                          0x07ff;
-                    const auto patternAddress = std::uint16_t(tile * 32 + (sourceY & 7) * 4 + ((sourceX & 7) >> 1));
-                    const unsigned pattern = vram_.read(patternAddress);
-                    const unsigned color = (sourceX & 1) ? pattern & 15 : pattern >> 4;
+                    const unsigned tile = attribute + (sourceX >> 3) * tilesHigh + (sourceY >> tileShift);
+                    const unsigned color = patternColor(tile, sourceX & 7, sourceY & (tileHeight - 1), tileShift);
                     if (color == 0)
                         continue;
                     auto &pixel = spriteLine_[unsigned(x)];
@@ -300,10 +334,12 @@ namespace R2MEGA::Core
         const std::uint8_t highSprite = sprite.priority ? sprite.color : 0;
         // A janela substitui o plano A inclusive nos pixels transparentes.
         const bool window = windowVisible(x, y);
-        const auto a = window ? windowPixel(x, y) : planePixel(0, x, y);
+        const unsigned tileShift = 3 + interlaceMode2();
+        const unsigned rasterY = rasterLine(y);
+        const auto a = window ? windowPixel(x, rasterY, tileShift) : planePixel(0, x, rasterY, tileShift);
         if (a.color && a.priority)
             return {window ? BackgroundSample{paletteColor(a.color)} : backgroundSample(a, 0), highSprite};
-        const auto b = planePixel(1, x, y);
+        const auto b = planePixel(1, x, rasterY, tileShift);
         if (b.color && b.priority)
             return {backgroundSample(b, 1), highSprite};
         if (a.color)
@@ -381,7 +417,8 @@ namespace R2MEGA::Core
         const auto &lower = samples[line];
         const auto &lowerColumns = columns[line % columns.size()];
 
-        for (unsigned x = 0; x + 3 < visible;)
+        constexpr unsigned minimumColumns = 3;
+        for (unsigned x = 0; x + minimumColumns <= visible;)
         {
             const auto first = upper[x];
             const auto second = upper[x + 1];
@@ -405,7 +442,7 @@ namespace R2MEGA::Core
                     break;
                 ++count;
             }
-            if (count < 4)
+            if (count < minimumColumns)
             {
                 ++x;
                 continue;
@@ -415,13 +452,8 @@ namespace R2MEGA::Core
             const auto rgb = (first.color & second.color & 0x00ffffffu) +
                              (((first.color ^ second.color) & 0x00fefefeu) >> 1);
 
-            // Duas linhas precisam repetir o xadrez por pelo menos seis colunas.
-            const bool wide = count >= 6;
-            if (wide)
-            {
-                paintDithering(top, x, count, rgb);
-                paintDithering(line, lowerX, count, rgb);
-            }
+            paintDithering(top, x, count, rgb);
+            paintDithering(line, lowerX, count, rgb);
 
             // As duas linhas anteriores ainda podem completar um xadrez de 4×4.
             if (top >= 2)
@@ -448,11 +480,6 @@ namespace R2MEGA::Core
                     {
                         paintDithering(previousTop, previousTopX, matched, rgb);
                         paintDithering(previousBottom, previousBottomX, matched, rgb);
-                        if (!wide)
-                        {
-                            paintDithering(top, x + start, matched, rgb);
-                            paintDithering(line, lowerX + start, matched, rgb);
-                        }
                     }
                     start += std::max(1u, matched);
                 }
@@ -578,14 +605,23 @@ namespace R2MEGA::Core
         {
             // Posições em clocks mestres medidas para os slots externos do modo 5.
             // Fonte: Genesis Plus GX, core/vdp_ctrl.c, fifo_timing_h32/h40.
-            static constexpr std::array<unsigned, 16> h32{
-                230, 510, 810, 970, 1130, 1450, 1610, 1770,
-                2090, 2250, 2410, 2730, 2890, 3050, 3350, 3370};
-            static constexpr std::array<unsigned, 18> h40Slots{
-                352, 820, 948, 1076, 1332, 1460, 1588, 1844, 1972,
-                2100, 2356, 2484, 2612, 2868, 2996, 3124, 3364, 3380};
-            return h40 ? std::binary_search(h40Slots.begin(), h40Slots.end(), cycleInLine_)
-                       : std::binary_search(h32.begin(), h32.end(), cycleInLine_);
+            constexpr std::uint8_t h32Mask = 1, h40Mask = 2;
+            static constexpr auto slots = []
+            {
+                constexpr unsigned h32Slots[]{
+                    230, 510, 810, 970, 1130, 1450, 1610, 1770,
+                    2090, 2250, 2410, 2730, 2890, 3050, 3350, 3370};
+                constexpr unsigned h40Slots[]{
+                    352, 820, 948, 1076, 1332, 1460, 1588, 1844, 1972,
+                    2100, 2356, 2484, 2612, 2868, 2996, 3124, 3364, 3380};
+                std::array<std::uint8_t, masterCyclesPerLine> result{};
+                for (const auto cycle : h32Slots)
+                    result[cycle] |= h32Mask;
+                for (const auto cycle : h40Slots)
+                    result[cycle] |= h40Mask;
+                return result;
+            }();
+            return (slots[cycleInLine_] & (h40 ? h40Mask : h32Mask)) != 0;
         }
 
         if (!h40)
