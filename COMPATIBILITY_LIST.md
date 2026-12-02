@@ -109,4 +109,22 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 | Bulls versus Blazers and the NBA Playoffs | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Bulls vs Lakers and the NBA Playoffs | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Burning Force | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Cadash | USA, Korea | ⭐⭐⭐⭐⭐ | Triagem inicial. Movimentação, coleta de itens e passagem entre salas no castelo inicial. |
+| Caesars Palace | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. Cadastro, entrada no cassino e inserção de moeda no caça-níquel Home Run. |
+| Cal Ripken Jr. Baseball | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. Lances da primeira entrada em uma partida de exibição. |
+| Caliber.50 | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. Movimentação e disparos no início da primeira missão. |
+| California Games | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. Primeira prova de skate (Half Pipe), com cronômetro em andamento. |
+| Captain America and the Avengers | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Castle of Illusion Starring Mickey Mouse | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Castlevania - Bloodlines (Castlevania Anniversary Collection) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Castlevania - Bloodlines | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Centurion - Defender of Rome (Sega Channel) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Centurion - Defender of Rome | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Chakan (1992-10-06) (Sega Channel) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Chakan | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Championship Bowling | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Sonic The Hedgehog | USA | ⭐⭐⭐⭐⭐ | SFI - rodado até o início do mundo 2 |
+| Sonic The Hedgehog 2 (Rev A) (Virtual Console) | USA, Europe | ⭐⭐⭐⭐⭐ | Testado até o mundo 2, sem falhas observadas. |
+| Street Fighter II - Special Champion Edition | USA | ⭐⭐⭐⭐⭐ | Teste manual. Rodou bem no trecho testado. |
+| Super Street Fighter II (Virtual Console) | USA | ⭐⭐⭐⭐⭐ | Teste manual. Rodou bem no trecho testado. |
+| Super Street Fighter II | USA | ⭐⭐⭐⭐⭐ | Teste manual. Rodou bem no trecho testado. |
