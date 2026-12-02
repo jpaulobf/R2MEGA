@@ -155,4 +155,17 @@ int main()
     require(pixel(vdp, 120, 0) == 0xff00fc00);
     require(pixel(vdp, 128, 0) == 0xff000000);
     require((vdp.readStatus() & 0x0040) != 0);
+
+    // O quadro descartado ainda atualiza os flags, e a próxima imagem volta a ser composta.
+    setSprite(vdp, 0, 144, 128, 0, 3, 1);
+    setSprite(vdp, 1, 144, 128, 0, 2, 2);
+    vdp.setVideoOutputEnabled(false);
+    const auto previousFrame = vdp.frame();
+    clockFrame(vdp);
+    require(vdp.frame() == previousFrame + 1);
+    require((vdp.readStatus() & 0x0060) == 0x0060);
+    require(pixel(vdp, 16, 0) == 0xff00fc00);
+    vdp.setVideoOutputEnabled(true);
+    clockFrame(vdp);
+    require(pixel(vdp, 16, 0) == 0xff0000fc);
 }

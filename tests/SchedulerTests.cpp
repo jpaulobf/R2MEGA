@@ -25,9 +25,10 @@ int main()
     Scheduler scheduler(target);
     scheduler.advance(0);
     require(target.events.empty() && scheduler.masterCycles() == 0);
-    scheduler.advance(6);
+    scheduler.advance(5);
+    require(!scheduler.clock());
     require(target.vdp == 6 && target.m68k == 0 && target.z80 == 0);
-    scheduler.clock();
+    require(scheduler.clock());
     require(target.events.substr(target.events.size() - 2) == "VM");
     scheduler.advance(8);
     require(target.vdp == 15 && target.m68k == 2 && target.z80 == 1);

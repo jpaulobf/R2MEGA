@@ -45,6 +45,50 @@ static void clockFrame(VDP &vdp)
         vdp.clock();
 }
 
+static void testInterlaceMode2()
+{
+    VDP vdp;
+    setRegister(vdp, 1, 0x44);
+    setRegister(vdp, 2, 0x30);  // Plano A em $C000.
+    setRegister(vdp, 3, 0x2c);  // Janela em $B000.
+    setRegister(vdp, 5, 0x5c);  // Sprites em $B800.
+    setRegister(vdp, 12, 0x87); // H40 entrelaçado, tiles de 8×16.
+    setRegister(vdp, 16, 0x30); // 32×128 células.
+    setRegister(vdp, 17, 0x82); // Janela a partir de x=32.
+    writeCram(vdp, 1, 0x000e);
+    writeCram(vdp, 2, 0x00e0);
+    writeCram(vdp, 3, 0x0e00);
+
+    writeVsram(vdp, 0, 0x0401);
+    writeVram(vdp, 0xd000, 0x0401); // Linha 64 do plano A, tile 1 (bit 10 ignorado).
+    writeVram(vdp, 64 + 4, 0x1000);
+    writeVram(vdp, 64 + 8, 0x2000);
+    writeVram(vdp, 0xb008, 0x1002); // Tile 2 da janela, com inversão vertical.
+    writeVram(vdp, 128 + 15 * 4, 0x2000);
+    writeVram(vdp, 128 + 14 * 4, 0x1000);
+    writeVram(vdp, 0xb800, 257); // Primeiro pixel na linha ímpar 1, após o viés de 256.
+    writeVram(vdp, 0xb804, 3);
+    writeVram(vdp, 0xb806, 144);
+    writeVram(vdp, 192, 0x3000);
+
+    clockFrame(vdp); // O VBlank captura o modo entrelaçado e prepara o campo par.
+    require((vdp.readStatus() & 0x0010) == 0);
+    while (vdp.line() != 128)
+        vdp.clock();
+    require(vdp.readHvCounter() == 0x0100); // Bit 8 do contador ocupa o bit 0.
+    clockFrame(vdp);
+    require((vdp.readStatus() & 0x0010) != 0);
+    require(vdp.pixels()[0] == 0xfffc0000);
+    require(vdp.pixels()[16] == 0xff000000);
+    require(vdp.pixels()[32] == 0xff00fc00);
+
+    clockFrame(vdp);
+    require((vdp.readStatus() & 0x0010) == 0);
+    require(vdp.pixels()[0] == 0xff00fc00);
+    require(vdp.pixels()[16] == 0xff0000fc);
+    require(vdp.pixels()[32] == 0xfffc0000);
+}
+
 static void testPlaneNameTableWrap()
 {
     VDP vdp;
@@ -92,6 +136,8 @@ static void testBackgroundDithering()
         }
     writeVram(vdp, 130, 0x1200);
     writeVram(vdp, 134, 0x2100);
+    writeVram(vdp, 354, 0x1210);
+    writeVram(vdp, 358, 0x2120);
     for (unsigned row = 0; row < 4; ++row)
     {
         const auto checker = (row & 1) ? 0x2121 : 0x1212;
@@ -113,12 +159,13 @@ static void testBackgroundDithering()
     writeVram(vdp, 0xe002, 1);
     writeVram(vdp, 0xe004, 4); // Xadrez isolado de 2×2.
     writeVram(vdp, 0xe006, 3);
-    writeVram(vdp, 0xe00e, 5); // 8×3.
-    writeVram(vdp, 0xe012, 6); // 5×2.
-    writeVram(vdp, 0xe016, 7); // 4×4.
-    writeVram(vdp, 0xe01a, 8); // 6×2.
-    writeVram(vdp, 0xc006, 2); // Xadrez transparente sobre o verde de B.
-    writeVram(vdp, 0xf002, 1); // Desloca B um pixel para testar xadrez fora da grade.
+    writeVram(vdp, 0xe00e, 5);  // 8×3.
+    writeVram(vdp, 0xe012, 6);  // 5×2.
+    writeVram(vdp, 0xe016, 7);  // 4×4.
+    writeVram(vdp, 0xe01a, 8);  // 6×2.
+    writeVram(vdp, 0xe03e, 11); // 3×2 nas últimas três colunas visíveis.
+    writeVram(vdp, 0xc006, 2);  // Xadrez transparente sobre o verde de B.
+    writeVram(vdp, 0xf002, 1);  // Desloca B um pixel para testar xadrez fora da grade.
     writeVram(vdp, 0xd000, 128);
     writeVram(vdp, 0xd002, 1);
     writeVram(vdp, 0xd004, 1);
@@ -149,7 +196,13 @@ static void testBackgroundDithering()
         for (unsigned x = 57; x <= 64; ++x)
             require(pixel(x, y) == 0xff48007e);
     require(pixel(57, 3) == 0xff000000);
-    require(pixel(73, 0) == first && pixel(74, 0) == second);
+    for (unsigned y = 0; y < 2; ++y)
+    {
+        for (unsigned x = 73; x <= 77; ++x)
+            require(pixel(x, y) == 0xff48007e);
+        for (unsigned x = VDP::h32Width - 3; x < VDP::h32Width; ++x)
+            require(pixel(x, y) == 0xff48007e);
+    }
     require(pixel(89, 0) == 0xff48007e && pixel(92, 3) == 0xff48007e);
     for (unsigned y = 0; y < 2; ++y)
         for (unsigned x = 105; x <= 108; ++x)
@@ -193,6 +246,7 @@ static void testBackgroundDithering()
 
 int main(int argc, char **argv)
 {
+    testInterlaceMode2();
     require(argc == 2);
     testPlaneNameTableWrap();
     testBackgroundDithering();
