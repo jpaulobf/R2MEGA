@@ -19,8 +19,8 @@ keyboard or gamepad, and adjust the picture and sound to your liking.
 - **Stereo sound with volume controls.** Adjust the overall volume or
   turn individual audio channels up, down, or off.
 
-R2MEGA is still in development. In version 0.3.5, all 23 games and variants
-added under B reached the first level or the first playable section in testing.
+R2MEGA is still in development. In version 0.3.5, all games and variants
+added under A and B reached the first level or the first playable section in testing.
 See the notes for each game in the [compatibility list](COMPATIBILITY_LIST.md)
 and follow changes by version in the [changelog](CHANGELOG.md).
 
