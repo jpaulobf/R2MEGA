@@ -29,8 +29,8 @@ namespace R2MEGA::Core
 
         // Reinicia apenas a fase e a contagem do scheduler, sem reiniciar os componentes.
         void reset();
-        // Avança um ciclo mestre. Na coincidência, a ordem é VDP, 68000 e Z80.
-        void clock();
+        // Avança um ciclo mestre e indica a borda do 68000. A ordem é VDP, 68000 e Z80.
+        bool clock();
         void advance(std::uint64_t masterCycles);
         std::uint64_t masterCycles() const { return masterCycles_; }
 

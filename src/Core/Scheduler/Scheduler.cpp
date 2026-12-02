@@ -9,7 +9,7 @@ namespace R2MEGA::Core
         z80Phase_ = 0;
     }
 
-    void Scheduler::clock()
+    bool Scheduler::clock()
     {
         ++masterCycles_;
         const bool m68k = ++m68kPhase_ == M68KDivider;
@@ -24,6 +24,7 @@ namespace R2MEGA::Core
             target_.clockM68K();
         if (z80)
             target_.clockZ80();
+        return m68k;
     }
 
     void Scheduler::advance(std::uint64_t masterCycles)
