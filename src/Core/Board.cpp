@@ -118,7 +118,7 @@ namespace R2MEGA::Core
             cartridgeVresHandler_(asserted);
     }
 
-    void Board::clock() { scheduler_.clock(); }
+    bool Board::clock() { return scheduler_.clock(); }
     void Board::setM68KInterruptLevel(unsigned level)
     {
         if (level > 7)

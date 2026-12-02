@@ -43,6 +43,7 @@ namespace R2MEGA::Core
         const Z80 &z80() const { return z80_; }
         const SN76489 &psg() const { return sn76489_; }
         const YM2612 &ym2612() const { return ym2612_; }
+        void setVideoOutputEnabled(bool enabled) { vdp_.setVideoOutputEnabled(enabled); }
 
         // Entrega e consome o PCM estéreo intercalado produzido desde a última chamada.
         void takeAudio(std::vector<float> &samples);
@@ -55,9 +56,9 @@ namespace R2MEGA::Core
         // Permite que os componentes da placa apresentem um nível IPL ao 68000.
         void setM68KInterruptLevel(unsigned level);
 
-        // Avança um ciclo mestre de todos os componentes conectados ao scheduler.
+        // Avança um ciclo mestre e indica a borda do 68000.
         using Z80Bus::clock;
-        void clock();
+        bool clock();
         std::uint64_t masterCycles() const { return scheduler_.masterCycles(); }
 
         // Acessos do 68000 aos dispositivos atualmente ligados ao barramento.
