@@ -226,6 +226,7 @@ namespace R2MEGA::Systems
                 if (resetTiming || fastForward != wasFastForward)
                 {
                     pacer.reset(now);
+                    fastFrames = 0;
                     if (!audio.clear())
                         disableAudio();
                     resetTiming = false;
@@ -238,14 +239,18 @@ namespace R2MEGA::Systems
                                          (fastForward || pacer.takeFrame(now, frame == 0 ? displayLead : 0));
                      ++frame)
                 {
+                    // Nos quadros sem apresentação, o VDP ainda avalia sprites e avança o raster.
+                    board->setVideoOutputEnabled(!fastForward || fastFrames + 1 == fastFramesPerPresent);
                     const auto previousFrame = board->vdp().frame();
                     for (unsigned cycle = 0; cycle < cyclesPerFrame; ++cycle)
                     {
                         try
                         {
-                            board->clock();
-                            rememberBusAccess();
-                            rememberCpuException();
+                            if (board->clock())
+                            {
+                                rememberBusAccess();
+                                rememberCpuException();
+                            }
                         }
                         catch (const std::exception &error)
                         {
