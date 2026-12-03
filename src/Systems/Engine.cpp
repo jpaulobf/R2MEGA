@@ -65,8 +65,10 @@ namespace R2MEGA::Systems
         {
             std::unique_ptr<Core::Board> board;
             Common::AudioSettings audioSettings;
+            Common::RenderLayers renderLayers;
             Input input;
             bool running = false;
+            bool manuallyPaused = false;
             bool paused = false;
             bool ditheringFilter = false;
             bool resetTiming = true;
@@ -82,6 +84,7 @@ namespace R2MEGA::Systems
                 lastBusAccess = {};
                 firstCpuException = {};
                 running = static_cast<bool>(board);
+                manuallyPaused = false;
                 paused = false;
                 resetTiming = true;
                 input.clear();
@@ -125,18 +128,11 @@ namespace R2MEGA::Systems
             Window::Window::EmulationCallbacks emulationCallbacks;
             emulationCallbacks.togglePause = [&]()
             {
-                if (!running)
-                    return;
-                const auto now = Clock::now();
-                paused = !paused;
-                resetTiming = true;
-                if (paused)
-                    pauseStarted = now;
-                else
-                    frameCounter.excludePause(now - pauseStarted);
+                if (running)
+                    manuallyPaused = !manuallyPaused;
             };
-            emulationCallbacks.isPaused = [&paused]()
-            { return paused; };
+            emulationCallbacks.isPaused = [&manuallyPaused]()
+            { return manuallyPaused; };
             emulationCallbacks.fps = [&frameCounter]()
             { return frameCounter.fps(); };
             emulationCallbacks.hasRom = [&board]()
@@ -163,6 +159,12 @@ namespace R2MEGA::Systems
             };
             emulationCallbacks.setDitheringFilter = [&ditheringFilter](bool enabled)
             { ditheringFilter = enabled; };
+            emulationCallbacks.setRenderLayers = [&](const Common::RenderLayers &layers)
+            {
+                renderLayers = layers;
+                if (board)
+                    board->setRenderLayers(renderLayers);
+            };
             const auto openRom = [&](const std::filesystem::path &path)
             {
                 auto cartridge = Core::Cartridge::load(path);
@@ -171,6 +173,7 @@ namespace R2MEGA::Systems
                 reportLoadedCartridge(cartridge);
                 next->insertCartridge(std::move(cartridge));
                 next->setAudioSettings(audioSettings);
+                next->setRenderLayers(renderLayers);
                 board = std::move(next);
                 resetSession();
                 return name;
@@ -181,7 +184,7 @@ namespace R2MEGA::Systems
                     return nullptr;
                 const auto &vdp = board->vdp();
                 return (ditheringFilter ? vdp.filteredPixels() : vdp.pixels()).data(); }, [&running]()
-                                  { return running; }, [&board, &paused, &lastError, &lastBusAccess, &firstCpuException]()
+                                  { return running; }, [&board, &manuallyPaused, &lastError, &lastBusAccess, &firstCpuException]()
                                   {
                 Window::Window::VideoStatus status;
                 status.frame = board->vdp().frame();
@@ -191,7 +194,7 @@ namespace R2MEGA::Systems
                 status.line = board->vdp().line();
                 status.width = board->vdp().visibleWidth();
                 status.displayEnabled = (board->vdp().registerValue(1) & 0x40) != 0;
-                status.paused = paused;
+                status.paused = manuallyPaused;
                 status.busAccess = lastBusAccess;
                 status.exception = firstCpuException;
                 status.error = lastError;
@@ -215,6 +218,17 @@ namespace R2MEGA::Systems
             unsigned fastFrames = 0;
             while (window.processEvents())
             {
+                const bool nextPaused = running && (manuallyPaused || window.isMenuOpen());
+                if (nextPaused != paused)
+                {
+                    const auto now = Clock::now();
+                    if (nextPaused)
+                        pauseStarted = now;
+                    else
+                        frameCounter.excludePause(now - pauseStarted);
+                    paused = nextPaused;
+                    resetTiming = true;
+                }
                 const auto buttons = input.update(window.acceptsInput());
                 if (board)
                     for (unsigned player = 0; player < buttons.size(); ++player)
