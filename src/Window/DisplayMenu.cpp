@@ -1,0 +1,92 @@
+#include "Window/DisplayMenu.h"
+#include <imgui.h>
+#include <cmath>
+#include <cstdio>
+#include <string>
+
+namespace R2MEGA::Window
+{
+    namespace
+    {
+        void drawFullscreenResolutionMenu(SDL_Window *window, FullscreenController &fullscreen)
+        {
+            if (!ImGui::BeginMenu("Fullscreen Resolution"))
+                return;
+
+            const auto selected = fullscreen.resolution();
+            if (ImGui::MenuItem("Desktop Resolution", nullptr, selected.x == 0))
+                fullscreen.selectResolution({});
+
+            for (const auto resolution : FullscreenController::availableResolutions(window))
+            {
+                char label[32];
+                std::snprintf(label, sizeof(label), "%d x %d", resolution.x, resolution.y);
+                if (ImGui::MenuItem(label, nullptr, selected.x == resolution.x && selected.y == resolution.y))
+                    fullscreen.selectResolution(resolution);
+            }
+            ImGui::EndMenu();
+        }
+    }
+
+    DisplayMenuSelection drawDisplayMenu(SDL_Window *window, DisplaySettings &settings, FullscreenController &fullscreen,
+                                         float windowScale, const std::function<void(bool)> &setDitheringFilter,
+                                         const std::function<void(const Common::RenderLayers &)> &setRenderLayers)
+    {
+        DisplayMenuSelection selection;
+        if (!ImGui::BeginMenu("Display"))
+            return selection;
+
+        ImGui::MenuItem("VSync", nullptr, &settings.vsyncEnabled);
+        ImGui::Separator();
+        ImGui::MenuItem("Integer Scaling", nullptr, &settings.integerScaling);
+        ImGui::Separator();
+        for (unsigned scale = 1; scale <= 5; ++scale)
+        {
+            char label[] = "1X", shortcut[] = "Ctrl+1";
+            label[0] = shortcut[5] = static_cast<char>('0' + scale);
+            if (ImGui::MenuItem(label, shortcut, std::abs(windowScale - scale) < 0.01f))
+                selection.windowScale = scale;
+        }
+        ImGui::Separator();
+        drawFullscreenResolutionMenu(window, fullscreen);
+        if (ImGui::MenuItem("Fullscreen Stretched"))
+            selection.fullscreen = FullscreenMode::Stretched;
+        if (ImGui::MenuItem("Fullscreen", "Ctrl+F ou Alt+Enter"))
+            selection.fullscreen = FullscreenMode::Proportional;
+        ImGui::Separator();
+        if (ImGui::MenuItem("Smooth Dithering", nullptr, &settings.ditheringFilter, static_cast<bool>(setDitheringFilter)))
+            setDitheringFilter(settings.ditheringFilter);
+        const bool bilinear = settings.scaleMode == SDL_SCALEMODE_LINEAR;
+        if (ImGui::MenuItem("Bilinear Filter", nullptr, bilinear))
+            settings.scaleMode = bilinear ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR;
+        const bool pixelArt = settings.scaleMode == SDL_SCALEMODE_PIXELART;
+        if (ImGui::MenuItem("PixelArt", nullptr, pixelArt))
+            settings.scaleMode = pixelArt ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_PIXELART;
+        ImGui::Separator();
+        ImGui::MenuItem("Scanlines", nullptr, &settings.scanlinesEnabled);
+        if (ImGui::BeginMenu("Scanline Levels", settings.scanlinesEnabled))
+        {
+            for (unsigned level = 5; level <= 25; level += 5)
+            {
+                const auto label = std::to_string(level) + "%";
+                if (ImGui::MenuItem(label.c_str(), nullptr, settings.scanlineLevel == level))
+                    settings.scanlineLevel = level;
+            }
+            ImGui::EndMenu();
+        }
+        ImGui::Separator();
+        const bool layersConfigurable = static_cast<bool>(setRenderLayers);
+        auto &layers = settings.renderLayers;
+        bool layersChanged = ImGui::MenuItem("Render Sprites", nullptr, &layers.sprites, layersConfigurable);
+        layersChanged |= ImGui::MenuItem("Render Layer 1", nullptr, &layers.planeA, layersConfigurable);
+        ImGui::SetItemTooltip("Plane A");
+        layersChanged |= ImGui::MenuItem("Render Layer 2", nullptr, &layers.planeB, layersConfigurable);
+        ImGui::SetItemTooltip("Plane B");
+        layersChanged |= ImGui::MenuItem("Render Layer 3", nullptr, &layers.window, layersConfigurable);
+        ImGui::SetItemTooltip("Window Plane");
+        if (layersChanged)
+            setRenderLayers(layers);
+        ImGui::EndMenu();
+        return selection;
+    }
+}
