@@ -2,6 +2,15 @@
 
 Todas as mudanças notáveis do R2MEGA são documentadas aqui.
 
+## v0.4.0 — Tela cheia e opções de vídeo
+
+- `Display > Fullscreen` preserva a proporção da imagem e `Display > Fullscreen Stretched` preenche a tela inteira. Use `Ctrl+F` ou `Alt+Enter` para alternar entre a janela e a tela cheia proporcional, e `Esc` para sair de qualquer modo de tela cheia.
+- `Display > Fullscreen Resolution` usa a resolução do desktop em tela cheia sem bordas por padrão. Selecionar outra resolução disponível no monitor ativa o modo exclusivo nas duas opções de tela cheia.
+- `Display > PixelArt` vem ativado por padrão. Selecionar `Bilinear Filter` troca o filtro de ampliação para o bilinear.
+- `Render Sprites` e `Render Layer 1` a `Render Layer 3` permitem ocultar os sprites e os planos A, B e Window individualmente. Todas as opções começam ligadas e afetam apenas a imagem exibida.
+- A emulação pausa automaticamente ao abrir um menu ou diálogo e retoma ao fechá-lo, respeitando a pausa manual acionada por `Pause/Break`.
+- Corrigida a tela de faixas azuis e pretas na inicialização de **College Slam (USA)** com a emulação da EEPROM 24C65 do cartucho Acclaim.
+
 ## v0.3.8 — Desempenho e compatibilidade
 
 - Otimizado o avanço rápido com `Tab`. O VDP compõe apenas o quadro que será exibido a cada quatro, mantendo a emulação do hardware em todos eles. Dois testes sintéticos registraram ganhos de 9% e 13% na taxa de quadros emulados.
