@@ -35,12 +35,13 @@ You can find the packages on the [R2MEGA releases page](https://github.com/jpaul
 - **File > Recent Files** lets you reopen up to ten recently loaded games.
   Press **F12** to restart the current game or use **File > Unload** to return
   to the emulator's home screen.
-- To speed up the game, turn on **Hacks > Enable Fast-Forward** and hold **Tab**.
+- To speed up the game, turn on **Hacks > Enable Fast-Forward** and hold **Tab**
+  or the gamepad's **R2** (right trigger).
 
 ## Controls
 
-Both players use the keyboard by default, with the Mega Drive's three-button
-layout.
+Both players use the keyboard by default. Games that declare six-button support
+in the ROM header automatically enable X, Y, and Z.
 
 | Function | Player 1 | Player 2 |
 | --- | --- | --- |
@@ -48,14 +49,20 @@ layout.
 | A | J | Z |
 | B | K | X |
 | C | L | C |
+| X | U | V |
+| Y | I | B |
+| Z | O | N |
 | Start | Enter | 1 |
 
-To use a gamepad, choose a player under **Input > Player Controller** and
-select **Joystick**. Use the D-pad or left stick to move. The left, bottom,
-and right face buttons map to A, B, and C. Start works as it does on the console.
+Under **Input > Player Controller**, choose **Keyboard 3 buttons**,
+**Keyboard 6 buttons**, or **Joystick** for each player. **Joystick** follows
+the ROM's controller support. Use the D-pad or left stick to move. The left,
+bottom, and right face buttons map to A, B, and C. The top face button, left
+shoulder, and right shoulder map to X, Y, and Z.
 
-To remap the keys, open **Input > Configure Keyboard...** and click **Save**
-to keep your changes. **Default** restores the original keys in the dialog.
+**Input > Configure Keyboard...** lets you remap every button in either
+keyboard mode. **Save** keeps your changes and **Default** restores the
+original keys in the dialog.
 
 ## Picture and sound
 
