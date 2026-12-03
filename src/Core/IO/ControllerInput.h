@@ -18,8 +18,12 @@ namespace R2MEGA::Core
             A = 1 << 4,
             B = 1 << 5,
             C = 1 << 6,
-            Start = 1 << 7
+            Start = 1 << 7,
+            X = 1 << 8,
+            Y = 1 << 9,
+            Z = 1 << 10
         };
+        static constexpr std::uint16_t threeButtonMask = 0xff;
         using State = std::array<std::uint16_t, 2>;
 
         void reset() { buttons_.fill(0); }
@@ -27,7 +31,7 @@ namespace R2MEGA::Core
         {
             if (player >= buttons_.size())
                 throw std::out_of_range("Jogador fora das portas de controle");
-            buttons_[player] = buttons & 0xff;
+            buttons_[player] = buttons & (threeButtonMask | X | Y | Z);
         }
         std::uint16_t buttons(unsigned player) const { return buttons_.at(player); }
 
