@@ -4,13 +4,14 @@
 
 namespace R2MEGA::Systems
 {
-    // Ordem: cima, baixo, esquerda, direita, A, B, C e Start; zero remove a associação.
-    using KeyboardMapping = std::array<std::array<SDL_Keycode, 8>, 2>;
+    // Ordem: cima, baixo, esquerda, direita, A, B, C, Start, X, Y e Z.
+    inline constexpr unsigned baseKeyboardButtons = 8;
+    using KeyboardMapping = std::array<std::array<SDL_Keycode, baseKeyboardButtons + 3>, 2>;
 
     inline KeyboardMapping defaultKeyboardMapping()
     {
-        return {{{SDLK_W, SDLK_S, SDLK_A, SDLK_D, SDLK_J, SDLK_K, SDLK_L, SDLK_RETURN},
-                 {SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT, SDLK_Z, SDLK_X, SDLK_C, SDLK_1}}};
+        return {{{SDLK_W, SDLK_S, SDLK_A, SDLK_D, SDLK_J, SDLK_K, SDLK_L, SDLK_RETURN, SDLK_U, SDLK_I, SDLK_O},
+                 {SDLK_UP, SDLK_DOWN, SDLK_LEFT, SDLK_RIGHT, SDLK_Z, SDLK_X, SDLK_C, SDLK_1, SDLK_V, SDLK_B, SDLK_N}}};
     }
 
     inline bool assignableKey(SDL_Keycode key)
