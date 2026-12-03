@@ -1,4 +1,5 @@
 #include "Window/Window.h"
+#include "Window/DisplayMenu.h"
 #include "Window/FileManager.h"
 #include "Window/KeyboardConfig.h"
 #include "Window/KeyboardDialog.h"
@@ -26,6 +27,8 @@ namespace R2MEGA::Window
         unsigned windowVideoWidth = 0;
         unsigned pendingWindowScale = 0;
         float displayedWindowScale = 3;
+        FullscreenController fullscreen;
+        DisplaySettings displaySettings;
         std::vector<std::uint32_t> scanlinePixels;
         bool sdlReady = false, contextReady = false, platformReady = false, rendererReady = false;
         bool running = true;
@@ -42,11 +45,7 @@ namespace R2MEGA::Window
         KeyboardConfig keyboardConfig;
         KeyboardDialog keyboardDialog;
         bool focused = false, minimized = false;
-        bool vsyncEnabled = true, fastForwardEnabled = true;
-        bool integerScaling = true;
-        bool ditheringFilter = false;
-        bool bilinearFilterEnabled = false, scanlinesEnabled = false;
-        unsigned scanlineLevel = 5;
+        bool fastForwardEnabled = true;
         bool vsyncActive = false;
         std::uint64_t refreshPeriod = 0;
         explicit Impl(OpenHandler handler, VideoProvider video,
@@ -67,12 +66,18 @@ namespace R2MEGA::Window
 
         float videoScale(float scale) const
         {
-            return integerScaling && scale >= 1 ? std::floor(scale) : scale;
+            return displaySettings.integerScaling && scale >= 1 ? std::floor(scale) : scale;
         }
 
         bool windowed() const
         {
             return !(SDL_GetWindowFlags(window) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_MAXIMIZED | SDL_WINDOW_MINIMIZED));
+        }
+
+        void setFullscreen(FullscreenMode mode)
+        {
+            if (fullscreen.setMode(window, mode))
+                updateRefreshPeriod();
         }
 
         void centerWindow()
@@ -106,7 +111,7 @@ namespace R2MEGA::Window
                                                    : videoScale((pixelHeight - menuHeight) / frameHeight);
             const int targetWidth = std::max(1, static_cast<int>(
                                                     std::ceil(double(width) * scale * windowWidth / pixelWidth)));
-            const int targetHeight = (pendingWindowScale || (integerScaling && scale >= 1))
+            const int targetHeight = (pendingWindowScale || (displaySettings.integerScaling && scale >= 1))
                                          ? static_cast<int>(std::ceil((frameHeight * double(scale) + menuHeight) *
                                                                       windowHeight / pixelHeight))
                                          : windowHeight;
@@ -133,10 +138,10 @@ namespace R2MEGA::Window
             }
 
             unsigned pitch = frameStride * sizeof(*pixels);
-            if (scanlinesEnabled)
+            if (displaySettings.scanlinesEnabled)
             {
                 scanlinePixels.resize(width * frameHeight);
-                const unsigned brightness = 100 - scanlineLevel;
+                const unsigned brightness = 100 - displaySettings.scanlineLevel;
                 for (unsigned y = 0; y < frameHeight; ++y)
                 {
                     const auto *row = pixels + y * frameStride;
@@ -158,7 +163,7 @@ namespace R2MEGA::Window
                 pixels = scanlinePixels.data();
                 pitch = width * sizeof(*pixels);
             }
-            if (!SDL_SetTextureScaleMode(videoTexture, bilinearFilterEnabled ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST) ||
+            if (!SDL_SetTextureScaleMode(videoTexture, displaySettings.scaleMode) ||
                 !SDL_UpdateTexture(videoTexture, nullptr, pixels, pitch))
                 throw std::runtime_error(SDL_GetError());
         }
@@ -256,15 +261,32 @@ namespace R2MEGA::Window
         if (!s.rendererReady)
             throw std::logic_error("Open the window before processing events.");
         bool resized = false;
+        bool leftFullscreen = false;
         const auto windowID = SDL_GetWindowID(s.window);
         SDL_Event event;
         while (SDL_PollEvent(&event))
         {
             if (s.keyboardDialog.processEvent(event, windowID))
                 continue;
+            if (event.type == SDL_EVENT_KEY_DOWN && event.key.windowID == windowID && !event.key.repeat &&
+                !isMenuOpen())
+            {
+                const auto mod = event.key.mod;
+                const bool toggle =
+                    (event.key.key == SDLK_F && (mod & SDL_KMOD_CTRL) && !(mod & (SDL_KMOD_ALT | SDL_KMOD_SHIFT | SDL_KMOD_GUI))) ||
+                    (event.key.key == SDLK_RETURN && (mod & SDL_KMOD_ALT) && !(mod & (SDL_KMOD_CTRL | SDL_KMOD_SHIFT | SDL_KMOD_GUI)));
+                const bool fullscreen = s.fullscreen.mode() != FullscreenMode::Off;
+                if (toggle || (fullscreen && event.key.key == SDLK_ESCAPE))
+                {
+                    s.setFullscreen(fullscreen ? FullscreenMode::Off : FullscreenMode::Proportional);
+                    continue;
+                }
+            }
             ImGui_ImplSDL3_ProcessEvent(&event);
             if (event.type == SDL_EVENT_WINDOW_RESIZED && event.window.windowID == windowID)
                 resized = true;
+            if (event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN && event.window.windowID == windowID)
+                leftFullscreen = true;
             if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED && event.window.windowID == SDL_GetWindowID(s.window))
                 s.focused = true;
             if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && event.window.windowID == SDL_GetWindowID(s.window))
@@ -296,27 +318,33 @@ namespace R2MEGA::Window
                 s.debugVisible = !s.debugVisible;
             if (event.type == SDL_EVENT_KEY_DOWN && event.key.windowID == windowID && !event.key.repeat &&
                 (event.key.mod & SDL_KMOD_CTRL) && !(event.key.mod & (SDL_KMOD_ALT | SDL_KMOD_SHIFT | SDL_KMOD_GUI)) &&
-                event.key.key >= SDLK_1 && event.key.key <= SDLK_5 && !s.files.isOpen() && !s.aboutOpen)
+                event.key.key >= SDLK_1 && event.key.key <= SDLK_5 && !s.files.isOpen() && !s.aboutOpen &&
+                s.fullscreen.mode() == FullscreenMode::Off)
                 s.requestWindowScale(static_cast<unsigned>(event.key.key - SDLK_1 + 1));
             const bool keyEvent = event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP;
             if (s.inputCallbacks.event && (!keyEvent || event.key.windowID == SDL_GetWindowID(s.window)))
                 s.inputCallbacks.event(event, acceptsInput());
         }
-        if (resized)
+        if (resized && !leftFullscreen)
             s.centerWindow();
         return s.running;
+    }
+
+    bool Window::isMenuOpen() const
+    {
+        const auto &s = *impl_;
+        return s.files.isOpen() || s.keyboardDialog.active() || s.aboutOpen ||
+               (s.contextReady && ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel));
     }
 
     bool Window::acceptsInput() const
     {
         const auto &s = *impl_;
-        if (!s.contextReady || !s.running || !s.focused || s.minimized || s.files.isOpen() ||
-            s.keyboardDialog.active() || s.aboutOpen ||
+        if (!s.contextReady || !s.running || !s.focused || s.minimized || isMenuOpen() ||
             (s.emulationCallbacks.isPaused && s.emulationCallbacks.isPaused()))
             return false;
         const auto &io = ImGui::GetIO();
-        return !io.WantCaptureKeyboard && !io.WantTextInput &&
-               !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        return !io.WantCaptureKeyboard && !io.WantTextInput;
     }
 
     bool Window::fastForwardEnabled() const
@@ -329,7 +357,7 @@ namespace R2MEGA::Window
         auto &s = *impl_;
         if (!s.renderer)
             throw std::logic_error("Open the window before configuring VSync.");
-        const bool enabled = s.vsyncEnabled && !fastForward && !s.minimized;
+        const bool enabled = s.displaySettings.vsyncEnabled && !fastForward && !s.minimized;
         if (enabled != s.vsyncActive)
         {
             if (SDL_SetRenderVSync(s.renderer, enabled ? 1 : SDL_RENDERER_VSYNC_DISABLED))
@@ -339,7 +367,7 @@ namespace R2MEGA::Window
             else
             {
                 std::fprintf(stderr, "R2MEGA: VSync indisponível: %s\n", SDL_GetError());
-                s.vsyncEnabled = false;
+                s.displaySettings.vsyncEnabled = false;
             }
         }
         return s.vsyncActive;
@@ -358,8 +386,11 @@ namespace R2MEGA::Window
         ImGui_ImplSDLRenderer3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
+        const auto fullscreenMode = s.fullscreen.mode();
+        const bool fullscreen = fullscreenMode != FullscreenMode::Off;
+        FullscreenMode requestedFullscreen = FullscreenMode::Off;
         bool openAbout = false;
-        if (ImGui::BeginMainMenuBar())
+        if (!fullscreen && ImGui::BeginMainMenuBar())
         {
             if (ImGui::BeginMenu("File"))
             {
@@ -393,38 +424,12 @@ namespace R2MEGA::Window
                     s.running = false;
                 ImGui::EndMenu();
             }
-            if (ImGui::BeginMenu("Display"))
-            {
-                ImGui::MenuItem("VSync", nullptr, &s.vsyncEnabled);
-                ImGui::Separator();
-                ImGui::MenuItem("Integer Scaling", nullptr, &s.integerScaling);
-                ImGui::Separator();
-                for (unsigned scale = 1; scale <= 5; ++scale)
-                {
-                    char label[] = "1X", shortcut[] = "Ctrl+1";
-                    label[0] = shortcut[5] = static_cast<char>('0' + scale);
-                    if (ImGui::MenuItem(label, shortcut, std::abs(s.displayedWindowScale - scale) < 0.01f))
-                        s.requestWindowScale(scale);
-                }
-                ImGui::Separator();
-                if (ImGui::MenuItem("Smooth Dithering", nullptr, &s.ditheringFilter,
-                                    static_cast<bool>(s.emulationCallbacks.setDitheringFilter)))
-                    s.emulationCallbacks.setDitheringFilter(s.ditheringFilter);
-                ImGui::MenuItem("Bilinear Filter", nullptr, &s.bilinearFilterEnabled);
-                ImGui::Separator();
-                ImGui::MenuItem("Scanlines", nullptr, &s.scanlinesEnabled);
-                if (ImGui::BeginMenu("Scanline Levels", s.scanlinesEnabled))
-                {
-                    for (unsigned level = 5; level <= 25; level += 5)
-                    {
-                        const auto label = std::to_string(level) + "%";
-                        if (ImGui::MenuItem(label.c_str(), nullptr, s.scanlineLevel == level))
-                            s.scanlineLevel = level;
-                    }
-                    ImGui::EndMenu();
-                }
-                ImGui::EndMenu();
-            }
+            const auto displaySelection = drawDisplayMenu(s.window, s.displaySettings, s.fullscreen,
+                                                          s.displayedWindowScale, s.emulationCallbacks.setDitheringFilter,
+                                                          s.emulationCallbacks.setRenderLayers);
+            if (displaySelection.windowScale)
+                s.requestWindowScale(displaySelection.windowScale);
+            requestedFullscreen = displaySelection.fullscreen;
             if (ImGui::BeginMenu("Audio", s.emulationCallbacks.audioSettings && s.emulationCallbacks.setAudioSettings))
             {
                 auto settings = s.emulationCallbacks.audioSettings();
@@ -572,7 +577,8 @@ namespace R2MEGA::Window
         }
         else if (!pixels)
         {
-            constexpr const char *prompt = "Use File > Open... (Ctrl+O) para carregar uma ROM.";
+            const char *prompt = fullscreen ? "Use Ctrl+O para carregar uma ROM."
+                                            : "Use File > Open... (Ctrl+O) para carregar uma ROM.";
             const auto size = ImGui::CalcTextSize(prompt);
             background->AddText(ImVec2(viewport->WorkPos.x + (viewport->WorkSize.x - size.x) * 0.5f,
                                        viewport->WorkPos.y + (viewport->WorkSize.y - size.y) * 0.5f),
@@ -609,8 +615,8 @@ namespace R2MEGA::Window
             return true; });
         s.updateTitle();
         ImGui::Render();
-        const float menuHeight = std::ceil(ImGui::GetFrameHeight() * ImGui::GetIO().DisplayFramebufferScale.y);
-        if (pixels || s.pendingWindowScale)
+        const float menuHeight = fullscreen ? 0 : std::ceil(ImGui::GetFrameHeight() * ImGui::GetIO().DisplayFramebufferScale.y);
+        if (!fullscreen && (pixels || s.pendingWindowScale))
             s.fitWindowToVideo(videoWidth, menuHeight);
         if (!SDL_SetRenderDrawColor(s.renderer, 0, 0, 0, 255) || !SDL_RenderClear(s.renderer))
             throw std::runtime_error(SDL_GetError());
@@ -620,15 +626,18 @@ namespace R2MEGA::Window
         const float availableHeight = std::max(0.0f, outputHeight - menuHeight);
         const float videoHeight = Impl::frameHeight;
         const float scale = s.videoScale(std::min(outputWidth / float(videoWidth), availableHeight / videoHeight));
-        s.displayedWindowScale = scale;
+        if (!fullscreen)
+            s.displayedWindowScale = scale;
         if (pixels)
         {
             s.uploadVideo(pixels, videoWidth);
-            if (scale > 0)
+            if (outputWidth > 0 && availableHeight > 0)
             {
-                const SDL_FRect destination{std::floor((outputWidth - videoWidth * scale) * 0.5f),
-                                            menuHeight + std::floor((availableHeight - videoHeight * scale) * 0.5f),
-                                            videoWidth * scale, videoHeight * scale};
+                const SDL_FRect destination = fullscreenMode == FullscreenMode::Stretched
+                                                  ? SDL_FRect{0, 0, static_cast<float>(outputWidth), availableHeight}
+                                                  : SDL_FRect{std::floor((outputWidth - videoWidth * scale) * 0.5f),
+                                                              menuHeight + std::floor((availableHeight - videoHeight * scale) * 0.5f),
+                                                              videoWidth * scale, videoHeight * scale};
                 if (!SDL_RenderTexture(s.renderer, s.videoTexture, nullptr, &destination))
                     throw std::runtime_error(SDL_GetError());
             }
@@ -636,5 +645,7 @@ namespace R2MEGA::Window
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), s.renderer);
         if (!SDL_RenderPresent(s.renderer))
             throw std::runtime_error(SDL_GetError());
+        if (requestedFullscreen != FullscreenMode::Off)
+            s.setFullscreen(requestedFullscreen);
     }
 }

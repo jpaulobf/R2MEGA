@@ -1,5 +1,6 @@
 #pragma once
 #include "Common/AudioSettings.h"
+#include "Common/RenderLayers.h"
 #include <memory>
 #include <filesystem>
 #include <functional>
@@ -74,6 +75,7 @@ namespace R2MEGA::Window
             std::function<Common::AudioSettings()> audioSettings;
             std::function<void(const Common::AudioSettings &)> setAudioSettings;
             std::function<void(bool)> setDitheringFilter;
+            std::function<void(const Common::RenderLayers &)> setRenderLayers;
         };
 
         explicit Window(OpenHandler openHandler = {}, VideoProvider videoProvider = {}, RunningProvider runningProvider = {},
@@ -91,6 +93,8 @@ namespace R2MEGA::Window
 
         // Retorna falso quando a aplicação deve encerrar.
         bool processEvents();
+        // Indica se um menu ou diálogo está aberto.
+        bool isMenuOpen() const;
         // Bloqueia a entrada de jogo enquanto a janela ou um diálogo captura o teclado.
         bool acceptsInput() const;
         bool fastForwardEnabled() const;
