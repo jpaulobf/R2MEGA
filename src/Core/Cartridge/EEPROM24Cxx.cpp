@@ -1,0 +1,159 @@
+#include "Core/Cartridge/EEPROM24Cxx.h"
+
+namespace R2MEGA::Core
+{
+    EEPROM24Cxx::EEPROM24Cxx(Model model)
+        : model_(model), bytes_(model == Model::C65 ? 8192 : 512, 0xff) {}
+
+    void EEPROM24Cxx::resetBus()
+    {
+        phase_ = Phase::Idle;
+        clock_ = masterData_ = true;
+        pullDataLow_ = pageDirty_ = false;
+        address_ = bits_ = input_ = 0;
+    }
+
+    void EEPROM24Cxx::setData(bool high)
+    {
+        const bool previous = data();
+        masterData_ = high;
+        if (!clock_ || previous == data())
+            return;
+
+        if (high && pageDirty_)
+        {
+            const unsigned writeSize = model_ == Model::C65 ? 64 : 16;
+            for (unsigned i = 0; i < writeSize; ++i)
+                bytes_[(writeBase_ + i) % bytes_.size()] = pendingPage_[i];
+        }
+        pageDirty_ = false;
+        phase_ = high ? Phase::Idle : Phase::Control;
+        bits_ = input_ = 0;
+    }
+
+    void EEPROM24Cxx::setClock(bool high)
+    {
+        if (clock_ == high)
+            return;
+        clock_ = high;
+        if (high)
+            clockRising();
+        else
+            clockFalling();
+    }
+
+    void EEPROM24Cxx::clockRising()
+    {
+        switch (phase_)
+        {
+        case Phase::Control:
+        case Phase::AddressHigh:
+        case Phase::AddressLow:
+        case Phase::Write:
+            input_ = std::uint8_t((input_ << 1) | data());
+            if (++bits_ == 8)
+                receiveByte();
+            break;
+        case Phase::ReadAck:
+            afterAck_ = data() ? Phase::Idle : Phase::Read;
+            break;
+        case Phase::Ack:
+        case Phase::Read:
+            ++bits_;
+            break;
+        case Phase::Idle:
+            break;
+        }
+    }
+
+    void EEPROM24Cxx::receiveByte()
+    {
+        if (phase_ == Phase::Control)
+        {
+            const bool longAddress = model_ == Model::C65;
+            if ((input_ & (longAddress ? 0xfe : 0xf0)) != 0xa0)
+            {
+                phase_ = Phase::Idle;
+                return;
+            }
+            if (!longAddress)
+                address_ = (address_ & 0xff) | ((input_ & 2) << 7);
+            afterAck_ = (input_ & 1) ? Phase::Read : longAddress ? Phase::AddressHigh
+                                                                 : Phase::AddressLow;
+        }
+        else if (phase_ == Phase::AddressHigh)
+        {
+            address_ = (input_ & 0x1f) << 8;
+            afterAck_ = Phase::AddressLow;
+        }
+        else if (phase_ == Phase::AddressLow)
+        {
+            address_ = (address_ & ~0xffu) | input_;
+            afterAck_ = Phase::Write;
+        }
+        else
+        {
+            bufferWrite();
+            afterAck_ = Phase::Write;
+        }
+        phase_ = Phase::Ack;
+        bits_ = input_ = 0;
+    }
+
+    void EEPROM24Cxx::bufferWrite()
+    {
+        const unsigned writeSize = model_ == Model::C65 ? 64 : 16;
+        if (!pageDirty_)
+        {
+            // O 24C65 associa até oito páginas consecutivas de oito bytes à cache.
+            const unsigned pageSize = model_ == Model::C65 ? 8 : 16;
+            writeOffset_ = address_ % pageSize;
+            writeBase_ = address_ - writeOffset_;
+            for (unsigned i = 0; i < writeSize; ++i)
+                pendingPage_[i] = bytes_[(writeBase_ + i) % bytes_.size()];
+            pageDirty_ = true;
+        }
+        pendingPage_[writeOffset_] = input_;
+        writeOffset_ = (writeOffset_ + 1) % writeSize;
+        address_ = (writeBase_ + writeOffset_) % bytes_.size();
+    }
+
+    void EEPROM24Cxx::clockFalling()
+    {
+        switch (phase_)
+        {
+        case Phase::Ack:
+            // O chip ocupa SDA entre a descida do oitavo pulso e a do nono.
+            if (bits_ == 0)
+            {
+                pullDataLow_ = true;
+                break;
+            }
+            pullDataLow_ = false;
+            [[fallthrough]];
+        case Phase::ReadAck:
+            phase_ = afterAck_;
+            bits_ = 0;
+            if (phase_ == Phase::Read)
+                driveReadBit();
+            break;
+        case Phase::Read:
+            if (bits_ < 8)
+                driveReadBit();
+            else
+            {
+                pullDataLow_ = false;
+                phase_ = Phase::ReadAck;
+                address_ = (address_ + 1) % bytes_.size();
+            }
+            break;
+        default:
+            break;
+        }
+    }
+
+    void EEPROM24Cxx::driveReadBit()
+    {
+        pullDataLow_ = (bytes_[address_] & (0x80 >> bits_)) == 0;
+    }
+}
