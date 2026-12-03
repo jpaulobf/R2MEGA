@@ -1,4 +1,5 @@
 #include "Window/KeyboardConfig.h"
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <fstream>
@@ -32,16 +33,34 @@ namespace R2MEGA::Window
         }
         file.seekg(0);
         std::string line;
-        for (unsigned player = 0; player < 2; ++player)
-            for (unsigned button = 0; button < 8 && std::getline(file, line); ++button)
+        const auto readKey = [&](SDL_Keycode &key)
+        {
+            if (!std::getline(file, line))
+                return;
+            if (!line.empty() && line.back() == '\r')
+                line.pop_back();
+            unsigned value = 0;
+            const auto parsed = std::from_chars(line.data(), line.data() + line.size(), value);
+            if (!line.empty() && parsed.ec == std::errc{} && parsed.ptr == line.data() + line.size() &&
+                (value == 0 || Systems::assignableKey(value)))
+                key = value;
+        };
+        // X, Y e Z ficam após as 16 linhas do formato anterior.
+        for (auto &player : mapping)
+            for (unsigned button = 0; button < Systems::baseKeyboardButtons; ++button)
+                readKey(player[button]);
+        for (auto &player : mapping)
+            for (unsigned button = Systems::baseKeyboardButtons; button < player.size(); ++button)
             {
-                if (!line.empty() && line.back() == '\r')
-                    line.pop_back();
-                unsigned value = 0;
-                const auto parsed = std::from_chars(line.data(), line.data() + line.size(), value);
-                if (!line.empty() && parsed.ec == std::errc{} && parsed.ptr == line.data() + line.size() &&
-                    (value == 0 || Systems::assignableKey(value)))
-                    mapping[player][button] = value;
+                auto &key = player[button];
+                // Um atalho antigo tem prioridade sobre o novo padrão.
+                for (const auto &existing : mapping)
+                {
+                    const auto end = existing.begin() + Systems::baseKeyboardButtons;
+                    if (std::find(existing.begin(), end, key) != end)
+                        key = 0;
+                }
+                readKey(key);
             }
         if (file.bad())
         {
@@ -67,8 +86,11 @@ namespace R2MEGA::Window
                 if (!file)
                     return false;
                 for (const auto &player : mapping)
-                    for (const auto key : player)
-                        file << key << '\n';
+                    for (unsigned button = 0; button < Systems::baseKeyboardButtons; ++button)
+                        file << player[button] << '\n';
+                for (const auto &player : mapping)
+                    for (unsigned button = Systems::baseKeyboardButtons; button < player.size(); ++button)
+                        file << player[button] << '\n';
                 file.close();
                 if (!file)
                     throw std::runtime_error("Falha ao gravar configuração do teclado");

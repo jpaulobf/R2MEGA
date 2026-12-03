@@ -1,5 +1,6 @@
 #include "Window/KeyboardDialog.h"
 #include <imgui.h>
+#include <algorithm>
 #include <string>
 
 namespace R2MEGA::Window
@@ -38,7 +39,8 @@ namespace R2MEGA::Window
             requested_ = false;
             open_ = true;
         }
-        ImGui::SetNextWindowSize(ImVec2(430, 350), ImGuiCond_Appearing);
+        const auto available = ImGui::GetMainViewport()->WorkSize;
+        ImGui::SetNextWindowSize(ImVec2(std::min(430.0f, available.x), std::min(425.0f, available.y)));
         if (!ImGui::BeginPopupModal("Configure Keyboard", &open_, ImGuiWindowFlags_NoResize))
             return;
         ImGui::TextUnformatted("Controller");
@@ -46,7 +48,8 @@ namespace R2MEGA::Window
         ImGui::TextUnformatted("Button");
         ImGui::SameLine(270);
         ImGui::TextUnformatted("Mapping");
-        ImGui::BeginChild("controllers", ImVec2(130, 215), ImGuiChildFlags_Borders);
+        const float listHeight = std::min(287.0f, ImGui::GetContentRegionAvail().y - 3 * ImGui::GetFrameHeightWithSpacing());
+        ImGui::BeginChild("controllers", ImVec2(130, listHeight), ImGuiChildFlags_Borders);
         for (int player = 0; player < 2; ++player)
             if (ImGui::Selectable(player ? "Pad 2" : "Pad 1", player == player_))
             {
@@ -55,9 +58,9 @@ namespace R2MEGA::Window
             }
         ImGui::EndChild();
         ImGui::SameLine();
-        ImGui::BeginChild("bindings", ImVec2(0, 215), ImGuiChildFlags_Borders);
-        constexpr const char *names[] = {"Up", "Down", "Left", "Right", "A", "B", "C", "Start"};
-        for (int button = 0; button < 8; ++button)
+        ImGui::BeginChild("bindings", ImVec2(0, listHeight), ImGuiChildFlags_Borders);
+        constexpr const char *names[] = {"Up", "Down", "Left", "Right", "A", "B", "C", "Start", "X", "Y", "Z"};
+        for (int button = 0; button < static_cast<int>(std::size(names)); ++button)
         {
             ImGui::PushID(button);
             ImGui::TextUnformatted(names[button]);
