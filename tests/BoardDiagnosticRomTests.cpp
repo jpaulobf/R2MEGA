@@ -82,6 +82,44 @@ namespace
         }
     }
 
+    void testTasWriteback(const std::filesystem::path &directory)
+    {
+        const auto path = directory / "m68k-tas.md";
+        std::vector<std::uint8_t> rom(0x200);
+        putWord(rom, 0, 0x00ff);
+        putWord(rom, 2, 0xff00);
+        putWord(rom, 6, 0x100);
+        putWord(rom, 0x100, 0x4af8); // TAS $FF20.W.
+        putWord(rom, 0x102, 0xff20);
+        putWord(rom, 0x104, 0x4af8); // Repete o teste do mesmo byte.
+        putWord(rom, 0x106, 0xff20);
+        putWord(rom, 0x108, 0x4af8); // TAS $FF21.W.
+        putWord(rom, 0x10a, 0xff21);
+        putWord(rom, 0x10c, 0x11fc); // MOVE.B #$34,$FF20.W.
+        putWord(rom, 0x10e, 0x0034);
+        putWord(rom, 0x110, 0xff20);
+        {
+            std::ofstream file(path, std::ios::binary);
+            file.write(reinterpret_cast<const char *>(rom.data()), rom.size());
+            check(bool(file), "Não foi possível gravar a ROM de teste de TAS");
+        }
+
+        auto board = std::make_unique<Board>();
+        board->insertCartridge(Cartridge::load(path));
+        board->writeWord(0xffff20, 0x0021);
+        for (unsigned instruction = 1; instruction <= 2; ++instruction)
+        {
+            runUntil(*board, instruction);
+            check((board->m68k().state().sr & 0x0f) == 0x04 && board->readWord(0xffff20) == 0x0021,
+                  "TAS deve marcar Z a cada leitura de zero e preservar a Work RAM");
+        }
+        runUntil(*board, 3);
+        check((board->m68k().state().sr & 0x0f) == 0 && board->readWord(0xffff20) == 0x0021,
+              "TAS no byte ímpar deve preservar o valor positivo");
+        runUntil(*board, 4);
+        check(board->readWord(0xffff20) == 0x3421, "MOVE.B deve escrever normalmente depois de TAS");
+    }
+
     void testPsgAudio(const std::filesystem::path &directory)
     {
         const auto path = directory / "psg-tone.md";
@@ -321,6 +359,7 @@ int main(int argc, char **argv)
         std::filesystem::create_directories(directory);
         testPsgAudio(directory);
         testPeriodicBusWait(directory);
+        testTasWriteback(directory);
         testCartridgeReset(directory);
         const auto path = directory / "m68k-diagnostic.md";
         std::vector<std::uint8_t> rom(0x200, 0);

@@ -102,7 +102,10 @@ int main(int argc, char **argv)
         require(counterBoard->tryWriteByte(0xc00000, 0x5a) && counterBoard->vdp().dmaActive());
         for (unsigned i = 0; i < 512 && counterBoard->vdp().dmaActive(); ++i)
             counterBoard->clock();
-        require(!counterBoard->vdp().dmaActive() && counterBoard->vdp().vramByte(0x104) == 0x5a);
+        require(!counterBoard->vdp().dmaActive());
+        require(counterBoard->vdp().vramByte(0x103) == 0x5a &&
+                counterBoard->vdp().vramByte(0x104) == 0 &&
+                counterBoard->vdp().vramByte(0x105) == 0x5a);
     }
     {
         auto interruptBoard = std::make_unique<Board>();
@@ -482,19 +485,22 @@ int main(int argc, char **argv)
     {
         std::vector<unsigned char> acclaimRom(0x400000);
         const std::string_view console = "SEGA MEGA DRIVE";
-        const std::string_view product = "GM T-81406 -00";
         std::copy(console.begin(), console.end(), acclaimRom.begin() + 0x100);
-        std::copy(product.begin(), product.end(), acclaimRom.begin() + 0x180);
         acclaimRom[0x200000] = 0x12;
         acclaimRom[0x200001] = 0x34;
         acclaimRom[0x2fffff] = 0x56;
         acclaimRom[0x300000] = 0x78;
-        const auto acclaimPath = directory / "board-acclaim-eeprom.bin";
-        std::ofstream file(acclaimPath, std::ios::binary);
-        file.write(reinterpret_cast<const char *>(acclaimRom.data()), acclaimRom.size());
-        file.close();
-        require(bool(file));
-        board.insertCartridge(Cartridge::load(acclaimPath));
+        const auto insertAcclaim = [&](std::string_view product, const char *filename)
+        {
+            std::copy(product.begin(), product.end(), acclaimRom.begin() + 0x180);
+            const auto path = directory / filename;
+            std::ofstream file(path, std::ios::binary);
+            file.write(reinterpret_cast<const char *>(acclaimRom.data()), acclaimRom.size());
+            file.close();
+            require(bool(file));
+            board.insertCartridge(Cartridge::load(path));
+        };
+        insertAcclaim("GM T-81406 -00", "board-acclaim-eeprom.bin");
 
         const auto clock = [&](bool high)
         { board.writeByte(0x200000, high); };
@@ -572,6 +578,29 @@ int main(int argc, char **argv)
         require(send(0xa2) && send(0x0f));
         start();
         require(send(0xa3) && receive(false) == 0x42);
+        stop();
+
+        insertAcclaim("GM T-81576 -00", "board-college-slam-eeprom.bin");
+        require(board.readWord(0x200000) == 0x1234);
+        board.writeWord(0x200000, 0);
+        require(board.readWord(0x200000) == 1 && board.readByte(0x300000) == 0x78);
+        start();
+        require(send(0xa0) && send(0x12) && send(0xf7));
+        require(send(0x19) && send(0x38) && send(0x57)); // A cache atravessa o limite de oito bytes.
+        stop();
+        board.reset();
+        require(board.readWord(0x200000) == 0x1234);
+        board.writeWord(0x200000, 0);
+        start();
+        require(send(0xa0) && send(0x12) && send(0xf7));
+        start();
+        require(send(0xa1));
+        require(receive(true) == 0x19 && receive(true) == 0x38 && receive(false) == 0x57);
+        stop();
+        start();
+        require(send(0xa0) && send(0x02) && send(0xf7));
+        start();
+        require(send(0xa1) && receive(false) == 0xff);
         stop();
     }
 

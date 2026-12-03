@@ -82,8 +82,54 @@ static void setup(VDP &vdp)
     fillTile(vdp, 4, 4);
 }
 
+static void testRenderLayers()
+{
+    VDP vdp;
+    setup(vdp);
+    setRegister(vdp, 3, 0x2c);  // Janela em $B000.
+    setRegister(vdp, 17, 0x81); // Janela a partir de x=16.
+    writeVram(vdp, 0xc000, 2);
+    writeVram(vdp, 0xc004, 2);
+    writeVram(vdp, 0xe000, 1);
+    writeVram(vdp, 0xe004, 1);
+    writeVram(vdp, 0xb004, 3);
+    setSprite(vdp, 0, 128, 128, 0, 4, 1);
+    setSprite(vdp, 1, 128, 128, 0, 3, 0);
+
+    constexpr auto red = 0xfffc0000u, green = 0xff00fc00u, blue = 0xff0000fcu;
+    constexpr auto yellow = 0xfffcfc00u, backdrop = 0xff000000u;
+    clockFrame(vdp);
+    require(pixel(vdp, 0, 0) == yellow && pixel(vdp, 16, 0) == blue);
+    vdp.readStatus();
+
+    R2MEGA::Common::RenderLayers layers;
+    layers.sprites = false;
+    vdp.setRenderLayers(layers);
+    clockFrame(vdp);
+    require(pixel(vdp, 0, 0) == green);
+    require((vdp.readStatus() & 0x0020) != 0); // A colisão continua visível para a ROM.
+
+    layers.planeA = false;
+    vdp.setRenderLayers(layers);
+    clockFrame(vdp);
+    require(pixel(vdp, 0, 0) == red && pixel(vdp, 16, 0) == blue);
+
+    layers.planeB = false;
+    vdp.setRenderLayers(layers);
+    clockFrame(vdp);
+    require(pixel(vdp, 0, 0) == backdrop && pixel(vdp, 16, 0) == blue);
+
+    layers.window = false;
+    layers.planeA = layers.planeB = true;
+    vdp.setRenderLayers(layers);
+    clockFrame(vdp);
+    require(pixel(vdp, 0, 0) == green && pixel(vdp, 16, 0) == red);
+    require(vdp.filteredPixels()[16] == red);
+}
+
 int main()
 {
+    testRenderLayers();
     VDP vdp;
     setup(vdp);
     writeVram(vdp, 0xe000, 1); // Plano B vermelho atrás dos sprites.

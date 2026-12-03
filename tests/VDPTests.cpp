@@ -185,6 +185,9 @@ int main()
     require((interruptedWrite->readStatus() & 0x0300) == 0);
     while (interruptedWrite->cycleInLine() <= 810)
         interruptedWrite->clock();
+    require((interruptedWrite->readStatus() & 0x0300) == 0); // Primeiro slot da escrita com código $02.
+    while (interruptedWrite->cycleInLine() <= 970)
+        interruptedWrite->clock();
     require((interruptedWrite->readStatus() & 0x0300) == 0x0200);
     require(interruptedWrite->vramByte(0xc164) == 0 && interruptedWrite->vramByte(0xc165) == 0);
     require(interruptedWrite->cramWord(0x32) == 0);
@@ -343,12 +346,13 @@ int main()
     for (unsigned i = 0; i < 400 && dma.dmaActive(); ++i)
         dma.clock();
     require(!dma.dmaActive() && dma.dmaRemaining() == 0);
-    require(dma.vramByte(0) == 0x12 && dma.vramByte(1) == 0x12);
-    require(dma.vramByte(16) == 0x12 && dma.registerValue(19) == 0);
+    require(dma.vramByte(0) == 0x12 && dma.vramByte(1) == 0xab);
+    require(dma.vramByte(15) == 0x12 && dma.vramByte(16) == 0 && dma.vramByte(17) == 0x12);
+    require(dma.registerValue(19) == 0);
 
-    dma.writeControl(0x9303); // Copia três bytes da posição zero para $0100.
+    dma.writeControl(0x9303); // Copia três bytes da posição $0002 para $0100.
     dma.writeControl(0x9400);
-    dma.writeControl(0x9500);
+    dma.writeControl(0x9502);
     dma.writeControl(0x9600);
     dma.writeControl(0x97c0);
     dma.writeControl(0x4100);
@@ -374,4 +378,24 @@ int main()
     require(!dma.dmaActive() && dma.vramByte(0x200) == 0xa0 && dma.vramByte(0x201) == 4);
     require(dma.vramByte(0x202) == 0xa0 && dma.vramByte(0x203) == 6);
     require(dma.registerValue(21) == 4 && dma.registerValue(22) == 0);
+
+    // O scroll por linha pode preencher cada byte de um plano com DMA e incremento de quatro.
+    dma.writeControl(0x8f04);
+    for (unsigned lane = 0; lane < 2; ++lane)
+    {
+        dma.writeControl(0x9302);
+        dma.writeControl(0x9400);
+        dma.writeControl(0x9780);
+        dma.writeControl(std::uint16_t(0x7800 + lane));
+        dma.writeControl(0x0082);
+        dma.writeData(lane == 0 ? 0x3400 : 0x1200);
+        for (unsigned i = 0; i < 200 && dma.dmaActive(); ++i)
+            dma.clock();
+        require(!dma.dmaActive());
+    }
+    for (unsigned address : {0xb804u, 0xb808u})
+    {
+        require(dma.vramByte(address) == 0x12 && dma.vramByte(address + 1) == 0x34);
+        require(dma.vramByte(address + 2) == 0 && dma.vramByte(address + 3) == 0);
+    }
 }

@@ -1,4 +1,5 @@
 #include "Window/Window.h"
+#include "Window/DisplayMenu.h"
 #include "Systems/FrameCounter.h"
 #include "Systems/Input.h"
 #include <SDL3/SDL.h>
@@ -57,6 +58,31 @@ namespace
         require(presented, "Enabling the filter must affect the current presentation");
         activateMenu(window, "Smooth Dithering", "Display");
         require(!presented, "Disabling the filter must restore the original picture immediately");
+    }
+
+    void testRenderLayerMenu()
+    {
+        using R2MEGA::Common::RenderLayers;
+        using R2MEGA::Window::Window;
+        RenderLayers layers;
+        unsigned changes = 0;
+        Window::EmulationCallbacks emulation;
+        emulation.setRenderLayers = [&](const RenderLayers &selected)
+        {
+            layers = selected;
+            ++changes;
+        };
+        Window window({}, {}, {}, {}, {}, emulation);
+        window.open();
+
+        activateMenu(window, "Render Layer 3", "Display");
+        require(changes == 1 && layers.sprites && layers.planeA && layers.planeB && !layers.window,
+                "Layer 3 must start enabled and control only the Window Plane");
+        activateMenu(window, "Render Sprites", "Display");
+        activateMenu(window, "Render Layer 1", "Display");
+        activateMenu(window, "Render Layer 2", "Display");
+        require(changes == 4 && !layers.sprites && !layers.planeA && !layers.planeB && !layers.window,
+                "The display menu must send each layer toggle to the emulator");
     }
 
     void testAudioMenu()
@@ -404,6 +430,7 @@ namespace
         require(!videoAt(143) && videoAt(144) && videoAt(655) && !videoAt(656),
                 "Integer scaling must center the 256-pixel image at exactly 2x");
         activateMenu(window, "Integer Scaling", "Display");
+        window.render();
         require(videoAt(143) && videoAt(656), "Disabling integer scaling must fit more of the window");
     }
 
@@ -465,8 +492,94 @@ namespace
         checkSizeAndCenter(700, 600);
     }
 
+    void testFullscreen()
+    {
+        std::array<std::uint32_t, 320 * 224> frame;
+        frame.fill(0xff00ff00);
+        R2MEGA::Window::Window window({}, [&]
+                                      { return frame.data(); });
+        window.open();
+        window.render();
+        int count = 0;
+        SDL_Window **windows = SDL_GetWindows(&count);
+        require(windows && count == 1, "Could not find fullscreen test window");
+        auto *native = windows[0];
+        SDL_free(windows);
+        auto *renderer = SDL_GetRenderer(native);
+
+        const auto press = [&](SDL_Keycode key, SDL_Keymod mod = SDL_KMOD_NONE)
+        {
+            SDL_Event event{};
+            event.type = SDL_EVENT_KEY_DOWN;
+            event.key.windowID = SDL_GetWindowID(native);
+            event.key.key = key;
+            event.key.mod = mod;
+            require(SDL_PushEvent(&event) && window.processEvents(), "Could not process fullscreen shortcut");
+            window.render();
+        };
+        const auto checkMode = [&](bool fullscreen)
+        {
+            require(bool(SDL_GetWindowFlags(native) & SDL_WINDOW_FULLSCREEN) == fullscreen,
+                    "Unexpected fullscreen state");
+            require(SDL_GetWindowFullscreenMode(native) == nullptr, "Desktop resolution must use borderless mode");
+            require(ImGui::FindWindowByName("##MainMenuBar")->Active != fullscreen,
+                    "Menu bar must only be active in windowed mode");
+        };
+        const auto greenAt = [&](int x, int y)
+        {
+            const SDL_Rect rect{x, y, 1, 1};
+            const std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> pixel(
+                SDL_RenderReadPixels(renderer, &rect), SDL_DestroySurface);
+            Uint8 red = 0, green = 0, blue = 0, alpha = 0;
+            require(pixel && SDL_ReadSurfacePixel(pixel.get(), 0, 0, &red, &green, &blue, &alpha),
+                    "Could not read fullscreen video pixel");
+            return green;
+        };
+
+        int windowWidth = 0, windowHeight = 0;
+        require(SDL_GetWindowSize(native, &windowWidth, &windowHeight), "Could not read windowed size");
+        press(SDLK_F, SDL_KMOD_CTRL);
+        checkMode(true);
+        int width = 0, height = 0;
+        require(SDL_GetRenderOutputSize(renderer, &width, &height), "Could not read fullscreen output size");
+        require(greenAt(0, 0) == 0 && greenAt(width / 2, height / 2) == 255,
+                "Proportional fullscreen must center the image inside black bars");
+        press(SDLK_RETURN, SDL_KMOD_ALT);
+        checkMode(false);
+        require(SDL_GetWindowSize(native, &width, &height) && width == windowWidth && height == windowHeight,
+                "Leaving fullscreen must restore windowed size");
+
+        auto *menu = openMenu(window, "Display");
+        ImGui::ActivateItemByID(ImHashStr("Fullscreen Resolution", 0, menu->ID));
+        window.render();
+        auto *resolution = ImGui::FindWindowByName("###Menu_01");
+        require(resolution && resolution->Active, "Fullscreen resolution submenu did not open");
+        ImGui::ActivateItemByID(ImHashStr("Desktop Resolution", 0, resolution->ID));
+        window.render();
+
+        activateMenu(window, "Fullscreen Stretched", "Display");
+        window.render();
+        checkMode(true);
+        require(SDL_GetRenderOutputSize(renderer, &width, &height), "Could not read stretched output size");
+        require(greenAt(0, 0) == 255 && greenAt(width - 1, height - 1) == 255,
+                "Stretched fullscreen must fill the output");
+        press(SDLK_ESCAPE);
+        checkMode(false);
+
+        activateMenu(window, "Fullscreen", "Display");
+        window.render();
+        checkMode(true);
+        press(SDLK_F, SDL_KMOD_CTRL);
+        checkMode(false);
+        press(SDLK_RETURN, SDL_KMOD_ALT);
+        checkMode(true);
+    }
+
     void testDisplayFilters()
     {
+        require(R2MEGA::Window::DisplaySettings{}.scaleMode == SDL_SCALEMODE_PIXELART,
+                "PixelArt must be selected by default");
+
         constexpr std::uint32_t leftColor = 0xff786450, rightColor = 0xfff0c8a0, padding = 0xffff00ff;
         std::array<std::uint32_t, 320 * 224> pixels{};
         for (unsigned y = 0; y < 224; ++y)
@@ -512,11 +625,18 @@ namespace
 
         require(videoAt(0, 0) == leftColor && videoAt(511, 447) == rightColor &&
                     videoAt(255, 64) == leftColor && videoAt(256, 64) == rightColor,
-                "H32 video must fill the area below the menu and start with nearest filtering");
+                "H32 video must fill the area below the menu with clear pixel edges");
         activateMenu(window, "Bilinear Filter", "Display");
+        window.render();
         const auto blended = videoAt(255, 64);
         require(blended > leftColor && blended < rightColor && videoAt(511, 64) == rightColor,
                 "Bilinear filtering must blend pixels only within the visible frame");
+        activateMenu(window, "PixelArt", "Display");
+        window.render();
+        require(videoAt(255, 64) == leftColor, "PixelArt must replace bilinear filtering");
+        activateMenu(window, "Bilinear Filter", "Display");
+        window.render();
+        require(videoAt(255, 64) == blended, "Bilinear filtering must replace PixelArt");
         status.width = 320;
         window.render();
         checkWindowSize(640);
@@ -524,6 +644,7 @@ namespace
                 "H40 video must fill the area below the menu with the filter active");
         status.width = 256;
         activateMenu(window, "Bilinear Filter", "Display");
+        window.render();
         checkWindowSize(512);
         require(videoAt(255, 64) == leftColor && videoAt(511, 64) == rightColor,
                 "Disabling bilinear filtering must restore nearest filtering");
@@ -531,6 +652,7 @@ namespace
         require(videoAt(240, 360) == leftColor && videoAt(240, 362) == leftColor,
                 "Scanlines must start disabled");
         activateMenu(window, "Scanlines", "Display");
+        window.render();
         require(videoAt(240, 360) == leftColor && videoAt(240, 362) == 0xff725f4c,
                 "The default scanline level must darken only odd source rows by 5 percent");
 
@@ -541,10 +663,12 @@ namespace
         require(levels && levels->Active, "Scanline Levels did not open");
         ImGui::ActivateItemByID(ImHashStr("25%", 0, levels->ID));
         window.render();
+        window.render();
         require(videoAt(240, 360) == leftColor && videoAt(240, 362) == 0xff5a4b3c &&
                     pixels[181 * 320] == leftColor,
                 "Selecting 25 percent must darken the output and preserve the source frame");
         activateMenu(window, "Scanlines", "Display");
+        window.render();
         require(videoAt(240, 362) == leftColor, "Disabling scanlines must restore the original output");
     }
 
@@ -677,6 +801,14 @@ namespace
         require(paused, "Pause/Break must pause emulation");
         require(!window.acceptsInput(), "Pause must block game input");
 
+        auto *menu = openMenu(window, "Display");
+        require(window.isMenuOpen(), "Open menu must request an emulation pause");
+        ImGui::ActivateItemByID(ImHashStr("VSync", 0, menu->ID));
+        window.render();
+        require(!window.isMenuOpen(), "Closing the menu must release its pause request");
+        require(paused && !window.acceptsInput(), "Closing the menu must preserve manual pause");
+        window.render();
+
         key.key.repeat = true;
         require(SDL_PushEvent(&key), "Could not queue repeated pause key");
         window.processEvents();
@@ -791,10 +923,12 @@ int main()
         testAbout();
         testAudioMenu();
         testDitheringMenu();
+        testRenderLayerMenu();
         testRomSelection();
         testVideoOutput();
         testIntegerScaling();
         testWindowSizes();
+        testFullscreen();
         testDisplayFilters();
         testInputMenu();
         testKeyboardToWindow();
