@@ -7,7 +7,15 @@
 
 namespace R2MEGA::Systems
 {
-    // Traduz teclado e gamepads SDL para os dois controles de três botões.
+    enum class ControllerMode
+    {
+        KeyboardAuto,
+        Keyboard3,
+        Keyboard6,
+        Joystick
+    };
+
+    // Traduz teclado e gamepads SDL para os dois controles do Mega Drive.
     class Input
     {
     public:
@@ -22,9 +30,11 @@ namespace R2MEGA::Systems
         Core::ControllerInput::State update(bool enabled);
         void clear();
         void setKeyboardMapping(const KeyboardMapping &mapping);
-        void setPlayerJoystick(unsigned player, bool enabled);
-        bool playerUsesJoystick(unsigned player) const;
-        bool fastForwardPressed() const { return fastForwardPressed_; }
+        void setControllerMode(unsigned player, ControllerMode mode);
+        ControllerMode controllerMode(unsigned player) const;
+        void setGameSupportsSixButtons(bool supported) { gameSupportsSixButtons_ = supported; }
+        bool usesSixButtons(unsigned player) const;
+        bool fastForwardPressed() const { return tabHeld_ || gamepadFastForwardPressed_; }
         std::size_t gamepadCount() const { return gamepads_.size(); }
 
     private:
@@ -45,8 +55,10 @@ namespace R2MEGA::Systems
         std::map<SDL_Keycode, Binding> keyMap_;
         std::set<SDL_Keycode> pressedKeys_;
         std::map<SDL_JoystickID, Device> gamepads_;
-        bool playerJoystick_[2]{};
+        std::array<ControllerMode, 2> modes_{ControllerMode::KeyboardAuto, ControllerMode::KeyboardAuto};
+        bool gameSupportsSixButtons_ = false;
         bool initialized_ = false;
-        bool fastForwardPressed_ = false;
+        bool tabHeld_ = false;
+        bool gamepadFastForwardPressed_ = false;
     };
 }

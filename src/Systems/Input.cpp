@@ -1,6 +1,5 @@
 #include "Systems/Input.h"
 #include <iostream>
-#include <stdexcept>
 
 namespace R2MEGA::Systems
 {
@@ -41,7 +40,8 @@ namespace R2MEGA::Systems
     void Input::clear()
     {
         pressedKeys_.clear();
-        fastForwardPressed_ = false;
+        tabHeld_ = false;
+        gamepadFastForwardPressed_ = false;
     }
 
     void Input::setKeyboardMapping(const KeyboardMapping &mapping)
@@ -51,20 +51,21 @@ namespace R2MEGA::Systems
         constexpr unsigned buttons[] = {Core::ControllerInput::Up, Core::ControllerInput::Down,
                                         Core::ControllerInput::Left, Core::ControllerInput::Right,
                                         Core::ControllerInput::A, Core::ControllerInput::B,
-                                        Core::ControllerInput::C, Core::ControllerInput::Start};
-        for (unsigned player = 0; player < 2; ++player)
-            for (unsigned index = 0; index < 8; ++index)
+                                        Core::ControllerInput::C, Core::ControllerInput::Start,
+                                        Core::ControllerInput::X, Core::ControllerInput::Y,
+                                        Core::ControllerInput::Z};
+        for (unsigned player = 0; player < mapping.size(); ++player)
+            for (unsigned index = 0; index < mapping[player].size(); ++index)
                 if (mapping[player][index])
                     keyMap_.insert_or_assign(mapping[player][index], Binding{player, buttons[index]});
     }
 
-    void Input::setPlayerJoystick(unsigned player, bool enabled)
+    void Input::setControllerMode(unsigned player, ControllerMode mode)
     {
-        if (player >= 2)
-            throw std::out_of_range("Jogador fora das portas de controle");
-        if (playerJoystick_[player] == enabled)
+        auto &current = modes_.at(player);
+        if (current == mode)
             return;
-        playerJoystick_[player] = enabled;
+        current = mode;
         for (auto it = pressedKeys_.begin(); it != pressedKeys_.end();)
             if (keyMap_.at(*it).player == player)
                 it = pressedKeys_.erase(it);
@@ -72,17 +73,24 @@ namespace R2MEGA::Systems
                 ++it;
     }
 
-    bool Input::playerUsesJoystick(unsigned player) const
+    ControllerMode Input::controllerMode(unsigned player) const
     {
-        if (player >= 2)
-            throw std::out_of_range("Jogador fora das portas de controle");
-        return playerJoystick_[player];
+        const auto mode = modes_.at(player);
+        if (mode == ControllerMode::KeyboardAuto)
+            return gameSupportsSixButtons_ ? ControllerMode::Keyboard6 : ControllerMode::Keyboard3;
+        return mode;
+    }
+
+    bool Input::usesSixButtons(unsigned player) const
+    {
+        const auto mode = controllerMode(player);
+        return mode == ControllerMode::Keyboard6 || (mode == ControllerMode::Joystick && gameSupportsSixButtons_);
     }
 
     int Input::playerForSlot(unsigned slot) const
     {
-        for (unsigned player = 0; player < 2; ++player)
-            if (playerJoystick_[player] && slot-- == 0)
+        for (unsigned player = 0; player < modes_.size(); ++player)
+            if (modes_[player] == ControllerMode::Joystick && slot-- == 0)
                 return int(player);
         return -1;
     }
@@ -130,13 +138,13 @@ namespace R2MEGA::Systems
         {
             pressedKeys_.erase(event.key.key);
             if (event.key.key == SDLK_TAB)
-                fastForwardPressed_ = false;
+                tabHeld_ = false;
         }
         else if (event.type == SDL_EVENT_KEY_DOWN && enabled && !event.key.repeat &&
                  !(event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)))
         {
             if (event.key.key == SDLK_TAB)
-                fastForwardPressed_ = true;
+                tabHeld_ = true;
             if (keyMap_.count(event.key.key))
                 pressedKeys_.insert(event.key.key);
         }
@@ -155,14 +163,21 @@ namespace R2MEGA::Systems
         for (const auto key : pressedKeys_)
         {
             const auto &binding = keyMap_.at(key);
-            if (!playerJoystick_[binding.player])
+            if (modes_[binding.player] != ControllerMode::Joystick)
                 result[binding.player] |= binding.button;
         }
+        gamepadFastForwardPressed_ = false;
+        constexpr int deadZone = 16000;
         for (const auto &entry : gamepads_)
         {
             const auto &device = entry.second;
+            if (!SDL_GamepadConnected(device.handle.get()))
+                continue;
+            gamepadFastForwardPressed_ = gamepadFastForwardPressed_ ||
+                                         SDL_GetGamepadAxis(device.handle.get(), SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > deadZone;
+
             const int player = playerForSlot(device.slot);
-            if (player < 0 || !SDL_GamepadConnected(device.handle.get()))
+            if (player < 0)
                 continue;
             auto &buttons = result[unsigned(player)];
             constexpr struct
@@ -177,11 +192,13 @@ namespace R2MEGA::Systems
                 {SDL_GAMEPAD_BUTTON_WEST, Core::ControllerInput::A},
                 {SDL_GAMEPAD_BUTTON_SOUTH, Core::ControllerInput::B},
                 {SDL_GAMEPAD_BUTTON_EAST, Core::ControllerInput::C},
+                {SDL_GAMEPAD_BUTTON_NORTH, Core::ControllerInput::X},
+                {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, Core::ControllerInput::Y},
+                {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, Core::ControllerInput::Z},
                 {SDL_GAMEPAD_BUTTON_START, Core::ControllerInput::Start}};
             for (const auto &item : mapping)
                 if (SDL_GetGamepadButton(device.handle.get(), item.physical))
                     buttons |= item.logical;
-            constexpr int deadZone = 16000;
             const auto x = SDL_GetGamepadAxis(device.handle.get(), SDL_GAMEPAD_AXIS_LEFTX);
             const auto y = SDL_GetGamepadAxis(device.handle.get(), SDL_GAMEPAD_AXIS_LEFTY);
             if (x < -deadZone)
@@ -193,6 +210,9 @@ namespace R2MEGA::Systems
             if (y > deadZone)
                 buttons |= Core::ControllerInput::Down;
         }
+        for (unsigned player = 0; player < result.size(); ++player)
+            if (!usesSixButtons(player))
+                result[player] &= Core::ControllerInput::threeButtonMask;
         return result;
     }
 }
