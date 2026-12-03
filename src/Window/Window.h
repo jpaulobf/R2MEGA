@@ -9,6 +9,11 @@
 #include <SDL3/SDL.h>
 #include "Systems/KeyboardMapping.h"
 
+namespace R2MEGA::Systems
+{
+    enum class ControllerMode;
+}
+
 namespace R2MEGA::Window
 {
     // Gerencia a janela, seus eventos e a apresentação da interface.
@@ -61,8 +66,8 @@ namespace R2MEGA::Window
         {
             std::function<void(const SDL_Event &, bool)> event;
             std::function<void(const Systems::KeyboardMapping &)> setKeyboardMapping;
-            std::function<bool(unsigned)> playerUsesJoystick;
-            std::function<void(unsigned, bool)> setPlayerJoystick;
+            std::function<Systems::ControllerMode(unsigned)> controllerMode;
+            std::function<void(unsigned, Systems::ControllerMode)> setControllerMode;
         };
         struct EmulationCallbacks
         {

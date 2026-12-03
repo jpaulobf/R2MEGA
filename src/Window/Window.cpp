@@ -1,4 +1,5 @@
 #include "Window/Window.h"
+#include "Systems/Input.h"
 #include "Window/DisplayMenu.h"
 #include "Window/FileManager.h"
 #include "Window/KeyboardConfig.h"
@@ -466,16 +467,19 @@ namespace R2MEGA::Window
             }
             if (ImGui::BeginMenu("Input"))
             {
-                if (ImGui::BeginMenu("Player Controller", s.inputCallbacks.playerUsesJoystick && s.inputCallbacks.setPlayerJoystick))
+                if (ImGui::BeginMenu("Player Controller", s.inputCallbacks.controllerMode && s.inputCallbacks.setControllerMode))
                 {
                     for (unsigned player = 0; player < 2; ++player)
                         if (ImGui::BeginMenu(player ? "Player 2" : "Player 1"))
                         {
-                            const bool joystick = s.inputCallbacks.playerUsesJoystick(player);
-                            if (ImGui::MenuItem("Keyboard", nullptr, !joystick))
-                                s.inputCallbacks.setPlayerJoystick(player, false);
-                            if (ImGui::MenuItem("Joystick", nullptr, joystick))
-                                s.inputCallbacks.setPlayerJoystick(player, true);
+                            using Systems::ControllerMode;
+                            const auto mode = s.inputCallbacks.controllerMode(player);
+                            if (ImGui::MenuItem("Keyboard 3 buttons", nullptr, mode == ControllerMode::Keyboard3))
+                                s.inputCallbacks.setControllerMode(player, ControllerMode::Keyboard3);
+                            if (ImGui::MenuItem("Keyboard 6 buttons", nullptr, mode == ControllerMode::Keyboard6))
+                                s.inputCallbacks.setControllerMode(player, ControllerMode::Keyboard6);
+                            if (ImGui::MenuItem("Joystick", nullptr, mode == ControllerMode::Joystick))
+                                s.inputCallbacks.setControllerMode(player, ControllerMode::Joystick);
                             ImGui::EndMenu();
                         }
                     ImGui::EndMenu();
@@ -487,7 +491,7 @@ namespace R2MEGA::Window
             }
             if (ImGui::BeginMenu("Hacks"))
             {
-                ImGui::MenuItem("Enable Fast-Forward", "Tab (hold)", &s.fastForwardEnabled);
+                ImGui::MenuItem("Enable Fast-Forward", "Tab / R2 (hold)", &s.fastForwardEnabled);
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("About"))
