@@ -51,6 +51,7 @@ namespace R2MEGA::Core
         void setAudioSettings(const Common::AudioSettings &settings);
 
         // Atualiza os botões lógicos das duas portas antes da leitura pela ROM.
+        void setSixButtonController(unsigned player, bool enabled) { controllers_.setSixButton(player, enabled); }
         void setControllerButtons(unsigned player, std::uint16_t buttons) { controllers_.setButtons(player, buttons); }
         std::uint16_t controllerButtons(unsigned player) const { return controllers_.buttons(player); }
 

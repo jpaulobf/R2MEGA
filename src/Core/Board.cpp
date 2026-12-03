@@ -240,7 +240,7 @@ namespace R2MEGA::Core
         if (address <= Cartridge::windowEnd)
             return cartridge_.readByte(address, std::uint8_t(cpu_.state().prefetch[1] >> 8));
         if (address >= 0xa10000 && address <= 0xa1001f)
-            return controllers_.readByte(address - 0xa10000);
+            return controllers_.readByte(address - 0xa10000, scheduler_.masterCycles());
         if (address >= 0xa00000 && address <= 0xa03fff)
             return audioRam_.read(address & 0x1fff);
         if (address >= 0xa04000 && address < 0xa06000)
@@ -350,7 +350,7 @@ namespace R2MEGA::Core
         }
         if (address >= 0xa10000 && address <= 0xa1001f)
         {
-            controllers_.writeByte(address - 0xa10000, value);
+            controllers_.writeByte(address - 0xa10000, value, scheduler_.masterCycles());
             return;
         }
         if (address >= 0xe00000 && address <= 0xffffff)
