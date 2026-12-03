@@ -30,4 +30,44 @@ int main()
     require(ports.readByte(3) == 0x4a); // TH em entrada permanece alto.
     ports.reset();
     require(ports.buttons(0) == 0 && ports.buttons(1) == 0 && ports.readByte(3) == 0x7f);
+
+    ports.setSixButton(0, true);
+    ports.setButtons(0, ControllerInput::B | ControllerInput::X | ControllerInput::Z);
+    ports.setButtons(1, ControllerInput::X | ControllerInput::Y | ControllerInput::Z);
+    ports.writeByte(9, 0x40);
+    ports.writeByte(11, 0x40);
+    for (unsigned pulse = 0; pulse < 2; ++pulse)
+    {
+        require(ports.readByte(3) == 0x33);
+        ports.writeByte(3, 0x40);
+        require(ports.readByte(3) == 0x6f);
+        ports.writeByte(3, 0);
+    }
+    require(ports.readByte(3) == 0x30 && ports.readByte(5) == 0x33);
+    ports.writeByte(3, 0x40);
+    require(ports.readByte(3) == 0x6a && ports.readByte(5) == 0x33);
+    ports.setButtons(0, ControllerInput::Y);
+    require(ports.readByte(3) == 0x7d);
+    ports.writeByte(3, 0);
+    require(ports.readByte(3) == 0x3f);
+    ports.writeByte(3, 0x40);
+    require(ports.readByte(3) == 0x7f);
+
+    ports.reset();
+    ports.writeByte(9, 0x40);
+    for (unsigned pulse = 0; pulse < 2; ++pulse)
+    {
+        ports.writeByte(3, 0x40);
+        ports.writeByte(3, 0);
+    }
+    require(ports.readByte(3) == 0x30);
+    require(ports.readByte(3, 110000) == 0x33);
+    ports.writeByte(3, 0x40, 110000);
+    ports.writeByte(3, 0, 110000);
+    require(ports.readByte(3, 110000) == 0x33);
+    ports.writeByte(3, 0x40, 110000);
+    ports.writeByte(3, 0, 110000);
+    require(ports.readByte(3, 110000) == 0x30);
+    ports.setSixButton(0, false);
+    require(ports.readByte(3, 110000) == 0x33);
 }

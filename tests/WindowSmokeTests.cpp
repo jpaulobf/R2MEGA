@@ -674,15 +674,29 @@ namespace
 
     void testInputMenu()
     {
-        bool joystick[2]{};
+        using R2MEGA::Systems::ControllerMode;
+        ControllerMode modes[] = {ControllerMode::Keyboard3, ControllerMode::Keyboard3};
         R2MEGA::Window::Window::InputCallbacks input;
-        input.playerUsesJoystick = [&](unsigned player)
-        { return joystick[player]; };
-        input.setPlayerJoystick = [&](unsigned player, bool enabled)
-        { joystick[player] = enabled; };
+        input.controllerMode = [&](unsigned player)
+        { return modes[player]; };
+        input.setControllerMode = [&](unsigned player, ControllerMode mode)
+        { modes[player] = mode; };
         R2MEGA::Window::Window window({}, {}, {}, {}, std::move(input));
         window.open();
         window.processEvents();
+        auto *menu = openMenu(window, "Input");
+        ImGui::ActivateItemByID(menu->GetID("Player Controller"));
+        window.render();
+        auto *controllers = ImGui::FindWindowByName("###Menu_01");
+        require(controllers && controllers->Active, "Player Controller submenu must open");
+        ImGui::ActivateItemByID(controllers->GetID("Player 2"));
+        window.render();
+        auto *player = ImGui::FindWindowByName("###Menu_02");
+        require(player && player->Active, "Player 2 submenu must open");
+        ImGui::ActivateItemByID(player->GetID("Keyboard 6 buttons"));
+        window.render();
+        require(modes[0] == ControllerMode::Keyboard3 && modes[1] == ControllerMode::Keyboard6,
+                "Keyboard 6 buttons must only change the selected player");
         activateMenu(window, "Configure Keyboard...", "Input");
         auto *popup = ImGui::FindWindowByName("Configure Keyboard");
         require(popup && popup->Active, "Input menu must open the keyboard dialog");

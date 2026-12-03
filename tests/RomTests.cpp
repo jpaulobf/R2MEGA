@@ -54,6 +54,7 @@ static void writeSegaHeader(Bytes &rom)
     text(0x180, "GM 12345678-01");
     rom[0x18e] = 0xab;
     rom[0x18f] = 0x34;
+    text(0x190, " J6 ");
     text(0x1f0, " JUE ");
 }
 
@@ -62,7 +63,7 @@ static void checkSegaHeader(const Cartridge &cartridge)
     const auto header = cartridge.header();
     check(header && header->console == "SEGA GENESIS" && header->domesticTitle == "DOMESTIC TITLE" &&
               header->overseasTitle == "OVERSEAS?TITLE" && header->productCode == "GM 12345678-01" &&
-              header->checksum == 0xab34 && header->region == "JUE",
+              header->checksum == 0xab34 && header->region == "JUE" && header->ioSupport == "J6",
           "Sega header in normalized ROM");
 }
 
