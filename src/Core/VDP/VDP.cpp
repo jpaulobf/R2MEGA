@@ -330,16 +330,20 @@ namespace R2MEGA::Core
     {
         if (!(registers_[1] & 0x40))
             return {{backdropColor()}};
-        const auto sprite = spriteLine_[x];
+        const auto sprite = renderLayers_.sprites ? spriteLine_[x] : PlanePixel{};
         const std::uint8_t highSprite = sprite.priority ? sprite.color : 0;
         // A janela substitui o plano A inclusive nos pixels transparentes.
         const bool window = windowVisible(x, y);
         const unsigned tileShift = 3 + interlaceMode2();
         const unsigned rasterY = rasterLine(y);
-        const auto a = window ? windowPixel(x, rasterY, tileShift) : planePixel(0, x, rasterY, tileShift);
+        PlanePixel a;
+        if (window && renderLayers_.window)
+            a = windowPixel(x, rasterY, tileShift);
+        else if (!window && renderLayers_.planeA)
+            a = planePixel(0, x, rasterY, tileShift);
         if (a.color && a.priority)
             return {window ? BackgroundSample{paletteColor(a.color)} : backgroundSample(a, 0), highSprite};
-        const auto b = planePixel(1, x, rasterY, tileShift);
+        const auto b = renderLayers_.planeB ? planePixel(1, x, rasterY, tileShift) : PlanePixel{};
         if (b.color && b.priority)
             return {backgroundSample(b, 1), highSprite};
         if (a.color)
@@ -554,8 +558,9 @@ namespace R2MEGA::Core
 
     void VDP::queueDataWrite(std::uint16_t value, bool fromDma)
     {
-        // CD1 e CD2 definem o custo da FIFO mesmo quando a escrita não tem destino.
-        const auto slots = std::uint8_t((code_ & 0x06) ? 1 : 2);
+        // CRAM e VSRAM usam um slot. A VRAM e os códigos sem destino usam dois.
+        const auto target = code_ & 0x0f;
+        const auto slots = std::uint8_t(target == 3 || target == 5 ? 1 : 2);
         fifo_[(fifoHead_ + fifoCount_) % fifo_.size()] = {address_, value, code_, slots, fromDma};
         ++fifoCount_;
         address_ = std::uint16_t(address_ + registers_[15]);
@@ -764,7 +769,8 @@ namespace R2MEGA::Core
         {
             if ((code_ & 0x0f) == 1)
             {
-                vram_.write(address_, std::uint8_t(dmaFillValue_ >> 8));
+                // O byte alto do Fill vai para a via oposta do par na VRAM.
+                vram_.write(address_ ^ 1, std::uint8_t(dmaFillValue_ >> 8));
                 address_ = std::uint16_t(address_ + registers_[15]);
             }
             else

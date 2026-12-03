@@ -5,6 +5,7 @@
 #include <bitset>
 #include <functional>
 #include <memory>
+#include "Common/RenderLayers.h"
 #include "Core/Memory/VRAM.h"
 #include "Core/Memory/CRAM.h"
 #include "Core/Memory/VSRAM.h"
@@ -27,6 +28,8 @@ namespace R2MEGA::Core
         void clock();
         // Controla apenas a produção de pixels. O estado visível ao jogo continua avançando.
         void setVideoOutputEnabled(bool enabled) { videoOutputEnabled_ = enabled; }
+        // Máscara de apresentação aplicada na composição, após a avaliação dos sprites.
+        void setRenderLayers(const Common::RenderLayers &layers) { renderLayers_ = layers; }
 
         std::uint32_t cycleInLine() const { return cycleInLine_; }
         std::uint32_t dot() const { return cycleInLine_ / ((registers_[12] & 1) ? h40MasterCyclesPerDot : masterCyclesPerDot); }
@@ -75,6 +78,7 @@ namespace R2MEGA::Core
 
     private:
         static constexpr unsigned horizontalScrollWidth = 1024;
+        Common::RenderLayers renderLayers_;
 
         struct PlanePixel
         {
