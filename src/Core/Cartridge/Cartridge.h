@@ -1,5 +1,5 @@
 #pragma once
-#include "Core/Cartridge/EEPROM24C04.h"
+#include "Core/Cartridge/EEPROM24Cxx.h"
 #include "Core/Memory/CartridgeSRAM.h"
 #include <array>
 #include <cstddef>
@@ -56,7 +56,7 @@ namespace R2MEGA::Core
         std::uint32_t romMask_ = 0;
         bool ssf2Mapper_ = false;
         std::array<std::uint8_t, 8> romBanks_{};
-        std::optional<EEPROM24C04> acclaimEeprom_;
+        std::optional<EEPROM24Cxx> acclaimEeprom_;
         bool acclaimEepromSelected_ = false;
         CartridgeSRAM saveRam_;
         std::uint32_t saveRamStart_ = saveRamBase;

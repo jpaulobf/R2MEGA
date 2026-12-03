@@ -53,8 +53,13 @@ namespace R2MEGA::Core
         const auto header = result.header();
         result.ssf2Mapper_ = header && result.rom_.size() == 10 * romBankSize &&
                              header->productCode.rfind("GM T-12056 ", 0) == 0;
-        if (header && result.rom_.size() == 0x400000 && header->productCode.rfind("GM T-81406 ", 0) == 0)
-            result.acclaimEeprom_.emplace();
+        if (header && result.rom_.size() == 0x400000)
+        {
+            if (header->productCode.rfind("GM T-81406 ", 0) == 0)
+                result.acclaimEeprom_.emplace(EEPROM24Cxx::Model::C04);
+            else if (header->productCode.rfind("GM T-81576 ", 0) == 0)
+                result.acclaimEeprom_.emplace(EEPROM24Cxx::Model::C65);
+        }
         if (header && result.rom_.size() == saveRamBase)
         {
             // O Sonic 3 seleciona a FRAM de 512 bytes no byte baixo da janela $200000-$2003FF.
