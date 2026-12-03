@@ -11,16 +11,26 @@ namespace R2MEGA::Core
     {
     public:
         void reset();
-        std::uint8_t readByte(unsigned offset) const;
-        void writeByte(unsigned offset, std::uint8_t value);
-        
+        std::uint8_t readByte(unsigned offset, std::uint64_t masterCycles = 0) const;
+        void writeByte(unsigned offset, std::uint8_t value, std::uint64_t masterCycles = 0);
+        void setSixButton(unsigned player, bool enabled);
+
         // Atualiza as linhas de entrada sem alterar os registradores programados pela ROM.
         void setButtons(unsigned player, std::uint16_t buttons) { input_.setButtons(player, buttons); }
         std::uint16_t buttons(unsigned player) const { return input_.buttons(player); }
 
     private:
+        struct Pad
+        {
+            bool sixButton = false;
+            unsigned pulses = 0;
+            std::uint64_t deadline = 0;
+        };
+        bool thHigh(unsigned dataIndex) const;
+
         // Cada registrador ocupa uma palavra, mas usa apenas o byte baixo.
         std::array<std::uint8_t, 16> registers_{};
+        std::array<Pad, 2> pads_{};
         ControllerInput input_;
     };
 }
