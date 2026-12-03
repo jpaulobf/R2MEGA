@@ -427,6 +427,9 @@ namespace R2MEGA::Core
     {
         if (!m68kBusReady())
             return false;
+        // O barramento do Mega Drive confirma o ciclo de TAS sem gravar o byte.
+        if (cpu_.pins().readModifyWrite)
+            return true;
         if (address >= 0xc00000 && address <= 0xc00003)
             return vdp_.tryWriteData(vdpDataByte(value));
         writeByte(address, value);
