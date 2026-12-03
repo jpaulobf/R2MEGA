@@ -26,6 +26,7 @@ namespace R2MEGA::Core
             std::string productCode;
             std::string region;
             std::uint16_t checksum = 0;
+            std::string ioSupport;
         };
 
         Cartridge() = default;

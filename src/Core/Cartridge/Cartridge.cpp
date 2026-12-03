@@ -201,6 +201,7 @@ namespace R2MEGA::Core
 
         return Header{text(0x100, 16), text(0x120, 48), text(0x150, 48),
                       text(0x180, 14), text(0x1f0, 16),
-                      std::uint16_t((std::uint16_t(rom_[0x18e]) << 8) | rom_[0x18f])};
+                      std::uint16_t((std::uint16_t(rom_[0x18e]) << 8) | rom_[0x18f]),
+                      text(0x190, 16)};
     }
 }
