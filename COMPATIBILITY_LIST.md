@@ -92,8 +92,8 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 | Bio Hazard Battle | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Blades of Vengeance | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. Corrigida a trava após o Start. |
 | Blaster Master 2 | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
-| Blockbuster World Video Game Championship II | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. Tela de faixas na inicialização corrigida com a emulação da EEPROM. |
-| Bonanza Bros. (Rev B) | USA, Europe, Korea | ⭐⭐⭐⭐⭐ | Triagem inicial. Corrigidas as falhas de rolagem nas linhas da tela dividida. |
+| Blockbuster World Video Game Championship II | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Bonanza Bros. (Rev B) | USA, Europe, Korea | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Bonkers | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Boogerman - A Pick and Flick Adventure | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Boxing Legends of the Ring | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
@@ -103,7 +103,7 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 | Bubble and Squeak | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Bubsy II | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Bubsy in - Claws Encounters of the Furred Kind | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
-| Buck Rogers - Countdown to Doomsday | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. Tela de faixas na inicialização corrigida com o mapeamento da SRAM. |
+| Buck Rogers - Countdown to Doomsday | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Budokan - The Martial Spirit (Unl) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Bugs Bunny in Double Trouble | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Bulls versus Blazers and the NBA Playoffs | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
@@ -123,6 +123,43 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 | Chakan (1992-10-06) (Sega Channel) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Chakan | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Championship Bowling | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Championship Pool | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Championship Pro-Am | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Chase H.Q. II | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Chester Cheetah - Too Cool to Fool | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Chester Cheetah - Wild Wild Quest | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Chiki Chiki Boys | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Chuck Rock | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Chuck Rock II - Son of Chuck | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| ClayFighter | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Cliffhanger | USA | ⭐⭐⭐⭐⭐ | Triagem inicial após a correção do travamento no primeiro salto. |
+| Clue | USA | ⭐⭐⭐⭐⭐ | Triagem inicial após a correção dos tiles sobrepostos no menu Select Game Level. |
+| Coach K College Basketball | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| College Football USA 96 | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| College Football USA 97 | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| College Slam | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Columns (1990-06-21) (Sega Channel) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Columns | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Columns III | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Combat Aces (Proto) (Unl) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Combat Cars | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Comix Zone (Demo) (1995-06-12) (Sega Channel) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Comix Zone (Sega Smash Pack 2) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Comix Zone (Virtual Console) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Comix Zone | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Congo - The Game (Proto) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Contra - Hard Corps | USA, Korea | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Cool Spot | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Cosmic Spacehead (En,Fr,De,Es) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Crack Down | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| CrossFire (Sample) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| CrossFire | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Crue Ball - Heavy Metal Pinball | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Crusader of Centy | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Curse (Proto) (1990-06-26) (Sega Channel) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| CutThroat Island | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Cyber-Cop | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Cyborg Justice | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Sonic The Hedgehog | USA | ⭐⭐⭐⭐⭐ | SFI - rodado até o início do mundo 2 |
 | Sonic The Hedgehog 2 (Rev A) (Virtual Console) | USA, Europe | ⭐⭐⭐⭐⭐ | Testado até o mundo 2, sem falhas observadas. |
 | Street Fighter II - Special Champion Edition | USA | ⭐⭐⭐⭐⭐ | Teste manual. Rodou bem no trecho testado. |
