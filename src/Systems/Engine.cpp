@@ -121,10 +121,10 @@ namespace R2MEGA::Systems
             { input.handleEvent(event, enabled); };
             inputCallbacks.setKeyboardMapping = [&input](const KeyboardMapping &mapping)
             { input.setKeyboardMapping(mapping); };
-            inputCallbacks.playerUsesJoystick = [&input](unsigned player)
-            { return input.playerUsesJoystick(player); };
-            inputCallbacks.setPlayerJoystick = [&input](unsigned player, bool enabled)
-            { input.setPlayerJoystick(player, enabled); };
+            inputCallbacks.controllerMode = [&input](unsigned player)
+            { return input.controllerMode(player); };
+            inputCallbacks.setControllerMode = [&input](unsigned player, ControllerMode mode)
+            { input.setControllerMode(player, mode); };
             Window::Window::EmulationCallbacks emulationCallbacks;
             emulationCallbacks.togglePause = [&]()
             {
@@ -147,6 +147,7 @@ namespace R2MEGA::Systems
             emulationCallbacks.unload = [&]()
             {
                 board.reset();
+                input.setGameSupportsSixButtons(false);
                 resetSession();
             };
             emulationCallbacks.audioSettings = [&audioSettings]()
@@ -169,12 +170,15 @@ namespace R2MEGA::Systems
             {
                 auto cartridge = Core::Cartridge::load(path);
                 auto name = cartridge.romName();
+                const auto header = cartridge.header();
+                const bool supportsSixButtons = header && header->ioSupport.find('6') != std::string::npos;
                 auto next = std::make_unique<Core::Board>();
                 reportLoadedCartridge(cartridge);
                 next->insertCartridge(std::move(cartridge));
                 next->setAudioSettings(audioSettings);
                 next->setRenderLayers(renderLayers);
                 board = std::move(next);
+                input.setGameSupportsSixButtons(supportsSixButtons);
                 resetSession();
                 return name;
             };
@@ -232,7 +236,10 @@ namespace R2MEGA::Systems
                 const auto buttons = input.update(window.acceptsInput());
                 if (board)
                     for (unsigned player = 0; player < buttons.size(); ++player)
+                    {
+                        board->setSixButtonController(player, input.usesSixButtons(player));
                         board->setControllerButtons(player, buttons[player]);
+                    }
                 const bool emulating = running && !paused;
                 const bool fastForward = emulating && window.fastForwardEnabled() && input.fastForwardPressed();
                 const bool vsync = window.synchronizeVSync(fastForward);
@@ -284,7 +291,7 @@ namespace R2MEGA::Systems
                         !audio.submit(audioSamples.data(), audioSamples.size(), Core::Board::AudioChannels))
                         disableAudio();
                 }
-                // Entre quadros acelerados, volta ao processamento de eventos para ler a soltura de Tab.
+                // Entre quadros acelerados, atualiza os comandos para detectar a soltura de Tab ou R2.
                 if (running && fastForward && ++fastFrames < fastFramesPerPresent)
                     continue;
                 fastFrames = 0;
