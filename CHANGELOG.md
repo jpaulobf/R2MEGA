@@ -2,6 +2,12 @@
 
 Todas as mudanças notáveis do R2MEGA são documentadas aqui.
 
+## v0.4.1 — Adicionado suporte ao controle de 6 buttons
+
+- 2 novas entrada no menu `Input`, em `Player Controller` para o `Player 1` e para o `Player 2` foi adicionado `Keyboard 3 buttons` e `Keyboard 6 buttons` que selecionam manualmente qual tipo de controle utilizar.
+- A seleção de controle 3 ou 6 botões ocorre automaticamente, a partir do Header da ROM. Mas o usuário pode forçá-la manualmente.
+- O Joystick 1 e 2 já permitem uso dos 6 botões mapeados em Y, L1 e R1 (X, Y e Z).
+
 ## v0.4.0 — Tela cheia e opções de vídeo
 
 - `Display > Fullscreen` preserva a proporção da imagem e `Display > Fullscreen Stretched` preenche a tela inteira. Use `Ctrl+F` ou `Alt+Enter` para alternar entre a janela e a tela cheia proporcional, e `Esc` para sair de qualquer modo de tela cheia.
