@@ -69,6 +69,7 @@ namespace R2MEGA::Core
         audioPreviousOutput_.fill(0.0);
         nextM68KBusDelay_ = m68kBusDelayInterval;
         m68kBusWait_ = 0;
+        m68kProgramBusWord_ = 0;
         cpu_.reset();
         z80_.reset();
         z80BusRequested_ = false;
@@ -86,6 +87,11 @@ namespace R2MEGA::Core
 
     void Board::observe(const M68KPins &pins)
     {
+        // A busca é visível no barramento antes de a instrução atualizar a fila de pré-busca.
+        if (pins.active && pins.dataValid && !pins.write && (pins.functionCode & 2) &&
+            pins.upperDataStrobe && pins.lowerDataStrobe)
+            m68kProgramBusWord_ = pins.data;
+
         // A espera periódica pertence ao próximo ciclo de barramento, inclusive
         // na ROM. Com AS já ativo, TAS ainda está no mesmo ciclo indivisível.
         if (pins.active && pins.phase == 0 && !pins.addressStrobe &&
@@ -246,9 +252,9 @@ namespace R2MEGA::Core
         if (address >= 0xa04000 && address < 0xa06000)
             return ym2612_.readPort(address & 3);
         if (address == 0xa11100)
-            return z80BusGranted() ? 0 : 1;
+            return std::uint8_t(readWord(address) >> 8);
         if (address == 0xa11101)
-            return 0;
+            return std::uint8_t(m68kProgramBusWord_);
         if (address >= 0xc00004 && address <= 0xc00007)
         {
             const auto status = vdp_.readStatus();
@@ -279,7 +285,7 @@ namespace R2MEGA::Core
             return (std::uint16_t(value) << 8) | value;
         }
         if (address == 0xa11100)
-            return z80BusGranted() ? 0 : 0x0100;
+            return (m68kProgramBusWord_ & 0xfeff) | (z80BusGranted() ? 0 : 0x0100);
         if (address == 0xc00004 || address == 0xc00006)
             return vdp_.readStatus();
         if (address == 0xc00008)
@@ -411,7 +417,7 @@ namespace R2MEGA::Core
         }
         if (address >= 0xa10000 && address <= 0xa1001e)
         {
-            controllers_.writeByte(address + 1 - 0xa10000, static_cast<std::uint8_t>(value));
+            controllers_.writeByte(address + 1 - 0xa10000, static_cast<std::uint8_t>(value), scheduler_.masterCycles());
             return;
         }
         if (address >= 0xe00000 && address < 0xffffff)

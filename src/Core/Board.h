@@ -110,6 +110,7 @@ namespace R2MEGA::Core
         unsigned externalInterruptLevel_ = 0;
         std::uint64_t nextM68KBusDelay_ = 0;
         unsigned m68kBusWait_ = 0;
+        std::uint16_t m68kProgramBusWord_ = 0;
         std::vector<float> audioSamples_;
         double masterAudioGain_ = 1.0;
         unsigned audioPhase_ = 0;
