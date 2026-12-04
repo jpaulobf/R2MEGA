@@ -135,14 +135,19 @@ int main(int argc, char **argv)
     board.writeByte(0xa10008, 0xff); // Byte alto da palavra não altera o registrador.
     require(board.readWord(0xa10008) == 0x0040);
     board.writeWord(0xa10008, 0); // Devolve TH ao estado de entrada.
-    require(board.readByte(0xa10003) == 0x7f);
+    require(board.readByte(0xa10003) == 0x73);
     for (unsigned i = 0; i < 279; ++i)
         board.clock();
+    require(board.readByte(0xa10003) == 0x7f);
     require(board.m68k().resetVectorsLoaded() && !board.m68k().resetComplete() && board.m68k().state().cycles == 39);
     board.clock();
     require(board.m68k().resetComplete() && board.m68k().state().cycles == 40);
     require(board.m68k().state().address[7] == 0x00ffff00);
     require(board.m68k().state().pc == 8);
+
+    board.writeWord(0xa10008, 0x0040);
+    board.writeWord(0xa10008, 0); // Usa o tempo atual também em escritas de palavra.
+    require(board.readWord(0xa10002) == 0x0073);
 
     require(board.m68k().state().prefetch[0] == 0x4e71);
     for (unsigned i = 0; i < 28; ++i)
@@ -407,6 +412,25 @@ int main(int argc, char **argv)
     require(dmaBoard.vdp().pixels()[0] == 0xfffc0000);
     require(dmaBoard.vdp().pixels()[100 * VDP::width] == 0xff00fc00);
     require(dmaBoard.vdp().pixels()[200 * VDP::width] == 0xff0000fc);
+    {
+        const auto busStatusPath = directory / "board-bus-status.bin";
+        const std::uint8_t busStatusRom[]{
+            0, 0, 0, 0, 0, 0, 0, 8,
+            0x4a, 0x39, 0x00, 0xa1, 0x11, 0x00, // TST.B $A11100.L
+            0x67, 0xfe,                         // BEQ.S para si mesmo se o byte for zero.
+            0x70, 0x01,                         // MOVEQ #1,D0
+            0x60, 0xfe, 0x4e, 0x71};            // BRA.S para si mesmo; NOP para pré-busca.
+        {
+            std::ofstream file(busStatusPath, std::ios::binary);
+            file.write(reinterpret_cast<const char *>(busStatusRom), sizeof(busStatusRom));
+            require(bool(file));
+        }
+        auto busStatusBoard = std::make_unique<Board>();
+        busStatusBoard->insertCartridge(Cartridge::load(busStatusPath));
+        for (unsigned i = 0; i < 128 * Scheduler::M68KDivider; ++i)
+            busStatusBoard->clock();
+        require(busStatusBoard->m68k().state().data[0] == 1);
+    }
     auto z80Board = std::make_unique<Board>();
     z80Board->insertCartridge(Cartridge::load(dmaPath));
     require(z80Board->readWord(0xa11100) == 0 && z80Board->z80().state().cycles == 0);
@@ -427,8 +451,9 @@ int main(int argc, char **argv)
         z80Board->clock();
     require(z80Board->m68k().resetComplete());
     z80Board->writeWord(0xa11100, 0);
-    require(z80Board->readWord(0xa11100) == 0x0100);
     constexpr std::uint16_t openBus = 0x4e71;
+    require(z80Board->readWord(0xa11100) == (openBus | 0x0100));
+    require(z80Board->readByte(0xa11100) == 0x4f && z80Board->readByte(0xa11101) == 0x71);
     require(z80Board->readWord(0xa00000) == openBus);
     require(z80Board->readByte(0xa00000) == std::uint8_t(openBus >> 8));
     require(z80Board->readByte(0xa00001) == std::uint8_t(openBus));
@@ -439,7 +464,8 @@ int main(int argc, char **argv)
     z80Board->writeMemory(0x5001, 0x08);
     require(z80Board->readMemory(0x5000) == 0x80 && z80Board->ym2612().registerValue(0, 0x22) == 8);
     z80Board->writeWord(0xa11200, 0); // RESET volta a dar acesso imediato ao 68000.
-    require(z80Board->readWord(0xa11100) == 0 && z80Board->z80().state().cycles == 0);
+    require(z80Board->readWord(0xa11100) == openBus && z80Board->z80().state().cycles == 0);
+    require(z80Board->readByte(0xa11100) == 0x4e && z80Board->readByte(0xa11101) == 0x71);
     require(z80Board->readMemory(0x4000) == 0 && z80Board->ym2612().registerValue(0, 0x22) == 0);
     z80Board->writeByte(0xc00011, 0x82); // O 68000 escreve o PSG pelo byte ímpar.
     z80Board->writeByte(0xc00013, 0x00);

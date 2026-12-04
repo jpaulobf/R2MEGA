@@ -31,6 +31,21 @@ int main()
     ports.reset();
     require(ports.buttons(0) == 0 && ports.buttons(1) == 0 && ports.readByte(3) == 0x7f);
 
+    ports.setButtons(0, ControllerInput::Start | ControllerInput::B);
+    ports.setButtons(1, ControllerInput::C);
+    ports.writeByte(9, 0x40, 1000);
+    ports.writeByte(9, 0, 1100);              // Solta TH após dirigi-lo em nível baixo.
+    require(ports.readByte(3, 1100) == 0x53); // TH alto, multiplexador ainda em A/Start.
+    require(ports.readByte(5, 1100) == 0x5f);
+    ports.writeByte(3, 0, 1200); // Escrever com TH em entrada não reinicia o atraso.
+    require(ports.readByte(3, 1271) == 0x53 && ports.readByte(3, 1272) == 0x6f);
+    ports.writeByte(9, 0x40, 1300);
+    ports.writeByte(9, 0, 1400);
+    ports.writeByte(3, 0x40, 1410);
+    ports.writeByte(9, 0x40, 1420); // Dirigir TH em nível alto cancela o atraso.
+    require(ports.readByte(3, 1420) == 0x6f);
+    ports.reset();
+
     ports.setSixButton(0, true);
     ports.setButtons(0, ControllerInput::B | ControllerInput::X | ControllerInput::Z);
     ports.setButtons(1, ControllerInput::X | ControllerInput::Y | ControllerInput::Z);
