@@ -25,6 +25,7 @@ namespace R2MEGA::Core
             bool sixButton = false;
             unsigned pulses = 0;
             std::uint64_t deadline = 0;
+            std::uint64_t thReleaseDeadline = 0;
         };
         bool thHigh(unsigned dataIndex) const;
 

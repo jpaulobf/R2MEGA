@@ -7,16 +7,15 @@ namespace R2MEGA::Core
 {
     // O contador interno volta à fase inicial após cerca de 1,6 ms sem pulsos.
     constexpr auto padTimeout = Scheduler::MasterClock * std::uint64_t(16) / 10000;
+    // Ao liberar TH baixo, o multiplexador do controle demora a selecionar B/C.
+    constexpr std::uint64_t thReleaseDelay = 172; // Ciclos mestres, medidos no controle MK-1650.
 
     void ControllerPorts::reset()
     {
         registers_.fill(0);
         input_.reset();
         for (auto &pad : pads_)
-        {
-            pad.pulses = 0;
-            pad.deadline = 0;
-        }
+            pad = Pad{pad.sixButton};
     }
 
     void ControllerPorts::setSixButton(unsigned player, bool enabled)
@@ -50,7 +49,11 @@ namespace R2MEGA::Core
             {
                 const auto &pad = pads_[index - 1];
                 const unsigned pulses = masterCycles < pad.deadline ? pad.pulses : 0;
-                lines = Joypad::read(input_.buttons(index - 1), thHigh(index), pulses);
+                const bool pinHigh = thHigh(index);
+                const bool selectHigh = pinHigh && masterCycles >= pad.thReleaseDeadline;
+                lines = Joypad::read(input_.buttons(index - 1), selectHigh, pulses);
+                if (pinHigh)
+                    lines |= 0x40;
             }
             return (registers_[index] & direction) | (lines & ~direction & 0x7f);
         }
@@ -74,7 +77,14 @@ namespace R2MEGA::Core
             auto &pad = pads_[dataIndex - 1];
             const bool wasLow = !thHigh(dataIndex);
             registers_[index] = value;
-            if (pad.sixButton && wasLow && thHigh(dataIndex) && (registers_[dataIndex + 3] & 0x40))
+            if (!(registers_[dataIndex + 3] & 0x40))
+            {
+                if (wasLow)
+                    pad.thReleaseDeadline = masterCycles + thReleaseDelay;
+                return;
+            }
+            pad.thReleaseDeadline = 0;
+            if (pad.sixButton && wasLow && thHigh(dataIndex))
             {
                 const unsigned pulses = masterCycles < pad.deadline ? pad.pulses : 0;
                 if (pulses < 4)
