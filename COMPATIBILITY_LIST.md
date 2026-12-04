@@ -160,6 +160,31 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 | CutThroat Island | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Cyber-Cop | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Cyborg Justice | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Dark Castle | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Davis Cup II (Proto) (1994-07-28) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Davis Cup Tennis ~ Davis Cup World Tour | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Deadly Moves | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Death and Return of Superman, The | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Death Duel | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| DEcapAttack | USA, Europe, Korea | ⭐⭐⭐⭐⭐ | Triagem inicial após a correção da leitura dos controles. |
+| Demolition Man | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Desert Demolition Starring Road Runner and Wile E. Coyote | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Desert Strike - Return to the Gulf | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Devilish - The Next Possession | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Dino Land | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| DJ Boy | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Dominus (Proto) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Doom Troopers | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Double Dragon (Unl) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Double Dragon 3 - The Arcade Game | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Double Dragon V - The Shadow Falls | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Double Dribble - The Playoff Edition | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Dragon - The Bruce Lee Story | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Dream Team USA | Japan | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Dune - The Battle for Arrakis | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Dungeons & Dragons - Warriors of the Eternal Sun | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Dynamite Headdy | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| DynoBlaze (Proto) (1994-05-24) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Sonic The Hedgehog | USA | ⭐⭐⭐⭐⭐ | SFI - rodado até o início do mundo 2 |
 | Sonic The Hedgehog 2 (Rev A) (Virtual Console) | USA, Europe | ⭐⭐⭐⭐⭐ | Testado até o mundo 2, sem falhas observadas. |
 | Street Fighter II - Special Champion Edition | USA | ⭐⭐⭐⭐⭐ | Teste manual. Rodou bem no trecho testado. |
