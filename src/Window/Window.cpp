@@ -35,6 +35,7 @@ namespace R2MEGA::Window
         bool running = true;
         bool aboutOpen = false;
         bool debugVisible = false;
+        unsigned stateSlot = 1;
         std::string romName, title;
         OpenHandler openHandler;
         VideoProvider videoProvider;
@@ -311,6 +312,16 @@ namespace R2MEGA::Window
                 !(event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_SHIFT | SDL_KMOD_GUI)) &&
                 !s.files.isOpen() && !s.aboutOpen && s.emulationCallbacks.reset && s.hasRom())
                 s.emulationCallbacks.reset();
+            if (event.type == SDL_EVENT_KEY_DOWN && event.key.windowID == windowID && !event.key.repeat &&
+                (event.key.key == SDLK_F5 || event.key.key == SDLK_F6) &&
+                !(event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_SHIFT | SDL_KMOD_GUI)) &&
+                !s.files.isOpen() && !s.aboutOpen && s.hasRom())
+            {
+                const auto &action = event.key.key == SDLK_F5 ? s.emulationCallbacks.saveState
+                                                              : s.emulationCallbacks.loadState;
+                if (action)
+                    action(s.stateSlot);
+            }
             if (event.type == SDL_EVENT_KEY_DOWN && event.key.windowID == SDL_GetWindowID(s.window) &&
                 !event.key.repeat && event.key.key == SDLK_PAUSE && s.emulationCallbacks.togglePause)
                 s.emulationCallbacks.togglePause();
@@ -404,6 +415,20 @@ namespace R2MEGA::Window
                 {
                     s.emulationCallbacks.unload();
                     s.romName.clear();
+                }
+                ImGui::Separator();
+                const bool canState = s.hasRom();
+                if (ImGui::MenuItem("Save State", "F5", false, canState && static_cast<bool>(s.emulationCallbacks.saveState)))
+                    s.emulationCallbacks.saveState(s.stateSlot);
+                if (ImGui::MenuItem("Load State", "F6", false, canState && static_cast<bool>(s.emulationCallbacks.loadState)))
+                    s.emulationCallbacks.loadState(s.stateSlot);
+                if (ImGui::BeginMenu("Save State Slot", canState))
+                {
+                    constexpr const char *slots[] = {"Slot 1", "Slot 2", "Slot 3"};
+                    for (unsigned i = 0; i < std::size(slots); ++i)
+                        if (ImGui::MenuItem(slots[i], nullptr, s.stateSlot == i + 1))
+                            s.stateSlot = i + 1;
+                    ImGui::EndMenu();
                 }
                 ImGui::Separator();
                 const auto &recent = s.files.recentFiles();

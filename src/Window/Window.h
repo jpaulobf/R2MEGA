@@ -81,6 +81,8 @@ namespace R2MEGA::Window
             std::function<void(const Common::AudioSettings &)> setAudioSettings;
             std::function<void(bool)> setDitheringFilter;
             std::function<void(const Common::RenderLayers &)> setRenderLayers;
+            std::function<void(unsigned)> saveState;
+            std::function<void(unsigned)> loadState;
         };
 
         explicit Window(OpenHandler openHandler = {}, VideoProvider videoProvider = {}, RunningProvider runningProvider = {},
