@@ -16,6 +16,8 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 
 **Triagem inicial** indica que a ROM chegou pelo menos à primeira fase ou ao primeiro trecho jogável, com áudio e vídeo funcionais e sem travamentos durante o trecho testado. Falhas observadas aparecem nos comentários.
 
+Triagem inicial concluída de A a E.
+
 | Nome do jogo | Região | Nota | Comentários |
 | --- | :---: | :---: | --- |
 | 3 Ninjas Kick Back | USA | ⭐⭐⭐⭐⭐ | SFI - rodado até o início da fase 2 |
@@ -185,6 +187,26 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 | Dungeons & Dragons - Warriors of the Eternal Sun | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Dynamite Headdy | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | DynoBlaze (Proto) (1994-05-24) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Earnest Evans | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Earth Defense ~ Earth Defend, The (Unl) | USA, Asia | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Earthworm Jim | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Earthworm Jim 2 | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Ecco - The Tides of Time | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Ecco Jr. | USA, Australia | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Ecco the Dolphin | USA, Europe, Korea | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| El.Viento | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Elemental Master | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| ESPN Baseball Tonight | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| ESPN National Hockey Night | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| ESPN Speed World | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| ESPN Sunday Night NFL | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| ESWAT - City under Siege (Rev A) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Eternal Champions | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Exile (Sega Channel) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Exile | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Ex-Mutants | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Exo Squad | USA | ⭐⭐⭐⭐⭐ | Triagem inicial após a correção da tela preta na inicialização. |
+| Exodus - Journey to the Promised Land (Unl) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Sonic The Hedgehog | USA | ⭐⭐⭐⭐⭐ | SFI - rodado até o início do mundo 2 |
 | Sonic The Hedgehog 2 (Rev A) (Virtual Console) | USA, Europe | ⭐⭐⭐⭐⭐ | Testado até o mundo 2, sem falhas observadas. |
 | Street Fighter II - Special Champion Edition | USA | ⭐⭐⭐⭐⭐ | Teste manual. Rodou bem no trecho testado. |
