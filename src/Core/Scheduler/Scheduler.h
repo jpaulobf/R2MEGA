@@ -4,6 +4,8 @@
 
 namespace R2MEGA::Core
 {
+    class StateArchive;
+
     // Receptor dos ciclos derivados. Cada chamada representa um ciclo, não uma instrução.
     class SchedulerTarget
     {
@@ -35,6 +37,9 @@ namespace R2MEGA::Core
         std::uint64_t masterCycles() const { return masterCycles_; }
 
     private:
+        friend class Board;
+        void archiveState(StateArchive &ar);
+
         SchedulerTarget &target_;
         std::uint64_t masterCycles_ = 0;
         unsigned m68kPhase_ = 0;
