@@ -72,6 +72,7 @@ namespace R2MEGA::Systems
             bool manuallyPaused = false;
             bool paused = false;
             bool ditheringFilter = false;
+            bool transparencyFilter = false;
             bool resetTiming = true;
             using Clock = FrameCounter::Clock;
             FrameCounter frameCounter;
@@ -179,6 +180,7 @@ namespace R2MEGA::Systems
                     auto next = SaveStateStore::forApplication().load(*board, slot);
                     next->setAudioSettings(audioSettings);
                     next->setRenderLayers(renderLayers);
+                    next->beginTransparencyCapture();
                     board = std::move(next);
                     const bool wasManuallyPaused = manuallyPaused;
                     resetSession();
@@ -200,6 +202,8 @@ namespace R2MEGA::Systems
             };
             emulationCallbacks.setDitheringFilter = [&ditheringFilter](bool enabled)
             { ditheringFilter = enabled; };
+            emulationCallbacks.setTransparencyFilter = [&transparencyFilter](bool enabled)
+            { transparencyFilter = enabled; };
             emulationCallbacks.setRenderLayers = [&](const Common::RenderLayers &layers)
             {
                 renderLayers = layers;
@@ -217,16 +221,19 @@ namespace R2MEGA::Systems
                 next->insertCartridge(std::move(cartridge));
                 next->setAudioSettings(audioSettings);
                 next->setRenderLayers(renderLayers);
+                next->beginTransparencyCapture();
                 board = std::move(next);
                 input.setGameSupportsSixButtons(supportsSixButtons);
                 resetSession();
                 return name;
             };
-            Window::Window window(openRom, [&board, &ditheringFilter]() -> const std::uint32_t *
+            Window::Window window(openRom, [&board, &ditheringFilter, &transparencyFilter]() -> const std::uint32_t *
                                   {
                 if (!board)
                     return nullptr;
                 const auto &vdp = board->vdp();
+                if (transparencyFilter)
+                    return vdp.transparencyPixels(ditheringFilter).data();
                 return (ditheringFilter ? vdp.filteredPixels() : vdp.pixels()).data(); }, [&running]()
                                   { return running; }, [&board, &manuallyPaused, &lastError, &lastBusAccess, &firstCpuException]()
                                   {
