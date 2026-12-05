@@ -3,6 +3,7 @@
 #include "Systems/FrameCounter.h"
 #include "Systems/FramePacer.h"
 #include "Systems/Input.h"
+#include "Systems/SaveStateStore.h"
 #include "Window/Window.h"
 #include "Core/Cartridge/Cartridge.h"
 #include "Core/Board.h"
@@ -149,6 +150,45 @@ namespace R2MEGA::Systems
                 board.reset();
                 input.setGameSupportsSixButtons(false);
                 resetSession();
+            };
+            const auto reportStateError = [](const char *action, const std::exception &error)
+            {
+                std::cerr << "R2MEGA: " << action << ": " << error.what() << '\n';
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, action, error.what(), nullptr);
+            };
+            emulationCallbacks.saveState = [&](unsigned slot)
+            {
+                if (!board)
+                    return;
+                try
+                {
+                    SaveStateStore::forApplication().save(*board, slot);
+                    std::cout << "Saved state to slot " << slot << '\n';
+                }
+                catch (const std::exception &error)
+                {
+                    reportStateError("Save State", error);
+                }
+            };
+            emulationCallbacks.loadState = [&](unsigned slot)
+            {
+                if (!board)
+                    return;
+                try
+                {
+                    auto next = SaveStateStore::forApplication().load(*board, slot);
+                    next->setAudioSettings(audioSettings);
+                    next->setRenderLayers(renderLayers);
+                    board = std::move(next);
+                    const bool wasManuallyPaused = manuallyPaused;
+                    resetSession();
+                    manuallyPaused = wasManuallyPaused;
+                    std::cout << "Loaded state from slot " << slot << '\n';
+                }
+                catch (const std::exception &error)
+                {
+                    reportStateError("Load State", error);
+                }
             };
             emulationCallbacks.audioSettings = [&audioSettings]()
             { return audioSettings; };
