@@ -7,6 +7,8 @@
 
 namespace R2MEGA::Core
 {
+    class StateArchive;
+
     // Capacidade definida pelo cartucho; persistência e mapeamento não são tratados aqui.
     class CartridgeSRAM
     {
@@ -19,6 +21,9 @@ namespace R2MEGA::Core
         void clear() { std::fill(bytes_.begin(), bytes_.end(), 0); }
 
     private:
+        friend class Cartridge;
+        void archiveState(StateArchive &ar);
+
         std::vector<std::uint8_t> bytes_;
     };
 }
