@@ -12,6 +12,8 @@
 
 namespace R2MEGA::Core
 {
+    class StateArchive;
+
     // Base temporal do VDP NTSC em H32 e H40, acionada a cada ciclo mestre.
     class VDP
     {
@@ -77,6 +79,9 @@ namespace R2MEGA::Core
         const Pixels &filteredPixels() const;
 
     private:
+        friend class Board;
+        void archiveState(StateArchive &ar);
+
         static constexpr unsigned horizontalScrollWidth = 1024;
         Common::RenderLayers renderLayers_;
 
