@@ -452,6 +452,7 @@ namespace R2MEGA::Window
             }
             const auto displaySelection = drawDisplayMenu(s.window, s.displaySettings, s.fullscreen,
                                                           s.displayedWindowScale, s.emulationCallbacks.setDitheringFilter,
+                                                          s.emulationCallbacks.setTransparencyFilter,
                                                           s.emulationCallbacks.setRenderLayers);
             if (displaySelection.windowScale)
                 s.requestWindowScale(displaySelection.windowScale);
