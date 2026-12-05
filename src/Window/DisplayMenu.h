@@ -11,6 +11,7 @@ namespace R2MEGA::Window
         bool vsyncEnabled = true;
         bool integerScaling = true;
         bool ditheringFilter = false;
+        bool transparencyFilter = false;
         SDL_ScaleMode scaleMode = SDL_SCALEMODE_PIXELART;
         bool scanlinesEnabled = false;
         unsigned scanlineLevel = 5;
@@ -25,5 +26,6 @@ namespace R2MEGA::Window
 
     DisplayMenuSelection drawDisplayMenu(SDL_Window *window, DisplaySettings &settings, FullscreenController &fullscreen,
                                          float windowScale, const std::function<void(bool)> &setDitheringFilter,
+                                         const std::function<void(bool)> &setTransparencyFilter,
                                          const std::function<void(const Common::RenderLayers &)> &setRenderLayers);
 }

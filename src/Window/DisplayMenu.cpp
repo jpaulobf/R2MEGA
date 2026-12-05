@@ -30,6 +30,7 @@ namespace R2MEGA::Window
 
     DisplayMenuSelection drawDisplayMenu(SDL_Window *window, DisplaySettings &settings, FullscreenController &fullscreen,
                                          float windowScale, const std::function<void(bool)> &setDitheringFilter,
+                                         const std::function<void(bool)> &setTransparencyFilter,
                                          const std::function<void(const Common::RenderLayers &)> &setRenderLayers)
     {
         DisplayMenuSelection selection;
@@ -56,6 +57,8 @@ namespace R2MEGA::Window
         ImGui::Separator();
         if (ImGui::MenuItem("Smooth Dithering", nullptr, &settings.ditheringFilter, static_cast<bool>(setDitheringFilter)))
             setDitheringFilter(settings.ditheringFilter);
+        if (ImGui::MenuItem("Enable Transparency", nullptr, &settings.transparencyFilter, static_cast<bool>(setTransparencyFilter)))
+            setTransparencyFilter(settings.transparencyFilter);
         const bool bilinear = settings.scaleMode == SDL_SCALEMODE_LINEAR;
         if (ImGui::MenuItem("Bilinear Filter", nullptr, bilinear))
             settings.scaleMode = bilinear ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR;
