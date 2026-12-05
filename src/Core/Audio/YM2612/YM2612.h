@@ -7,6 +7,8 @@
 
 namespace R2MEGA::Core
 {
+    class StateArchive;
+
     // Portas, temporização e saída estéreo do sintetizador FM e DAC.
     class YM2612
     {
@@ -23,6 +25,9 @@ namespace R2MEGA::Core
         std::uint8_t registerValue(unsigned bank, unsigned index) const { return registers_.at(bank * 256 + index); }
 
     private:
+        friend class Board;
+        void archiveState(StateArchive &ar);
+
         struct Chip;
         std::unique_ptr<Chip> chip_;
         unsigned address_ = 0;

@@ -6,6 +6,8 @@
 
 namespace R2MEGA::Core
 {
+    class StateArchive;
+
     // PSG integrado ao VDP: três tons, um canal de ruído e quatro atenuadores.
     class SN76489
     {
@@ -20,6 +22,9 @@ namespace R2MEGA::Core
         std::uint16_t noiseShiftRegister() const { return noiseShift_; }
 
     private:
+        friend class Board;
+        void archiveState(StateArchive &ar);
+
         unsigned period(unsigned channel) const;
         std::array<std::uint16_t, 8> registers_{};
         std::array<bool, 4> volumeWritten_{};

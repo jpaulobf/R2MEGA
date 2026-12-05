@@ -1,4 +1,5 @@
 ﻿#include "Core/Audio/YM2612/YM2612.h"
+#include "Core/State/StateArchive.h"
 #include <ymfm_opn.h>
 #include <algorithm>
 #include <limits>
@@ -59,6 +60,23 @@ namespace R2MEGA::Core
 
     YM2612::YM2612() { reset(); }
     YM2612::~YM2612() = default;
+
+    void YM2612::archiveState(StateArchive &ar)
+    {
+        ar(address_, registers_, chip_->now, chip_->busyEnd, chip_->nextSample, chip_->timerClocks, chip_->output);
+        std::vector<std::uint8_t> data;
+        ymfm::ymfm_saved_state writer(data, true);
+        chip_->synth.save_restore(writer);
+        ar(data);
+        if (ar.reading())
+        {
+            if (address_ >= registers_.size() || chip_->nextSample <= chip_->now)
+                throw std::runtime_error("Invalid YM2612 save state.");
+            ymfm::ymfm_saved_state reader(data, false);
+            chip_->synth.save_restore(reader);
+            chip_->updateNextEvent();
+        }
+    }
 
     void YM2612::reset()
     {
