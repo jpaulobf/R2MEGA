@@ -5,6 +5,8 @@
 
 namespace R2MEGA::Core
 {
+    class StateArchive;
+
     // Intenções dos dois jogadores; cada botão pressionado usa um bit ativo em 1.
     class ControllerInput
     {
@@ -36,6 +38,9 @@ namespace R2MEGA::Core
         std::uint16_t buttons(unsigned player) const { return buttons_.at(player); }
 
     private:
+        friend class ControllerPorts;
+        void archiveState(StateArchive &ar);
+
         State buttons_{};
     };
 }

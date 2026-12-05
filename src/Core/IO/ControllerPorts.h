@@ -6,6 +6,8 @@
 
 namespace R2MEGA::Core
 {
+    class StateArchive;
+
     // Registradores da área A10000-A1001F vistos pelo 68000.
     class ControllerPorts
     {
@@ -20,6 +22,9 @@ namespace R2MEGA::Core
         std::uint16_t buttons(unsigned player) const { return input_.buttons(player); }
 
     private:
+        friend class Board;
+        void archiveState(StateArchive &ar);
+
         struct Pad
         {
             bool sixButton = false;
