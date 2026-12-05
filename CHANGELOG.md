@@ -2,6 +2,17 @@
 
 Todas as mudanças notáveis do R2MEGA são documentadas aqui.
 
+## v0.4.4 — Transparência e compatibilidade
+
+- `Display > Enable Transparency` mistura as cores dos elementos translúcidos com as do fundo nas áreas que usam um padrão xadrez para simular transparência.
+- Corrigida a inicialização de **Earth Defense ~ Earth Defend, The (Unl) (USA, Asia)** com a emulação do mapeador Realtec.
+- Corrigida a tela preta na inicialização de **Exo Squad (USA)**.
+
+## v0.4.3 — Save/Load States
+
+- `File > Save State Slot` permite escolher entre três slots independentes por ROM.
+- `File > Save State` (`F5`) grava o estado da emulação no slot selecionado. `File > Load State` (`F6`) restaura o estado salvo nesse slot.
+
 ## v0.4.1 — Adicionado suporte ao controle de 6 buttons
 
 - 2 novas entrada no menu `Input`, em `Player Controller` para o `Player 1` e para o `Player 2` foi adicionado `Keyboard 3 buttons` e `Keyboard 6 buttons` que selecionam manualmente qual tipo de controle utilizar.
