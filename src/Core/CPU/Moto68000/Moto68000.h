@@ -6,6 +6,8 @@
 
 namespace R2MEGA::Core
 {
+    class StateArchive;
+
     // Base do 68000: reset, fila de pré-busca e primeiras instruções por ciclos de CPU.
     class Moto68000
     {
@@ -57,6 +59,9 @@ namespace R2MEGA::Core
         bool stopped() const { return stopped_; }
 
     private:
+        friend class Board;
+        void archiveState(StateArchive &ar);
+
         enum class TransferResult
         {
             Waiting,

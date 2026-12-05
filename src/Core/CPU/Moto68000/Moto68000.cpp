@@ -1,9 +1,98 @@
 #include "Core/CPU/Moto68000/Moto68000.h"
+#include "Core/State/StateArchive.h"
 #include "Core/Bus/M68KBus.h"
 #include <stdexcept>
 
 namespace R2MEGA::Core
 {
+    void Moto68000::archiveState(StateArchive &ar)
+    {
+        ar(state_.data, state_.address, state_.pc, state_.prefetch, state_.instructions, state_.sr,
+           state_.cycles);
+        ar(lastException_.serial, lastException_.vector, lastException_.pc, lastException_.opcode,
+           lastException_.address, lastException_.addressValid);
+        ar(pins_.address, pins_.data, pins_.phase, pins_.functionCode, pins_.active, pins_.addressStrobe,
+           pins_.upperDataStrobe, pins_.lowerDataStrobe, pins_.waiting, pins_.dataValid, pins_.write,
+           pins_.readModifyWrite, pins_.resetAsserted, pins_.addressError, pins_.interruptAcknowledge,
+           pins_.interruptLevel);
+        ar(interruptResponse_.kind, interruptResponse_.vector);
+        ar(active_, resetRead_, startupCycles_, busPhase_, pendingWord_, branchActive_, branchIdle_,
+           branchRead_, branchTarget_, branchReadsNeeded_, branchIdleNeeded_, branchTaken_, branchDbccExpired_,
+           quickLongActive_, quickIdle_, controlOp_, controlStage_, controlIdle_, controlExtensionPending_,
+           controlTarget_, controlReturn_, controlIr_, controlNextOpcode_, controlNextFollowing_,
+           controlExtensions_, memoryOp_, memoryStage_, memoryPrefetch_, memoryValue_, memoryIdle_,
+           pendingByte_, halted_, stopped_, exceptionActive_, exceptionLongFrame_, exceptionShortSequence_,
+           exceptionAccurateAddress_, exceptionInstructionContext_, interruptException_,
+           interruptAcknowledged_, acknowledgedLevel_, exceptionIdle_, exceptionStage_, exceptionVector_,
+           exceptionPc_, exceptionAddress_, exceptionTarget_, exceptionSr_, exceptionIr_, exceptionStatus_,
+           returnActive_, returnCcrOnly_, returnStage_, returnSr_, returnIr_, returnPc_, ssp_, usp_,
+           interruptLevel_, level7EdgePending_, traceInstruction_, tracePending_, traceDeferred_);
+        ar(scc_.phase, scc_.mode, scc_.reg, scc_.extensions, scc_.streamIndex, scc_.idle, scc_.extension,
+           scc_.nextOpcode, scc_.nextFollowing, scc_.address, scc_.value);
+        ar(combinedMove_.phase, combinedMove_.size, combinedMove_.sourceMode, combinedMove_.sourceReg,
+           combinedMove_.targetMode, combinedMove_.targetReg, combinedMove_.sourceExtensions,
+           combinedMove_.targetExtensions, combinedMove_.sourceFetchesLeft, combinedMove_.targetFetchesLeft,
+           combinedMove_.streamIndex, combinedMove_.sourceReads, combinedMove_.targetWrites,
+           combinedMove_.sourceIdle, combinedMove_.targetIdle, combinedMove_.immediate,
+           combinedMove_.specialAbsoluteLong, combinedMove_.sourceAddressReady,
+           combinedMove_.targetAddressReady, combinedMove_.sourceExtension, combinedMove_.targetExtension,
+           combinedMove_.nextOpcode, combinedMove_.nextFollowing, combinedMove_.sourceAddress,
+           combinedMove_.targetAddress, combinedMove_.value);
+        ar(testClearCompare_.kind, testClearCompare_.phase, testClearCompare_.size, testClearCompare_.mode,
+           testClearCompare_.reg, testClearCompare_.destination, testClearCompare_.extensions,
+           testClearCompare_.fetchesLeft, testClearCompare_.streamIndex, testClearCompare_.leadingIdle,
+           testClearCompare_.idle, testClearCompare_.finalIdle, testClearCompare_.reads,
+           testClearCompare_.writes, testClearCompare_.addressReady, testClearCompare_.extension,
+           testClearCompare_.nextOpcode, testClearCompare_.nextFollowing, testClearCompare_.address,
+           testClearCompare_.value);
+        ar(arithmetic_.phase, arithmetic_.logic, arithmetic_.unary, arithmetic_.subtract,
+           arithmetic_.addressDestination, arithmetic_.memoryDestination, arithmetic_.immediateInstruction,
+           arithmetic_.quickInstruction, arithmetic_.compareOnly, arithmetic_.checkBounds, arithmetic_.size,
+           arithmetic_.mode, arithmetic_.reg, arithmetic_.dataReg, arithmetic_.quickCount,
+           arithmetic_.extensions, arithmetic_.immediateWords, arithmetic_.fetchesLeft,
+           arithmetic_.streamIndex, arithmetic_.leadingIdle, arithmetic_.idle, arithmetic_.finalIdle,
+           arithmetic_.reads, arithmetic_.writes, arithmetic_.addressReady, arithmetic_.extension,
+           arithmetic_.nextOpcode, arithmetic_.nextFollowing, arithmetic_.flags, arithmetic_.address,
+           arithmetic_.operand, arithmetic_.result);
+        ar(multiplyDivide_.phase, multiplyDivide_.divide, multiplyDivide_.signedOperation,
+           multiplyDivide_.overflow, multiplyDivide_.mode, multiplyDivide_.reg, multiplyDivide_.destination,
+           multiplyDivide_.extensions, multiplyDivide_.fetchesLeft, multiplyDivide_.streamIndex,
+           multiplyDivide_.idle, multiplyDivide_.addressReady, multiplyDivide_.extension,
+           multiplyDivide_.nextOpcode, multiplyDivide_.nextFollowing, multiplyDivide_.source,
+           multiplyDivide_.address, multiplyDivide_.result);
+        ar(extendedArithmetic_.phase, extendedArithmetic_.subtract, extendedArithmetic_.memory,
+           extendedArithmetic_.compareMemory, extendedArithmetic_.decimal, extendedArithmetic_.size,
+           extendedArithmetic_.sourceReg, extendedArithmetic_.targetReg, extendedArithmetic_.idle,
+           extendedArithmetic_.sourceReads, extendedArithmetic_.targetReads, extendedArithmetic_.writes,
+           extendedArithmetic_.sourceAddressReady, extendedArithmetic_.targetAddressReady,
+           extendedArithmetic_.nextOpcode, extendedArithmetic_.nextFollowing, extendedArithmetic_.flags,
+           extendedArithmetic_.sourceAddress, extendedArithmetic_.targetAddress, extendedArithmetic_.source,
+           extendedArithmetic_.target, extendedArithmetic_.result);
+        ar(statusImmediate_.phase, statusImmediate_.idle, statusImmediate_.opcode, statusImmediate_.immediate,
+           statusImmediate_.nextOpcode, statusImmediate_.nextFollowing);
+        ar(bitOperation_.phase, bitOperation_.kind, bitOperation_.mode, bitOperation_.reg,
+           bitOperation_.bitReg, bitOperation_.extensions, bitOperation_.fetchesLeft,
+           bitOperation_.streamIndex, bitOperation_.addressIdle, bitOperation_.finalIdle, bitOperation_.bit,
+           bitOperation_.staticBit, bitOperation_.addressReady, bitOperation_.originalZero,
+           bitOperation_.extension, bitOperation_.nextOpcode, bitOperation_.nextFollowing,
+           bitOperation_.address, bitOperation_.value, bitOperation_.result);
+        ar(registerOperation_.idle);
+        ar(shiftRotate_.phase, shiftRotate_.memory, shiftRotate_.addressReady, shiftRotate_.idle,
+           shiftRotate_.count, shiftRotate_.mode, shiftRotate_.reg, shiftRotate_.extensions,
+           shiftRotate_.fetchesLeft, shiftRotate_.streamIndex, shiftRotate_.extension, shiftRotate_.nextOpcode,
+           shiftRotate_.nextFollowing, shiftRotate_.result, shiftRotate_.flags, shiftRotate_.address);
+        ar(movep_.phase, movep_.write, movep_.longSize, movep_.dataReg, movep_.addressReg, movep_.bytesDone,
+           movep_.address, movep_.value, movep_.nextOpcode);
+        ar(movem_.phase, movem_.mode, movem_.reg, movem_.size, movem_.extensions, movem_.extensionReads,
+           movem_.idle, movem_.registerIndex, movem_.word, movem_.write, movem_.writeAddressReady, movem_.mask,
+           movem_.extension, movem_.nextOpcode, movem_.address, movem_.value, movem_.baseValue);
+        ar(statusMove_.phase, statusMove_.fromSr, statusMove_.toSr, statusMove_.addressReady, statusMove_.mode,
+           statusMove_.reg, statusMove_.extensions, statusMove_.fetchesLeft, statusMove_.streamIndex,
+           statusMove_.idle, statusMove_.addressIdle, statusMove_.extension, statusMove_.value,
+           statusMove_.nextOpcode, statusMove_.nextFollowing, statusMove_.address);
+        ar(frame_.unlink, frame_.reg, frame_.stage, frame_.base, frame_.value, frame_.nextOpcode);
+    }
+
     namespace
     {
         int signedWord(std::uint16_t value)
