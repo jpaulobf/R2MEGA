@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(R2MEGA VERSION 0.4.1 LANGUAGES C CXX)
+project(R2MEGA VERSION 0.4.3 LANGUAGES C CXX)
 
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -21,6 +21,7 @@ add_library(R2MEGA_core STATIC
     $<TARGET_OBJECTS:R2MEGA_ymfm>
     src/Common/RomFile.cpp
     src/Core/Board.cpp
+    src/Core/BoardState.cpp
     src/Core/Scheduler/Scheduler.cpp
     src/Core/Cartridge/Cartridge.cpp
     src/Core/Cartridge/EEPROM24Cxx.cpp
@@ -69,7 +70,7 @@ if(R2MEGA_BUILD_GUI)
     target_include_directories(R2MEGA_imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
     target_link_libraries(R2MEGA_imgui PUBLIC SDL3::SDL3-static)
     add_library(R2MEGA_application STATIC
-        src/Systems/Audio.cpp src/Systems/Engine.cpp src/Systems/Input.cpp
+        src/Systems/Audio.cpp src/Systems/Engine.cpp src/Systems/Input.cpp src/Systems/SaveStateStore.cpp
         src/Window/Window.cpp src/Window/DisplayMenu.cpp src/Window/FullscreenController.cpp
         src/Window/FileManager.cpp
         src/Window/KeyboardConfig.cpp src/Window/KeyboardDialog.cpp)
