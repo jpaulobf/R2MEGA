@@ -16,6 +16,9 @@ namespace R2MEGA::Core
         void write(std::size_t offset, std::uint8_t value) { bytes_.at(offset) = value; }
         void clear() { bytes_.fill(0); }
 
+        template <class Archive>
+        void archiveState(Archive &ar) { ar(bytes_); }
+
     private:
         std::array<std::uint8_t, Size> bytes_{};
     };
@@ -29,6 +32,9 @@ namespace R2MEGA::Core
         std::uint16_t read(std::size_t index) const { return words_.at(index); }
         void write(std::size_t index, std::uint16_t value) { words_.at(index) = value; }
         void clear() { words_.fill(0); }
+
+        template <class Archive>
+        void archiveState(Archive &ar) { ar(words_); }
 
     private:
         std::array<std::uint16_t, Count> words_{};
