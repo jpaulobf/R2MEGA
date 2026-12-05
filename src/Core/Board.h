@@ -51,6 +51,7 @@ namespace R2MEGA::Core
         const YM2612 &ym2612() const { return ym2612_; }
         void setVideoOutputEnabled(bool enabled) { vdp_.setVideoOutputEnabled(enabled); }
         void setRenderLayers(const Common::RenderLayers &layers) { vdp_.setRenderLayers(layers); }
+        void beginTransparencyCapture() { vdp_.beginTransparencyCapture(); }
 
         // Entrega e consome o PCM estéreo intercalado produzido desde a última chamada.
         void takeAudio(std::vector<float> &samples);

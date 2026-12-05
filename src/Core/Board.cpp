@@ -34,6 +34,14 @@ namespace R2MEGA::Core
             // Uma escrita de byte na porta de dados entrega o mesmo valor nas duas vias.
             return (std::uint16_t(value) << 8) | value;
         }
+
+        constexpr std::uint32_t decodeVdpAddress(std::uint32_t address)
+        {
+            // Os blocos $C0, $C8, $D0 e $D8 espelham as portas do VDP a cada $100 bytes.
+            if ((address & 0xe700e0) == 0xc00000)
+                return 0xc00000 | (address & 0x1f);
+            return address;
+        }
     }
 
     Board::Board() : cpu_(*this), z80_(*this), scheduler_(*this)
@@ -233,6 +241,7 @@ namespace R2MEGA::Core
     }
     std::uint8_t Board::readByte(std::uint32_t address)
     {
+        address = decodeVdpAddress(address);
         // O pré-fetch do 68000 fornece o valor do barramento aberto quando nenhum dispositivo responde.
         if (z80BusUnavailable(address) || (address >= 0x400000 && address <= 0x7fffff) ||
             unusedIoRegisters(address))
@@ -275,6 +284,7 @@ namespace R2MEGA::Core
     {
         if (address & 1)
             throw std::invalid_argument("Unaligned 68000 word read");
+        address = decodeVdpAddress(address);
         if (address <= Cartridge::windowEnd)
             return cartridge_.readWord(address);
         if (z80BusUnavailable(address))
@@ -285,7 +295,11 @@ namespace R2MEGA::Core
             return (std::uint16_t(value) << 8) | value;
         }
         if (address == 0xa11100)
-            return (m68kProgramBusWord_ & 0xfeff) | (z80BusGranted() ? 0 : 0x0100);
+        {
+            // O registrador sinaliza BUSACK apenas com o Z80 fora de RESET.
+            const bool busAcknowledged = !z80ResetAsserted_ && z80BusGranted();
+            return (m68kProgramBusWord_ & 0xfeff) | (busAcknowledged ? 0 : 0x0100);
+        }
         if (address == 0xc00004 || address == 0xc00006)
             return vdp_.readStatus();
         if (address == 0xc00008)
@@ -307,6 +321,7 @@ namespace R2MEGA::Core
 
     void Board::writeByte(std::uint32_t address, std::uint8_t value)
     {
+        address = decodeVdpAddress(address);
         if (z80BusUnavailable(address) || unusedIoRegisters(address) || edgeModemWindow(address))
             return;
         if (address <= Cartridge::windowEnd)
@@ -371,9 +386,10 @@ namespace R2MEGA::Core
     {
         if (address & 1)
             throw std::invalid_argument("Unaligned 68000 word write");
+        address = decodeVdpAddress(address);
         if (z80BusUnavailable(address) || unusedIoRegisters(address) || edgeModemWindow(address))
             return;
-        if (cartridge_.writeControl(address + 1, std::uint8_t(value)))
+        if (cartridge_.writeControlWord(address, value))
             return;
         if (address <= Cartridge::windowEnd)
         {
@@ -436,6 +452,7 @@ namespace R2MEGA::Core
         // O barramento do Mega Drive confirma o ciclo de TAS sem gravar o byte.
         if (cpu_.pins().readModifyWrite)
             return true;
+        address = decodeVdpAddress(address);
         if (address >= 0xc00000 && address <= 0xc00003)
             return vdp_.tryWriteData(vdpDataByte(value));
         writeByte(address, value);
@@ -446,6 +463,7 @@ namespace R2MEGA::Core
     {
         if (!m68kBusReady())
             return false;
+        address = decodeVdpAddress(address);
         if (address == 0xc00000 || address == 0xc00002)
             return vdp_.tryWriteData(value);
         writeWord(address, value);
