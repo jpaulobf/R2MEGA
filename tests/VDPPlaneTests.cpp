@@ -1,5 +1,6 @@
 #include "Core/VDP/VDP.h"
 
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <stdexcept>
@@ -244,12 +245,138 @@ static void testBackgroundDithering()
     require(vdp.filteredPixels()[1] == 0xff000000);
 }
 
+static void testCheckerboardTransparency()
+{
+    VDP vdp;
+    vdp.reset();
+    require(&vdp.transparencyPixels() == &vdp.pixels());
+    vdp.beginTransparencyCapture();
+    setRegister(vdp, 1, 0x44);
+    setRegister(vdp, 2, 0x30); // Plano A em $C000.
+    setRegister(vdp, 4, 7);    // Plano B em $E000.
+    setRegister(vdp, 5, 0x68); // Sprites em $D000.
+    setRegister(vdp, 13, 0x3c);
+    writeCram(vdp, 1, 0x000e); // Vermelho.
+    writeCram(vdp, 2, 0x00e0); // Verde.
+    writeCram(vdp, 3, 0x0e00); // Azul.
+    writeCram(vdp, 4, 0x00ee); // Amarelo.
+
+    for (unsigned row = 0; row < 4; ++row)
+    {
+        writeVram(vdp, 32 + row * 4, (row & 1) ? 0x0101 : 0x1010);
+        writeVram(vdp, 64 + row * 4, 0x2233);
+        writeVram(vdp, 66 + row * 4, 0x2222);
+        writeVram(vdp, 96 + row * 4, (row & 1) ? 0x0303 : 0x3030);
+    }
+    writeVram(vdp, 34, 0x3040); // Borda alternada com duas cores.
+    writeVram(vdp, 38, 0x0300); // A borda afunila na linha seguinte.
+    writeVram(vdp, 128, 0x1000);
+    writeVram(vdp, 132, 0x0100); // Xadrez de apenas 2×2.
+    writeVram(vdp, 160, 0x3000); // Sprite de um pixel opaco.
+    writeVram(vdp, 0xc000, 0x8001);
+    writeVram(vdp, 0xc002, 1);
+    writeVram(vdp, 0xc004, 4);
+    writeVram(vdp, 0xe000, 2);
+    writeVram(vdp, 0xe002, 0x8002);
+    writeVram(vdp, 0xe006, 3);
+    writeVram(vdp, 0xd000, 128);
+    writeVram(vdp, 0xd002, 1);
+    writeVram(vdp, 0xd004, 5);
+    writeVram(vdp, 0xd006, 128); // Sprite baixo atrás de A.
+    writeVram(vdp, 0xd008, 128);
+    writeVram(vdp, 0xd00c, 0x8005);
+    writeVram(vdp, 0xd00e, 129); // Sprite alto à frente de A.
+
+    clockFrame(vdp);
+    constexpr auto red = 0xfffc0000u, green = 0xff00fc00u, blue = 0xff0000fcu;
+    constexpr auto redGreen = 0xff7e7e00u, redBlue = 0xff7e007eu, halfBlue = 0xff00007eu;
+    constexpr auto edgeBlue = 0xff00b04cu, edgeYellow = 0xff4cfc00u;
+    const auto &raw = vdp.pixels();
+    const auto &filtered = vdp.transparencyPixels();
+    require(raw[0] == red && raw[1] == blue && raw[VDP::width] == green);
+    require(filtered[0] == redBlue && filtered[1] == blue);
+    require(filtered[4] == edgeBlue && filtered[5] == edgeYellow && filtered[6] == edgeYellow);
+    require(filtered[VDP::width + 4] == edgeBlue && filtered[VDP::width + 5] == edgeBlue);
+    for (unsigned y = 0; y < 4; ++y)
+    {
+        const auto start = y * VDP::width;
+        if (y != 0)
+            require(filtered[start] == redGreen && filtered[start + 1] == redGreen);
+        require(filtered[start + 2] == redBlue && filtered[start + 3] == redBlue);
+        require(filtered[start + 7] == green); // O vão externo não recebe cor.
+        if (y >= 2)
+            require(filtered[start + 4] == green);                             // Sem xadrez na borda.
+        require(filtered[start + 8] == green && filtered[start + 9] == green); // B alto.
+        require(filtered[start + 16] == raw[start + 16] && filtered[start + 17] == raw[start + 17]);
+        for (unsigned x = 24; x < 28; ++x)
+            require(filtered[start + x] == halfBlue);
+    }
+    require(raw[0] == red && raw[VDP::width] == green);
+
+    setRegister(vdp, 11, 3); // Rolagem horizontal por linha.
+    for (unsigned row = 0; row < 4; ++row)
+        writeVram(vdp, 0xf000 + row * 4, std::uint16_t(row));
+    clockFrame(vdp);
+    const auto &scrolled = vdp.transparencyPixels();
+    require(raw[VDP::width + 1] == green && scrolled[VDP::width + 1] == redGreen);
+    require(scrolled[VDP::width + 5] == edgeBlue && scrolled[VDP::width + 6] == edgeBlue);
+    require(raw[2 * VDP::width + 2] == red && scrolled[2 * VDP::width + 2] == redBlue);
+}
+
+static void testSparseTransparencyGradient()
+{
+    VDP vdp;
+    vdp.reset();
+    vdp.beginTransparencyCapture();
+    setRegister(vdp, 1, 0x44);
+    setRegister(vdp, 2, 0x30); // Plano A em $C000.
+    setRegister(vdp, 7, 2);    // Fundo verde.
+    setRegister(vdp, 13, 0x3c);
+    writeCram(vdp, 1, 0x000e); // Vermelho.
+    writeCram(vdp, 2, 0x00e0); // Verde.
+    writeCram(vdp, 3, 0x0e00); // Azul.
+
+    constexpr std::array<std::uint16_t, 8> gradient{0, 0x1000, 0, 0x1000, 0, 0x1000, 0x1010, 0x0303};
+    for (unsigned row = 0; row < 8; ++row)
+        for (unsigned word = 0; word < 2; ++word)
+        {
+            writeVram(vdp, 32 + row * 4 + 2 * word, gradient[row]);
+            writeVram(vdp, 64 + row * 4 + 2 * word, row & 1 ? 0x0101 : 0x1010);
+        }
+    writeVram(vdp, 0xc000, 1);
+    writeVram(vdp, 0xc002, 1);
+    writeVram(vdp, 0xc008, 1); // Faixa pontilhada sem xadrez de apoio embaixo.
+    writeVram(vdp, 0xc00a, 1);
+    writeVram(vdp, 0xc040, 2);
+    writeVram(vdp, 0xc042, 2);
+
+    clockFrame(vdp);
+    const auto &raw = vdp.pixels();
+    const auto &filtered = vdp.transparencyPixels();
+    constexpr auto green = 0xff00fc00u;
+    require(filtered[6] == green);
+    require(filtered[VDP::width + 6] == 0xff19e300u); // 10% de cobertura no topo.
+    require(raw[2 * VDP::width + 6] == green);
+    require(filtered[2 * VDP::width + 6] == 0xff35c700u); // 21% na linha vazia entre duas pontilhadas.
+    require(filtered[2 * VDP::width + 13] == green);
+    require(filtered[VDP::width + 32] == raw[VDP::width + 32]);
+    require(filtered[9 * VDP::width + 6] == 0xff7e7e00u); // 50% no miolo.
+
+    setRegister(vdp, 11, 3);
+    for (unsigned row = 0; row < 16; ++row)
+        writeVram(vdp, 0xf000 + row * 4, std::uint16_t(row));
+    clockFrame(vdp);
+    require(vdp.transparencyPixels()[2 * VDP::width + 8] == 0xff35c700u);
+}
+
 int main(int argc, char **argv)
 {
     testInterlaceMode2();
     require(argc == 2);
     testPlaneNameTableWrap();
     testBackgroundDithering();
+    testCheckerboardTransparency();
+    testSparseTransparencyGradient();
     VDP vdp;
     vdp.reset();
     setRegister(vdp, 1, 0x44); // Exibição ativa.

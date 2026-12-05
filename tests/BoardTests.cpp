@@ -21,6 +21,70 @@ static void requireAt(bool value, int line)
 }
 #define require(value) requireAt((value), __LINE__)
 
+static void testVdpPortMirrors()
+{
+    auto board = std::make_unique<Board>();
+    require(board->tryWriteWord(0xd00004, 0x8104));
+    require(board->vdp().registerValue(1) == 0x04);
+    board->writeWord(0xc8ff04, 0x8f02); // Incremento de dois bytes.
+    board->writeWord(0xd80004, 0x4000); // Escrita na VRAM a partir de zero.
+    board->writeWord(0xc0ff06, 0);
+
+    require(board->tryWriteWord(0xd80002, 0x1234));
+    require(board->tryWriteByte(0xc80101, 0x56));
+    require(board->tryWriteWord(0xd00000, 0x789a));
+    require(board->tryWriteWord(0xc00000, 0xbcde));
+    require(!board->tryWriteWord(0xd80000, 0xffff));
+    require(board->readByte(0xd80004) & 1); // FIFO cheia.
+    for (unsigned i = 0; i < 512 && !(board->readWord(0xc80104) & 0x0200); ++i)
+        board->clock();
+    require(board->readWord(0xc80104) & 0x0200);
+    require(board->vdp().vramByte(0) == 0x12 && board->vdp().vramByte(1) == 0x34);
+    require(board->vdp().vramByte(2) == 0x56 && board->vdp().vramByte(3) == 0x56);
+
+    board->writeWord(0xd00004, 0); // Leitura da VRAM a partir de zero.
+    board->writeWord(0xd00006, 0);
+    require(board->readWord(0xc80102) == 0x1234);
+    require(board->readWord(0xd80108) == board->readWord(0xc00008));
+}
+
+static void testRealtecMapper(const std::filesystem::path &directory)
+{
+    const auto path = directory / "realtec-test.bin";
+    std::vector<std::uint8_t> rom(0x80000);
+    rom[0x00000] = 0x10;
+    rom[0x20000] = 0x20;
+    rom[0x40000] = 0x30;
+    rom[0x60000] = 0x40;
+    rom[0x7e000] = 0x90;
+    std::copy_n("SEGA", 4, rom.begin() + 0x7e100);
+    {
+        std::ofstream file(path, std::ios::binary);
+        file.write(reinterpret_cast<const char *>(rom.data()), static_cast<std::streamsize>(rom.size()));
+        require(bool(file));
+    }
+
+    auto board = std::make_unique<Board>();
+    board->insertCartridge(Cartridge::load(path));
+    require(board->readWord(0) == 0x9000 && board->readByte(0x20000) == 0x90);
+    board->writeByte(0x400001, 1); // A via baixa não habilita a ROM do jogo.
+    require(board->readByte(0) == 0x90);
+    board->writeByte(0x402000, 3);
+    board->writeWord(0x404000, 0x0200);
+    auto boot = board->restoredState(board->saveState());
+    require(boot->readByte(0) == 0x90);
+    boot->writeWord(0x400000, 0x0100);
+    require(boot->readByte(0) == 0x30 && boot->readByte(0x20000) == 0x30);
+    boot->writeByte(0x404000, 1); // O banco já foi travado.
+    require(boot->readByte(0) == 0x30);
+    auto game = boot->restoredState(boot->saveState());
+    require(game->readByte(0) == 0x30);
+    game->reset();
+    require(game->readByte(0) == 0x90);
+    game->writeByte(0x400000, 1);
+    require(game->readByte(0) == 0x10 && game->readByte(0x20000) == 0x20);
+}
+
 static void testSaveState(const std::filesystem::path &directory, const std::filesystem::path &otherRom)
 {
     const auto path = directory / "board-state.bin";
@@ -131,6 +195,8 @@ int main(int argc, char **argv)
     }
 
     testSaveState(directory, path);
+    testVdpPortMirrors();
+    testRealtecMapper(directory);
 
     auto boardStorage = std::make_unique<Board>();
     Board &board = *boardStorage;
@@ -512,10 +578,10 @@ int main(int argc, char **argv)
         const auto busStatusPath = directory / "board-bus-status.bin";
         const std::uint8_t busStatusRom[]{
             0, 0, 0, 0, 0, 0, 0, 8,
-            0x4a, 0x39, 0x00, 0xa1, 0x11, 0x00, // TST.B $A11100.L
-            0x67, 0xfe,                         // BEQ.S para si mesmo se o byte for zero.
-            0x70, 0x01,                         // MOVEQ #1,D0
-            0x60, 0xfe, 0x4e, 0x71};            // BRA.S para si mesmo; NOP para pré-busca.
+            0x08, 0x39, 0x00, 0x00, 0x00, 0xa1, 0x11, 0x00, // BTST #0,$A11100.L
+            0x67, 0xf6,                                     // BEQ.S volta ao BTST até o bit ficar em 1.
+            0x70, 0x01,                                     // MOVEQ #1,D0
+            0x60, 0xfe, 0x4e, 0x71};                        // BRA.S para si mesmo; NOP para pré-busca.
         {
             std::ofstream file(busStatusPath, std::ios::binary);
             file.write(reinterpret_cast<const char *>(busStatusRom), sizeof(busStatusRom));
@@ -529,7 +595,10 @@ int main(int argc, char **argv)
     }
     auto z80Board = std::make_unique<Board>();
     z80Board->insertCartridge(Cartridge::load(dmaPath));
-    require(z80Board->readWord(0xa11100) == 0 && z80Board->z80().state().cycles == 0);
+    require(z80Board->readWord(0xa11100) == 0x0100 && z80Board->z80().state().cycles == 0);
+    z80Board->writeWord(0xa11100, 0x0100); // BUSREQ com RESET ativo ainda não sinaliza BUSACK.
+    require(z80Board->readByte(0xa11100) == 1);
+    z80Board->writeWord(0xa11100, 0);
     z80Board->writeWord(0xa00000, 0x7600); // A palavra escreve o byte alto na RAM do Z80.
     require(z80Board->readMemory(0) == 0x76 && z80Board->readWord(0xa00000) == 0x7676);
     z80Board->writeByte(0xa11200, 1); // Libera RESET; o Z80 passa a executar.
@@ -559,9 +628,9 @@ int main(int argc, char **argv)
     z80Board->writeMemory(0x5000, 0x22);
     z80Board->writeMemory(0x5001, 0x08);
     require(z80Board->readMemory(0x5000) == 0x80 && z80Board->ym2612().registerValue(0, 0x22) == 8);
-    z80Board->writeWord(0xa11200, 0); // RESET volta a dar acesso imediato ao 68000.
-    require(z80Board->readWord(0xa11100) == openBus && z80Board->z80().state().cycles == 0);
-    require(z80Board->readByte(0xa11100) == 0x4e && z80Board->readByte(0xa11101) == 0x71);
+    z80Board->writeWord(0xa11200, 0); // RESET mantém o bit de status em 1.
+    require(z80Board->readWord(0xa11100) == (openBus | 0x0100) && z80Board->z80().state().cycles == 0);
+    require(z80Board->readByte(0xa11100) == 0x4f && z80Board->readByte(0xa11101) == 0x71);
     require(z80Board->readMemory(0x4000) == 0 && z80Board->ym2612().registerValue(0, 0x22) == 0);
     z80Board->writeByte(0xc00011, 0x82); // O 68000 escreve o PSG pelo byte ímpar.
     z80Board->writeByte(0xc00013, 0x00);

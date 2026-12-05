@@ -43,22 +43,24 @@ namespace
         window.render();
     }
 
-    void testDitheringMenu()
+    using EmulationCallbacks = R2MEGA::Window::Window::EmulationCallbacks;
+
+    void testDisplayFilterMenu(const char *item, std::function<void(bool)> EmulationCallbacks::*callback)
     {
         using R2MEGA::Window::Window;
         bool selected = false, presented = false;
         Window::EmulationCallbacks emulation;
-        emulation.setDitheringFilter = [&](bool enabled)
+        emulation.*callback = [&](bool enabled)
         { selected = enabled; };
         Window window({}, [&]() -> const std::uint32_t *
                       { presented = selected; return nullptr; }, {}, {}, {}, std::move(emulation));
         window.open();
         window.processEvents();
         window.render();
-        require(!presented, "The dithering filter must start disabled");
-        activateMenu(window, "Smooth Dithering", "Display");
+        require(!presented, "The display filter must start disabled");
+        activateMenu(window, item, "Display");
         require(presented, "Enabling the filter must affect the current presentation");
-        activateMenu(window, "Smooth Dithering", "Display");
+        activateMenu(window, item, "Display");
         require(!presented, "Disabling the filter must restore the original picture immediately");
     }
 
@@ -1065,7 +1067,8 @@ int main()
         testPauseShortcut();
         testAbout();
         testAudioMenu();
-        testDitheringMenu();
+        testDisplayFilterMenu("Smooth Dithering", &EmulationCallbacks::setDitheringFilter);
+        testDisplayFilterMenu("Enable Transparency", &EmulationCallbacks::setTransparencyFilter);
         testRenderLayerMenu();
         testRomSelection();
         testSaveStates();
