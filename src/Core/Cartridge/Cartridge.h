@@ -11,6 +11,8 @@
 
 namespace R2MEGA::Core
 {
+    class StateArchive;
+
     // Armazena a imagem normalizada da ROM, sua origem e o mapa do cartucho.
     class Cartridge
     {
@@ -49,6 +51,9 @@ namespace R2MEGA::Core
         void resetMapper();
 
     private:
+        friend class Board;
+        void archiveState(StateArchive &ar);
+
         static constexpr std::uint32_t saveRamBase = 0x200000;
         bool selectsSaveRam(std::uint32_t address) const;
         std::filesystem::path path_;
