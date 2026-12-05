@@ -101,9 +101,14 @@ namespace R2MEGA::Core
 
     void Cartridge::archiveState(StateArchive &ar)
     {
-        ar(romBanks_, acclaimEepromSelected_, saveRamEnabled_, saveRamWriteProtected_);
+        // Os estados antigos de cartuchos Realtec usavam o modo linear (primeiro byte zero).
+        ar(mapperRegisters_, acclaimEepromSelected_, saveRamEnabled_, saveRamWriteProtected_);
         if (ar.reading() && acclaimEepromSelected_ && !acclaimEeprom_)
             throw std::runtime_error("Invalid cartridge save state.");
+        if (ar.reading() && realtecMapper_ &&
+            (mapperRegisters_[realtecMode] > realtecGame || mapperRegisters_[realtecBankMask] > 3 ||
+             mapperRegisters_[realtecBankSelect] > 3))
+            throw std::runtime_error("Invalid Realtec mapper save state.");
         saveRam_.archiveState(ar);
         if (acclaimEeprom_)
             acclaimEeprom_->archiveState(ar);
