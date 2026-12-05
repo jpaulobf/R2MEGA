@@ -6,6 +6,8 @@
 
 namespace R2MEGA::Core
 {
+    class StateArchive;
+
     class EEPROM24Cxx
     {
     public:
@@ -22,6 +24,9 @@ namespace R2MEGA::Core
         bool data() const { return masterData_ && !pullDataLow_; }
 
     private:
+        friend class Cartridge;
+        void archiveState(StateArchive &ar);
+
         enum class Phase
         {
             Idle,
