@@ -12,6 +12,8 @@ namespace R2MEGA::Core
         constexpr std::uint32_t controlStart = 0xa130f0;
         constexpr std::uint32_t controlEnd = 0xa130ff;
         constexpr std::uint32_t romBankSize = 0x80000;
+        constexpr std::uint32_t realtecBootOffset = 0x7e000;
+        constexpr std::uint32_t realtecBootMask = 0x1fff;
 
         constexpr bool acclaimEepromWindow(std::uint32_t address)
         {
@@ -51,6 +53,9 @@ namespace R2MEGA::Core
             result.romMask_ = (result.romMask_ << 1) | 1;
 
         const auto header = result.header();
+        result.realtecMapper_ = result.rom_.size() == romBankSize &&
+                                std::equal(result.rom_.begin() + realtecBootOffset + Header::offset,
+                                           result.rom_.begin() + realtecBootOffset + Header::offset + 4, "SEGA");
         result.ssf2Mapper_ = header && result.rom_.size() == 10 * romBankSize &&
                              header->productCode.rfind("GM T-12056 ", 0) == 0;
         if (header && result.rom_.size() == 0x400000)
@@ -101,7 +106,7 @@ namespace R2MEGA::Core
     bool Cartridge::writeControl(std::uint32_t address, std::uint8_t value)
     {
         if (address < controlStart || address > controlEnd)
-            return false;
+            return realtecMapper_ && writeRealtecControl(address, value);
 
         const auto slot = (address - controlStart) / 2;
         // O SSF2 mantém a primeira janela fixa e usa o byte baixo nas demais.
@@ -115,7 +120,31 @@ namespace R2MEGA::Core
         }
         // Sem o mapeador SSF2, as escritas nas outras janelas não têm efeito.
         else if (ssf2Mapper_ && (address & 1))
-            romBanks_[slot] = value & 0x0f;
+            mapperRegisters_[slot] = value & 0x0f;
+        return true;
+    }
+
+    bool Cartridge::writeControlWord(std::uint32_t address, std::uint16_t value)
+    {
+        return (realtecMapper_ && writeRealtecControl(address, std::uint8_t(value >> 8))) ||
+               writeControl(address + 1, std::uint8_t(value));
+    }
+
+    bool Cartridge::writeRealtecControl(std::uint32_t address, std::uint8_t value)
+    {
+        const auto reg = address & ~1u;
+        if (reg != 0x400000 && reg != 0x402000 && reg != 0x404000)
+            return false;
+        // A configuração é travada quando o código de boot habilita a ROM do jogo.
+        if (!(address & 1) && mapperRegisters_[realtecMode] == realtecBoot)
+        {
+            if (reg == 0x402000)
+                mapperRegisters_[realtecBankMask] = value & 3;
+            else if (reg == 0x404000)
+                mapperRegisters_[realtecBankSelect] = value & 3;
+            else if (value & 1)
+                mapperRegisters_[realtecMode] = realtecGame;
+        }
         return true;
     }
 
@@ -126,8 +155,13 @@ namespace R2MEGA::Core
             acclaimEeprom_->resetBus();
         saveRamEnabled_ = saveRamControl_ != SaveRamControl::EnableOnly && saveRamStart_ >= rom_.size();
         saveRamWriteProtected_ = false;
-        for (unsigned slot = 0; slot < romBanks_.size(); ++slot)
-            romBanks_[slot] = static_cast<std::uint8_t>(slot);
+        for (unsigned slot = 0; slot < mapperRegisters_.size(); ++slot)
+            mapperRegisters_[slot] = static_cast<std::uint8_t>(slot);
+        if (realtecMapper_)
+        {
+            mapperRegisters_.fill(0);
+            mapperRegisters_[realtecMode] = realtecBoot;
+        }
     }
 
     bool Cartridge::selectsSaveRam(std::uint32_t address) const
@@ -144,7 +178,18 @@ namespace R2MEGA::Core
             return address & 1 ? saveRam_.read((address - saveRamStart_) / 2) : 0xff;
         auto offset = address & romMask_;
         if (ssf2Mapper_)
-            offset = romBanks_[offset / romBankSize] * romBankSize + offset % romBankSize;
+            offset = mapperRegisters_[offset / romBankSize] * romBankSize + offset % romBankSize;
+        else if (realtecMapper_)
+        {
+            if (mapperRegisters_[realtecMode] == realtecBoot)
+                offset = realtecBootOffset | (address & realtecBootMask);
+            else if (mapperRegisters_[realtecMode] == realtecGame)
+            {
+                const auto mask = std::uint32_t(mapperRegisters_[realtecBankMask]) << 17;
+                const auto bank = std::uint32_t(mapperRegisters_[realtecBankSelect]) << 17;
+                offset = (offset & ~mask) | (bank & mask);
+            }
+        }
         return offset < rom_.size() ? rom_[offset] : 0xff;
     }
 

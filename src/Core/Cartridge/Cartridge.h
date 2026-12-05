@@ -48,6 +48,7 @@ namespace R2MEGA::Core
         void writeWord(std::uint32_t address, std::uint16_t value);
         // Retorna verdadeiro para escritas no bloco de controle, inclusive em registradores ausentes.
         bool writeControl(std::uint32_t address, std::uint8_t value);
+        bool writeControlWord(std::uint32_t address, std::uint16_t value);
         void resetMapper();
 
     private:
@@ -56,12 +57,26 @@ namespace R2MEGA::Core
 
         static constexpr std::uint32_t saveRamBase = 0x200000;
         bool selectsSaveRam(std::uint32_t address) const;
+        bool writeRealtecControl(std::uint32_t address, std::uint8_t value);
         std::filesystem::path path_;
         std::string romName_;
         std::vector<std::uint8_t> rom_;
         std::uint32_t romMask_ = 0;
         bool ssf2Mapper_ = false;
-        std::array<std::uint8_t, 8> romBanks_{};
+        bool realtecMapper_ = false;
+        enum RealtecRegister
+        {
+            realtecMode,
+            realtecBankMask,
+            realtecBankSelect
+        };
+        enum RealtecMode : std::uint8_t
+        {
+            realtecLinear,
+            realtecBoot,
+            realtecGame
+        };
+        std::array<std::uint8_t, 8> mapperRegisters_{};
         std::optional<EEPROM24Cxx> acclaimEeprom_;
         bool acclaimEepromSelected_ = false;
         CartridgeSRAM saveRam_;
