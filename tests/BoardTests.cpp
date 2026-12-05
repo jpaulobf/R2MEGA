@@ -21,6 +21,100 @@ static void requireAt(bool value, int line)
 }
 #define require(value) requireAt((value), __LINE__)
 
+static void testSaveState(const std::filesystem::path &directory, const std::filesystem::path &otherRom)
+{
+    const auto path = directory / "board-state.bin";
+    constexpr unsigned char rom[]{0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x08,
+                                  0x52, 0x79, 0x00, 0xe0, 0x00, 0x10, // ADDQ.W #1, ($E00010).L
+                                  0x60, 0xf8};                        // BRA.S $8
+    {
+        std::ofstream file(path, std::ios::binary);
+        file.write(reinterpret_cast<const char *>(rom), sizeof(rom));
+        require(bool(file));
+    }
+    auto board = std::make_unique<Board>();
+    board->insertCartridge(Cartridge::load(path));
+    constexpr std::uint8_t z80Program[]{0x21, 0x00, 0x01, 0x34, 0x18, 0xfd}; // LD HL,$100; INC (HL); JR $3
+    for (unsigned i = 0; i < sizeof(z80Program); ++i)
+        board->writeMemory(static_cast<std::uint16_t>(i), z80Program[i]);
+    board->writeByte(0xa11200, 1);
+
+    const auto fm = [&](std::uint8_t reg, std::uint8_t data)
+    {
+        board->writeByte(0xa04000, reg);
+        board->writeByte(0xa04001, data);
+    };
+    fm(0xb0, 0x07);
+    fm(0xb4, 0xc0);
+    fm(0x3c, 1);
+    fm(0x5c, 0x1f);
+    fm(0xa4, 0x24);
+    fm(0xa0, 0x3b);
+    fm(0x28, 0x80);
+    fm(0x24, 0xff);
+    fm(0x25, 3);
+    fm(0x27, 5);
+    board->writeByte(0xc00011, 0x86);
+    board->writeByte(0xc00011, 0x90);
+    board->setSixButtonController(0, true);
+    board->setControllerButtons(0, ControllerInput::X);
+    board->writeByte(0xa10009, 0x40);
+    board->writeByte(0xa10003, 0x40);
+
+    for (unsigned cycle = 0; cycle < 1155; ++cycle)
+        board->clock();
+    for (unsigned cycle = 0; cycle < 1000 &&
+                             (!board->m68k().pins().addressStrobe || board->z80().instructionBoundary());
+         ++cycle)
+        board->clock();
+    require(board->m68k().pins().addressStrobe && !board->z80().instructionBoundary());
+    require(board->readWord(0xe00010) > 0 && board->readMemory(0x100) > 0);
+    board->writeWord(0xc00004, 0x8104);
+    board->writeWord(0xc00004, 0x8f02);
+    board->writeWord(0xc00004, 0x4000);
+    board->writeWord(0xc00004, 0);
+    require(board->tryWriteWord(0xc00000, 0x1234));
+    require(board->tryWriteWord(0xc00000, 0x5678));
+
+    std::vector<float> originalAudio, restoredAudio;
+    board->takeAudio(originalAudio);
+    const auto saved = board->saveState();
+    auto restored = board->restoredState(saved);
+    require(restored->saveState() == saved);
+    require(restored->vdp().filteredPixels() == board->vdp().filteredPixels());
+    for (unsigned cycle = 0; cycle < 25000; ++cycle)
+    {
+        require(restored->clock() == board->clock());
+        require(restored->ym2612().sample() == board->ym2612().sample());
+    }
+    board->takeAudio(originalAudio);
+    restored->takeAudio(restoredAudio);
+    require(!originalAudio.empty() && restoredAudio == originalAudio);
+    require(restored->saveState() == board->saveState());
+    require(restored->vdp().vramByte(0) == 0x12 && restored->vdp().vramByte(3) == 0x78);
+
+    const auto rejects = [](const Board &active, const std::vector<std::uint8_t> &data)
+    {
+        try
+        {
+            active.restoredState(data);
+        }
+        catch (const std::runtime_error &)
+        {
+            return true;
+        }
+        return false;
+    };
+    auto damaged = saved;
+    damaged[damaged.size() / 2] ^= 1;
+    require(rejects(*board, damaged));
+    const auto cycles = board->masterCycles();
+    require(rejects(*board, {saved.begin(), saved.begin() + 10}));
+    require(board->masterCycles() == cycles);
+    board->insertCartridge(Cartridge::load(otherRom));
+    require(rejects(*board, saved));
+}
+
 int main(int argc, char **argv)
 {
     require(argc == 2);
@@ -35,6 +129,8 @@ int main(int argc, char **argv)
         file.write(reinterpret_cast<const char *>(rom.data()), rom.size());
         require(bool(file));
     }
+
+    testSaveState(directory, path);
 
     auto boardStorage = std::make_unique<Board>();
     Board &board = *boardStorage;
@@ -743,6 +839,11 @@ int main(int argc, char **argv)
         require(board.readWord(0x200000) == 0x1234);
         board.writeByte(0xa130f1, 1);
         require(board.readWord(0x200000) == 0xff65 && board.readWord(0x20fffe) == 0xffcd);
+        const auto saved = board.saveState();
+        board.writeByte(0x200001, 0x12);
+        board.writeByte(0xa130f1, 0);
+        auto restored = board.restoredState(saved);
+        require(restored->readWord(0x200000) == 0xff65 && restored->readWord(0x20fffe) == 0xffcd);
     }
 
     {

@@ -1,6 +1,8 @@
 #include "Window/Window.h"
 #include "Window/DisplayMenu.h"
 #include "Systems/FrameCounter.h"
+#include "Systems/SaveStateStore.h"
+#include "Core/Board.h"
 #include "Systems/Input.h"
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -129,6 +131,133 @@ namespace
         require(!popup->Active, "Close must dismiss the About dialog");
         activateMenu(window, "About R2MEGA", "About");
         require(popup->Active, "About dialog must reopen");
+    }
+
+    void testSaveStates()
+    {
+        using R2MEGA::Core::Board;
+        using R2MEGA::Core::Cartridge;
+        using R2MEGA::Systems::SaveStateStore;
+        using R2MEGA::Window::Window;
+        const auto fixtures = std::filesystem::current_path() / "window-test-fixtures";
+        std::filesystem::create_directories(fixtures);
+        const auto romPath = fixtures / "save-test.bin";
+        {
+            std::ofstream rom(romPath, std::ios::binary);
+            rom.write("\0\0\0\0\0\0\0\0", 8);
+            require(bool(rom), "Could not write save state test ROM");
+        }
+
+        std::unique_ptr<Board> board;
+        Window::EmulationCallbacks emulation;
+        unsigned savedSlot = 0, loadedSlot = 0;
+        emulation.hasRom = [&]
+        { return static_cast<bool>(board); };
+        emulation.unload = [&]
+        { board.reset(); };
+        emulation.saveState = [&](unsigned slot)
+        {
+            SaveStateStore(fixtures / "saves").save(*board, slot);
+            savedSlot = slot;
+        };
+        emulation.loadState = [&](unsigned slot)
+        {
+            board = SaveStateStore(fixtures / "saves").load(*board, slot);
+            loadedSlot = slot;
+        };
+        const auto insert = [&]
+        {
+            board = std::make_unique<Board>();
+            board->insertCartridge(Cartridge::load(romPath));
+        };
+        Window window({}, {}, {}, {}, {}, std::move(emulation));
+        window.open();
+        window.processEvents();
+
+        int count = 0;
+        SDL_Window **windows = SDL_GetWindows(&count);
+        require(windows && count == 1, "Expected one SDL window");
+        const auto windowId = SDL_GetWindowID(windows[0]);
+        SDL_free(windows);
+        const auto fileMenu = [&]
+        {
+            window.render();
+            auto *menu = ImGui::FindWindowByName("###Menu_00");
+            return menu && menu->Active ? menu : openMenu(window, "File");
+        };
+        const auto activate = [&](const char *name)
+        {
+            auto *menu = fileMenu();
+            ImGui::ActivateItemByID(ImHashStr(name, 0, menu->ID));
+            window.render();
+        };
+        const auto press = [&](SDL_Keycode keycode, bool repeat = false)
+        {
+            SDL_Event event{};
+            event.type = SDL_EVENT_KEY_DOWN;
+            event.key.windowID = windowId;
+            event.key.key = keycode;
+            event.key.repeat = repeat;
+            require(SDL_PushEvent(&event) && window.processEvents(), "Could not process state shortcut");
+        };
+        const auto checkDisabled = [&]
+        {
+            activate("Save State");
+            activate("Load State");
+            activate("Save State Slot");
+            const auto *submenu = ImGui::FindWindowByName("###Menu_01");
+            require(!submenu || !submenu->Active, "Slot menu must be disabled without a ROM");
+            press(SDLK_F5);
+            press(SDLK_F6);
+            require(savedSlot == 0 && loadedSlot == 0, "State actions must be disabled without a ROM");
+        };
+        const auto selectSlot = [&](unsigned slot)
+        {
+            auto *menu = fileMenu();
+            ImGui::ActivateItemByID(ImHashStr("Save State Slot", 0, menu->ID));
+            window.render();
+            auto *submenu = ImGui::FindWindowByName("###Menu_01");
+            require(submenu && submenu->Active, "Slot menu must open for a loaded ROM");
+            const auto label = "Slot " + std::to_string(slot);
+            ImGui::ActivateItemByID(ImHashStr(label.c_str(), 0, submenu->ID));
+            window.render();
+        };
+
+        checkDisabled();
+        insert();
+        board->writeByte(0xe00010, 0x11);
+        press(SDLK_F5);
+        require(savedSlot == 1, "F5 must save to slot 1 by default");
+        for (unsigned slot = 2; slot <= 3; ++slot)
+        {
+            selectSlot(slot);
+            board->writeByte(0xe00010, static_cast<std::uint8_t>(slot * 0x11));
+            activate("Save State");
+            require(savedSlot == slot, "The File menu must save to the selected slot");
+        }
+        board->writeByte(0xe00010, 0x44);
+        press(SDLK_F5, true);
+        press(SDLK_F6);
+        require(loadedSlot == 3 && board->readByte(0xe00010) == 0x33,
+                "F6 must load the selected slot and repeated F5 must leave it intact");
+        board->writeByte(0xe00010, 0x55);
+        press(SDLK_F5);
+        board->writeByte(0xe00010, 0x66);
+        activate("Load State");
+        require(board->readByte(0xe00010) == 0x55, "Saving again must replace the selected slot");
+
+        activate("Unload");
+        require(!board, "Unload must remove the current ROM");
+        savedSlot = loadedSlot = 0;
+        checkDisabled();
+        insert();
+        for (unsigned slot = 1; slot <= 2; ++slot)
+        {
+            selectSlot(slot);
+            activate("Load State");
+            require(loadedSlot == slot && board->readByte(0xe00010) == slot * 0x11,
+                    "Each slot must persist independently after reloading the ROM");
+        }
     }
 
     void testRomSelection()
@@ -939,6 +1068,7 @@ int main()
         testDitheringMenu();
         testRenderLayerMenu();
         testRomSelection();
+        testSaveStates();
         testVideoOutput();
         testIntegerScaling();
         testWindowSizes();
