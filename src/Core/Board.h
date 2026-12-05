@@ -14,6 +14,7 @@
 #include "Core/Scheduler/Scheduler.h"
 #include <array>
 #include <functional>
+#include <memory>
 #include <vector>
 
 namespace R2MEGA::Core
@@ -38,6 +39,11 @@ namespace R2MEGA::Core
         bool cartridgeVresAsserted() const { return cartridgeVresAsserted_; }
         // Notifica cada mudança de nível de forma síncrona no clock ou na troca do cartucho.
         void setCartridgeVresHandler(std::function<void(bool)> handler);
+        const Cartridge &cartridge() const { return cartridge_; }
+        std::vector<std::uint8_t> saveState();
+        // Prepara outra placa com a mesma ROM sem alterar a execução atual.
+        std::unique_ptr<Board> restoredState(const std::vector<std::uint8_t> &data) const;
+
         const Moto68000 &m68k() const { return cpu_; }
         const VDP &vdp() const { return vdp_; }
         const Z80 &z80() const { return z80_; }
@@ -79,6 +85,7 @@ namespace R2MEGA::Core
         void output(std::uint16_t port, std::uint8_t value) override;
 
     private:
+        void archiveState(StateArchive &ar);
         void observe(const M68KPins &pins) override;
         bool m68kBusReady();
         void driveCartridgeVres(bool asserted);
