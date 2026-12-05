@@ -5,6 +5,30 @@
 
 namespace R2MEGA::Core
 {
+    static std::uint32_t averageRgb(std::uint32_t a, std::uint32_t b)
+    {
+        return (a & b & 0x00ffffffu) + (((a ^ b) & 0x00fefefeu) >> 1);
+    }
+
+    static constexpr unsigned checkerOpacity = 50;
+    static constexpr unsigned edgeOpacity = 30;
+
+    static std::uint32_t blendTransparency(std::uint32_t foreground, std::uint32_t background)
+    {
+        const auto opacity = foreground >> 24;
+        if (opacity == checkerOpacity)
+            return 0xff000000u | averageRgb(foreground, background);
+
+        auto color = 0xff000000u;
+        for (const unsigned shift : {0u, 8u, 16u})
+        {
+            const auto light = (foreground >> shift) & 0xffu;
+            const auto behind = (background >> shift) & 0xffu;
+            color |= ((opacity * light + (100 - opacity) * behind + 50) / 100) << shift;
+        }
+        return color;
+    }
+
     void VDP::reset()
     {
         cycleInLine_ = 0;
@@ -28,6 +52,8 @@ namespace R2MEGA::Core
         dithering_->samples.fill({});
         dithering_->visibleSprites.fill({});
         dithering_->outputPosition = {};
+        if (transparency_)
+            beginTransparencyCapture();
         spriteLine_.fill({});
         spriteCollision_ = false;
         spriteOverflow_ = false;
@@ -84,12 +110,15 @@ namespace R2MEGA::Core
                     const auto x = h40 ? offset / h40MasterCyclesPerDot : offset / masterCyclesPerDot;
                     auto &samples = dithering_->samples[line_];
                     auto &visibleSprites = dithering_->visibleSprites[line_];
+                    auto *transparencyRow = transparency_ ? &transparency_->samples[line_] : nullptr;
                     if (x == 0)
                     {
                         samples.fill({});
                         visibleSprites.reset();
+                        if (transparencyRow)
+                            transparencyRow->fill({});
                     }
-                    const auto sample = renderSample(x, line_);
+                    const auto sample = renderSample(x, line_, transparencyRow ? &(*transparencyRow)[x] : nullptr);
                     samples[x] = sample.background;
                     visibleSprites[x] = sample.spriteColor != 0;
                     pixels_[line_ * width + x] = sample.spriteColor ? paletteColor(sample.spriteColor)
@@ -206,10 +235,9 @@ namespace R2MEGA::Core
         const unsigned rowMask = (1u << tileShift) - 1;
         const unsigned tileY = (scrolledY ^ ((attribute & 0x1000) ? rowMask : 0)) & rowMask;
         const unsigned color = patternColor(attribute, tileX, tileY, tileShift);
-        if (color == 0)
-            return {};
-        return {std::uint8_t(((attribute >> 9) & 0x30) | color), (attribute & 0x8000) != 0,
-                static_cast<std::uint16_t>(scrollX)};
+        return {color ? std::uint8_t(((attribute >> 9) & 0x30) | color) : std::uint8_t{0},
+                (attribute & 0x8000) != 0, static_cast<std::uint16_t>(scrollX),
+                static_cast<std::uint16_t>(scrolledY & (verticalScrollRange - 1))};
     }
 
     bool VDP::windowVisible(unsigned x, unsigned y) const
@@ -326,7 +354,7 @@ namespace R2MEGA::Core
         }
     }
 
-    VDP::RasterSample VDP::renderSample(unsigned x, unsigned y) const
+    VDP::RasterSample VDP::renderSample(unsigned x, unsigned y, TransparencySample *transparency) const
     {
         if (!(registers_[1] & 0x40))
             return {{backdropColor()}};
@@ -341,9 +369,21 @@ namespace R2MEGA::Core
             a = windowPixel(x, rasterY, tileShift);
         else if (!window && renderLayers_.planeA)
             a = planePixel(0, x, rasterY, tileShift);
+        PlanePixel b;
+        if (renderLayers_.planeB && (transparency || !(a.color && a.priority)))
+            b = planePixel(1, x, rasterY, tileShift);
+
+        if (transparency)
+        {
+            transparency->planes[0] = {a.color ? paletteColor(a.color) : 0, a, !window && renderLayers_.planeA};
+            transparency->planes[1] = {b.color ? paletteColor(b.color) : 0, b, renderLayers_.planeB};
+            transparency->sprite = sprite.color ? paletteColor(sprite.color) : 0;
+            transparency->spritePriority = sprite.priority;
+            transparency->backdrop = backdropColor();
+        }
+
         if (a.color && a.priority)
             return {window ? BackgroundSample{paletteColor(a.color)} : backgroundSample(a, 0), highSprite};
-        const auto b = renderLayers_.planeB ? planePixel(1, x, rasterY, tileShift) : PlanePixel{};
         if (b.color && b.priority)
             return {backgroundSample(b, 1), highSprite};
         if (a.color)
@@ -367,6 +407,321 @@ namespace R2MEGA::Core
         for (unsigned x = 0; x < visible; ++x)
             if (row[x].fromPlane())
                 columns[row[x].plane()][row[x].sourceX] = static_cast<std::uint16_t>(x);
+    }
+
+    void VDP::beginTransparencyCapture()
+    {
+        transparency_ = std::make_unique<TransparencyFrame>();
+        transparency_->firstCompleteFrame = frame_ + ((line_ == 0 && cycleInLine_ == 0) ? 1 : 2);
+    }
+
+    void VDP::TransparencyFrame::detect(unsigned plane, unsigned visible)
+    {
+        constexpr unsigned size = 4;
+        auto &blend = blends[plane];
+        blend.fill(0);
+        std::array<std::array<unsigned, horizontalScrollWidth>, size> columns;
+        std::array<unsigned, height> origins;
+        origins.fill(horizontalScrollWidth);
+        for (unsigned y = 0; y < height; ++y)
+        {
+            auto &index = columns[y % size];
+            index.fill(width);
+            for (unsigned x = 0; x < visible; ++x)
+            {
+                const auto &sample = samples[y][x].planes[plane];
+                if (sample.fromPlane)
+                {
+                    index[sample.pixel.sourceX] = x;
+                    if (origins[y] == horizontalScrollWidth)
+                        origins[y] = (x - sample.pixel.sourceX) & (horizontalScrollWidth - 1);
+                }
+            }
+            if (y + 1 < size)
+                continue;
+
+            const unsigned top = y + 1 - size;
+            for (unsigned x = 0; x + size <= visible; ++x)
+            {
+                const auto &first = samples[top][x].planes[plane];
+                const auto &second = samples[top][x + 1].planes[plane];
+                if (!first.fromPlane || !second.fromPlane || bool(first.color) == bool(second.color))
+                    continue;
+
+                const auto &opaque = first.color ? first : second;
+                const auto sourceX = first.pixel.sourceX;
+                std::array<unsigned, size> starts{};
+                bool matches = true;
+                // Procura a mesma coluna do plano em cada linha, mesmo com rolagem horizontal.
+                for (unsigned row = 0; row < size && matches; ++row)
+                {
+                    const unsigned start = columns[(top + row) % size][sourceX];
+                    starts[row] = start;
+                    if (start + size > visible)
+                    {
+                        matches = false;
+                        break;
+                    }
+                    for (unsigned column = 0; column < size; ++column)
+                    {
+                        const auto &sample = samples[top + row][start + column].planes[plane];
+                        const bool samePhase = (row + column) % 2 == 0;
+                        const auto expected = samePhase == bool(first.color) ? opaque.color : 0;
+                        if (!sample.fromPlane || sample.color != expected ||
+                            sample.pixel.priority != opaque.pixel.priority ||
+                            sample.pixel.sourceX != ((sourceX + column) & (horizontalScrollWidth - 1)) ||
+                            sample.pixel.sourceY != ((first.pixel.sourceY + row) & (verticalScrollRange - 1)))
+                        {
+                            matches = false;
+                            break;
+                        }
+                    }
+                }
+                if (matches)
+                {
+                    const auto tint = (opaque.color & 0x00ffffffu) | (checkerOpacity << 24);
+                    for (unsigned row = 0; row < size; ++row)
+                        std::fill_n(blend.data() + (top + row) * width + starts[row], size, tint);
+                }
+            }
+        }
+        softenEdges(plane, visible);
+        softenSparseTop(plane, visible, origins);
+    }
+
+    void VDP::TransparencyFrame::softenEdges(unsigned plane, unsigned visible)
+    {
+        constexpr int maxEdgeWidth = 4;
+        auto &blend = blends[plane];
+        for (unsigned y = 0; y < height; ++y)
+        {
+            auto *tints = blend.data() + y * width;
+            const auto &row = samples[y];
+            for (int x = 1; x + 1 < static_cast<int>(visible); ++x)
+            {
+                if (tints[x] >> 24 != checkerOpacity)
+                    continue;
+
+                const auto &edge = row[x].planes[plane].pixel;
+                for (const int step : {-1, 1})
+                {
+                    if (tints[x + step] || tints[x - step] != tints[x])
+                        continue;
+
+                    // A alternância continua na borda, mas o tile pode usar tons diferentes da mesma paleta.
+                    const auto &anchor = row[edge.color ? x : x - step].planes[plane].pixel;
+                    int pendingHole = -1;
+                    for (int distance = 1; distance <= maxEdgeWidth; ++distance)
+                    {
+                        const int column = x + step * distance;
+                        if (column < 0 || column >= static_cast<int>(visible) || tints[column])
+                            break;
+
+                        const auto &sample = row[column].planes[plane];
+                        const auto &pixel = sample.pixel;
+                        const auto sourceX = (edge.sourceX + step * distance) & (horizontalScrollWidth - 1);
+                        const bool shouldBeOpaque = bool(edge.color) != (distance % 2 != 0);
+                        if (!sample.fromPlane || pixel.sourceX != sourceX || pixel.sourceY != edge.sourceY ||
+                            pixel.priority != anchor.priority || bool(pixel.color) != shouldBeOpaque)
+                            break;
+
+                        if (!pixel.color)
+                        {
+                            pendingHole = column;
+                            continue;
+                        }
+                        if (pixel.color / 16 != anchor.color / 16)
+                            break;
+
+                        const auto tint = (sample.color & 0x00ffffffu) | (edgeOpacity << 24);
+                        tints[column] = tint;
+                        // Só pinta o vão quando encontra outro pixel do padrão do lado de fora.
+                        if (pendingHole >= 0)
+                            tints[pendingHole] = tint;
+                        pendingHole = -1;
+                    }
+                }
+            }
+        }
+    }
+
+    void VDP::TransparencyFrame::softenSparseTop(unsigned plane, unsigned visible,
+                                                 const std::array<unsigned, height> &origins)
+    {
+        constexpr unsigned maximumRows = 32;
+        constexpr unsigned minimumWidth = 16;
+        struct Scanline
+        {
+            unsigned x = 0, first = 0, end = 0, lit = 0;
+            std::array<unsigned, 3> rgb{};
+        };
+        auto &blend = blends[plane];
+        // As linhas inferidas ficam acima da semente, onde a busca já passou.
+        for (unsigned y = 1; y < height; ++y)
+        {
+            const auto *seed = blend.data() + y * width;
+            for (unsigned start = 0; start + minimumWidth <= visible;)
+            {
+                if (seed[start] >> 24 != checkerOpacity)
+                {
+                    ++start;
+                    continue;
+                }
+
+                unsigned end = start + 1;
+                while (end < visible && seed[end] == seed[start])
+                    ++end;
+                const unsigned span = end - start;
+                const unsigned seedX = start;
+                start = end;
+                if (span < minimumWidth)
+                    continue;
+
+                const auto &first = samples[y][seedX].planes[plane].pixel;
+                const auto &anchor = samples[y][seedX + (first.color == 0)].planes[plane].pixel;
+                const unsigned above = (first.sourceX + origins[y - 1]) & (horizontalScrollWidth - 1);
+                if (origins[y - 1] == horizontalScrollWidth || above + span > visible)
+                    continue;
+                const auto *upper = blend.data() + (y - 1) * width + above;
+                if (std::count(upper, upper + span, seed[end - 1]) * 4 >= span * 3)
+                    continue;
+
+                std::array<Scanline, maximumRows + 1> rows{};
+                rows[0] = {seedX, 0, span, span / 2};
+                for (unsigned channel = 0; channel < 3; ++channel)
+                    rows[0].rgb[channel] = rows[0].lit * ((seed[end - 1] >> (8 * channel)) & 0xffu);
+                unsigned last = 0, populatedRows = 0;
+                bool sparse = false;
+                for (unsigned distance = 1; distance <= std::min(y, maximumRows); ++distance)
+                {
+                    const unsigned line = y - distance;
+                    auto &row = rows[distance];
+                    row.x = (first.sourceX + origins[line]) & (horizontalScrollWidth - 1);
+                    if (origins[line] == horizontalScrollWidth || row.x + span > visible)
+                        break;
+
+                    bool valid = true, previousLit = false;
+                    for (unsigned column = 0; column < span; ++column)
+                    {
+                        const auto &sample = samples[line][row.x + column].planes[plane];
+                        const auto &pixel = sample.pixel;
+                        if (!sample.fromPlane || pixel.priority != anchor.priority ||
+                            pixel.sourceY != ((first.sourceY - distance) & (verticalScrollRange - 1)) ||
+                            (pixel.color && (previousLit || pixel.color / 16 != anchor.color / 16)))
+                        {
+                            valid = false;
+                            break;
+                        }
+
+                        previousLit = pixel.color != 0;
+                        if (previousLit)
+                        {
+                            if (row.lit++ == 0)
+                                row.first = column;
+                            row.end = column + 1;
+                            for (unsigned channel = 0; channel < 3; ++channel)
+                                row.rgb[channel] += (sample.color >> (8 * channel)) & 0xffu;
+                        }
+                    }
+                    if (!valid || (row.lit > 0 && row.lit < 4) || distance > last + 2)
+                        break;
+                    if (!row.lit)
+                        continue;
+
+                    // A faixa precisa continuar em contato com a última linha pontilhada.
+                    const auto overlapStart = std::max(rows[last].first, row.first);
+                    const auto overlapEnd = std::min(rows[last].end, row.end);
+                    if (overlapEnd <= overlapStart)
+                        break;
+                    if (distance == last + 2)
+                    {
+                        auto &gap = rows[distance - 1];
+                        gap.first = overlapStart;
+                        gap.end = overlapEnd;
+                        sparse = true;
+                    }
+                    sparse |= row.lit * 5 <= (row.end - row.first) * 2;
+                    last = distance;
+                    ++populatedRows;
+                }
+                if (!sparse || populatedRows < 3)
+                    continue;
+
+                // A cobertura e a cor vêm de três linhas, incluindo os vãos do degradê.
+                for (unsigned distance = 1; distance <= last; ++distance)
+                {
+                    const auto &row = rows[distance];
+                    if (row.end <= row.first)
+                        continue;
+                    unsigned area = 0, lit = 0;
+                    std::array<unsigned, 3> rgb{};
+                    for (unsigned neighbor = distance - 1; neighbor <= std::min(distance + 1, last); ++neighbor)
+                    {
+                        const auto &nearby = rows[neighbor];
+                        area += nearby.end > nearby.first ? nearby.end - nearby.first : 0;
+                        lit += nearby.lit;
+                        for (unsigned channel = 0; channel < 3; ++channel)
+                            rgb[channel] += nearby.rgb[channel];
+                    }
+                    if (distance == last)
+                        area += row.end - row.first; // O topo perde cobertura na transição para fora do facho.
+                    const unsigned opacity = std::min(checkerOpacity, (100 * lit + area / 2) / area);
+                    auto tint = opacity << 24;
+                    for (unsigned channel = 0; channel < 3; ++channel)
+                        tint |= ((rgb[channel] + lit / 2) / lit) << (8 * channel);
+
+                    auto *target = blend.data() + (y - distance) * width + row.x;
+                    for (unsigned x = row.first; x < row.end; ++x)
+                        if (!target[x])
+                            target[x] = tint;
+                }
+            }
+        }
+    }
+
+    const VDP::Pixels &VDP::transparencyPixels(bool smoothDithering) const
+    {
+        if (!transparency_ || frame_ < transparency_->firstCompleteFrame || interlaceMode2())
+            return smoothDithering ? filteredPixels() : pixels_;
+
+        auto &frame = *transparency_;
+        const auto visible = visibleWidth();
+        const std::array<std::uint64_t, 5> position{frame_, line_, cycleInLine_, visible, smoothDithering};
+        if (frame.outputPosition == position)
+            return frame.output;
+
+        frame.detect(0, visible);
+        frame.detect(1, visible);
+        frame.output = smoothDithering ? filteredPixels() : pixels_;
+        for (unsigned y = 0; y < height; ++y)
+            for (unsigned x = 0; x < visible; ++x)
+            {
+                const unsigned offset = y * width + x;
+                if (!frame.blends[0][offset] && !frame.blends[1][offset])
+                    continue;
+
+                const auto &sample = frame.samples[y][x];
+                auto color = sample.backdrop;
+                // Recompõe de baixo para cima: B, A/Janela e sprite em cada prioridade.
+                for (const bool priority : {false, true})
+                {
+                    for (const unsigned plane : {1u, 0u})
+                    {
+                        const auto &layer = sample.planes[plane];
+                        if (layer.pixel.priority != priority)
+                            continue;
+                        if (const auto blend = frame.blends[plane][offset])
+                            color = blendTransparency(blend, color);
+                        else if (layer.color)
+                            color = layer.color;
+                    }
+                    if (sample.sprite && sample.spritePriority == priority)
+                        color = sample.sprite;
+                }
+                frame.output[offset] = color;
+            }
+        frame.outputPosition = position;
+        return frame.output;
     }
 
     const VDP::Pixels &VDP::filteredPixels() const
@@ -453,8 +808,7 @@ namespace R2MEGA::Core
             }
 
             // Média RGB por canal. A máscara impede que o deslocamento misture canais vizinhos.
-            const auto rgb = (first.color & second.color & 0x00ffffffu) +
-                             (((first.color ^ second.color) & 0x00fefefeu) >> 1);
+            const auto rgb = averageRgb(first.color, second.color);
 
             paintDithering(top, x, count, rgb);
             paintDithering(line, lowerX, count, rgb);

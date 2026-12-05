@@ -77,12 +77,16 @@ namespace R2MEGA::Core
         using Pixels = std::array<std::uint32_t, width * height>;
         const Pixels &pixels() const { return pixels_; }
         const Pixels &filteredPixels() const;
+        // A captura fica disponível após produzir um quadro completo.
+        void beginTransparencyCapture();
+        const Pixels &transparencyPixels(bool smoothDithering = false) const;
 
     private:
         friend class Board;
         void archiveState(StateArchive &ar);
 
         static constexpr unsigned horizontalScrollWidth = 1024;
+        static constexpr unsigned verticalScrollRange = 2048;
         Common::RenderLayers renderLayers_;
 
         struct PlanePixel
@@ -90,6 +94,7 @@ namespace R2MEGA::Core
             std::uint8_t color = 0;
             bool priority = false;
             std::uint16_t sourceX = 0;
+            std::uint16_t sourceY = 0;
         };
         struct BackgroundSample
         {
@@ -104,6 +109,33 @@ namespace R2MEGA::Core
         {
             BackgroundSample background;
             std::uint8_t spriteColor = 0;
+        };
+        struct TransparencyPlaneSample
+        {
+            std::uint32_t color = 0;
+            PlanePixel pixel;
+            bool fromPlane = false;
+        };
+        struct TransparencySample
+        {
+            std::array<TransparencyPlaneSample, 2> planes;
+            std::uint32_t sprite = 0;
+            std::uint32_t backdrop = 0;
+            bool spritePriority = false;
+        };
+        using TransparencyRow = std::array<TransparencySample, width>;
+        struct TransparencyFrame
+        {
+            std::array<TransparencyRow, height> samples{};
+            std::array<Pixels, 2> blends{};
+            Pixels output{};
+            std::uint64_t firstCompleteFrame = 0;
+            std::array<std::uint64_t, 5> outputPosition{};
+
+            void detect(unsigned plane, unsigned visible);
+            void softenEdges(unsigned plane, unsigned visible);
+            void softenSparseTop(unsigned plane, unsigned visible,
+                                 const std::array<unsigned, height> &origins);
         };
         using BackgroundRow = std::array<BackgroundSample, width>;
         struct DitheringColumns
@@ -128,7 +160,7 @@ namespace R2MEGA::Core
         unsigned patternColor(unsigned tile, unsigned x, unsigned y, unsigned tileShift) const;
         bool interlaceMode2() const { return interlaceMode_ == 3; }
         unsigned rasterLine(unsigned y) const { return interlaceMode2() ? 2 * y + oddField_ : y; }
-        RasterSample renderSample(unsigned x, unsigned y) const;
+        RasterSample renderSample(unsigned x, unsigned y, TransparencySample *transparency) const;
         BackgroundSample backgroundSample(PlanePixel pixel, unsigned plane) const;
         void blendBackgroundDithering(unsigned line, unsigned visible,
                                       const std::array<DitheringColumns, 4> &columns) const;
@@ -171,6 +203,7 @@ namespace R2MEGA::Core
             bool hasBlendedPixels = false;
         };
         std::unique_ptr<DitheringFrame> dithering_ = std::make_unique<DitheringFrame>();
+        std::unique_ptr<TransparencyFrame> transparency_;
         std::array<PlanePixel, width> spriteLine_{};
         bool spriteCollision_ = false;
         bool spriteOverflow_ = false;
