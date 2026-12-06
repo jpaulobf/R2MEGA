@@ -35,6 +35,8 @@ namespace R2MEGA::Core
         void insertCartridge(Cartridge cartridge);
         // Reinicializa a placa com o cartucho já instalado.
         void reset();
+        ConsoleRegion consoleRegion() const { return controllers_.consoleRegion(); }
+        void setConsoleRegion(ConsoleRegion region) { controllers_.setConsoleRegion(region); }
         // /VRES do conector do cartucho (B27). Verdadeiro representa o nível baixo.
         bool cartridgeVresAsserted() const { return cartridgeVresAsserted_; }
         // Notifica cada mudança de nível de forma síncrona no clock ou na troca do cartucho.
@@ -86,12 +88,13 @@ namespace R2MEGA::Core
         void output(std::uint16_t port, std::uint8_t value) override;
 
     private:
-        void archiveState(StateArchive &ar);
+        void archiveState(StateArchive &ar, unsigned version);
         void observe(const M68KPins &pins) override;
         bool m68kBusReady();
         void driveCartridgeVres(bool asserted);
         void clockVDP() override;
         void clockM68K() override;
+        void updateM68KInterruptLevel();
         void clockZ80() override;
         void sampleAudio();
         bool z80BusGranted() const;
@@ -116,6 +119,8 @@ namespace R2MEGA::Core
         bool z80ResetAsserted_ = true;
         std::uint16_t z80Bank_ = 0;
         unsigned externalInterruptLevel_ = 0;
+        std::uint64_t sampleHIntAfter_ = 0;
+        std::uint64_t sampleVIntAfter_ = 0;
         std::uint64_t nextM68KBusDelay_ = 0;
         unsigned m68kBusWait_ = 0;
         std::uint16_t m68kProgramBusWord_ = 0;

@@ -84,6 +84,8 @@ namespace R2MEGA::Core
         z80ResetAsserted_ = true;
         z80Bank_ = 0;
         externalInterruptLevel_ = 0;
+        sampleHIntAfter_ = 0;
+        sampleVIntAfter_ = 0;
         cpu_.setInterruptLevel(0);
         driveCartridgeVres(false);
     }
@@ -138,24 +140,33 @@ namespace R2MEGA::Core
         if (level > 7)
             throw std::invalid_argument("Nível de interrupção do 68000 fora de 0..7");
         externalInterruptLevel_ = level;
-        cpu_.setInterruptLevel(std::max(level, vdp_.interruptLevel()));
+        updateM68KInterruptLevel();
     }
     void Board::clockVDP()
     {
         vdp_.clock();
-        cpu_.setInterruptLevel(std::max(externalInterruptLevel_, vdp_.interruptLevel()));
+    }
+
+    void Board::updateM68KInterruptLevel()
+    {
+        const auto instructions = cpu_.state().instructions;
+        const auto vdpLevel = vdp_.interruptLevel(instructions >= sampleHIntAfter_, instructions >= sampleVIntAfter_);
+        cpu_.setInterruptLevel(std::max(externalInterruptLevel_, vdpLevel));
     }
 
     bool Board::tryAcknowledgeInterrupt(unsigned level, M68KInterruptResponse &response)
     {
-        if ((level == 6 || level == 4) && vdp_.interruptLevel() == level)
-            vdp_.acknowledgeInterrupt(level);
-        cpu_.setInterruptLevel(std::max(externalInterruptLevel_, vdp_.interruptLevel()));
+        const auto vdpLevel = vdp_.interruptLevel();
+        // O VDP reconhece o pedido de maior prioridade quando recebe INTAK.
+        if ((level == 6 || level == 4) && vdpLevel >= level)
+            vdp_.acknowledgeInterrupt(vdpLevel);
+        updateM68KInterruptLevel();
         return M68KBus::tryAcknowledgeInterrupt(level, response);
     }
     void Board::clockM68K()
     {
         ym2612_.clock();
+        updateM68KInterruptLevel();
         if (!vdp_.dmaBlocksM68K())
             cpu_.clock();
         else if (scheduler_.masterCycles() >= nextM68KBusDelay_)
@@ -316,7 +327,12 @@ namespace R2MEGA::Core
 
     bool Board::tryReadWord(std::uint32_t address, std::uint16_t &value)
     {
-        return m68kBusReady() && M68KBus::tryReadWord(address, value);
+        if (!m68kBusReady())
+            return false;
+        address = decodeVdpAddress(address);
+        if (address == 0xc00000 || address == 0xc00002)
+            return vdp_.tryReadData(value);
+        return M68KBus::tryReadWord(address, value);
     }
 
     void Board::writeByte(std::uint32_t address, std::uint8_t value)
@@ -466,6 +482,16 @@ namespace R2MEGA::Core
         address = decodeVdpAddress(address);
         if (address == 0xc00000 || address == 0xc00002)
             return vdp_.tryWriteData(value);
+        if (address == 0xc00004 || address == 0xc00006)
+        {
+            const auto enabledLevel = vdp_.writeControl(value);
+            // A instrução que escreve e a instrução seguinte terminam antes da amostragem.
+            if (enabledLevel == 4)
+                sampleHIntAfter_ = cpu_.state().instructions + 2;
+            else if (enabledLevel == 6)
+                sampleVIntAfter_ = cpu_.state().instructions + 2;
+            return true;
+        }
         writeWord(address, value);
         return true;
     }
