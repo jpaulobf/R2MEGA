@@ -9,7 +9,7 @@ namespace R2MEGA::Core
     {
         constexpr std::uint32_t stateMagic = 0x444d3252; // R2MD
         // Incremente a versão ao alterar os campos ou a ordem da serialização.
-        constexpr std::uint32_t stateVersion = 1;
+        constexpr std::uint32_t stateVersion = 5;
     }
 
     std::vector<std::uint8_t> Board::saveState()
@@ -23,7 +23,10 @@ namespace R2MEGA::Core
         auto romHash = Common::fnv1a64(cartridge_.rom());
         auto romSize = static_cast<std::uint64_t>(cartridge_.rom().size());
         ar(magic, version, romHash, romSize);
-        archiveState(ar);
+        archiveState(ar, version);
+        ar(sampleHIntAfter_, sampleVIntAfter_);
+        bool japaneseConsole = consoleRegion() == ConsoleRegion::Japan;
+        ar(japaneseConsole);
         auto checksum = Common::fnv1a64(data);
         ar(checksum);
         return data;
@@ -45,18 +48,26 @@ namespace R2MEGA::Core
         std::uint32_t magic = 0, version = 0;
         std::uint64_t romHash = 0, romSize = 0;
         ar(magic, version, romHash, romSize);
-        if (magic != stateMagic || version != stateVersion ||
+        if (magic != stateMagic || version == 0 || version > stateVersion ||
             romSize != cartridge_.rom().size() || romHash != Common::fnv1a64(cartridge_.rom()))
             throw std::runtime_error("Save state is incompatible with this ROM or emulator version.");
 
         auto next = std::make_unique<Board>();
         next->insertCartridge(cartridge_);
-        next->archiveState(ar);
+        next->archiveState(ar, version);
+        if (version >= 2)
+            ar(next->sampleHIntAfter_, next->sampleVIntAfter_);
+        if (version >= 5)
+        {
+            bool japaneseConsole = false;
+            ar(japaneseConsole);
+            next->setConsoleRegion(japaneseConsole ? ConsoleRegion::Japan : ConsoleRegion::Usa);
+        }
         ar.finish();
         return next;
     }
 
-    void Board::archiveState(StateArchive &ar)
+    void Board::archiveState(StateArchive &ar, unsigned version)
     {
         cpu_.archiveState(ar);
         auto z80 = z80_.snapshot();
@@ -64,7 +75,7 @@ namespace R2MEGA::Core
         if (ar.reading())
             z80_.restore(z80);
 
-        cartridge_.archiveState(ar);
+        cartridge_.archiveState(ar, version);
         workRam_.archiveState(ar);
         audioRam_.archiveState(ar);
         vdp_.archiveState(ar);
@@ -99,19 +110,20 @@ namespace R2MEGA::Core
         ar(buttons_);
     }
 
-    void Cartridge::archiveState(StateArchive &ar)
+    void Cartridge::archiveState(StateArchive &ar, unsigned version)
     {
         // Os estados antigos de cartuchos Realtec usavam o modo linear (primeiro byte zero).
         ar(mapperRegisters_, acclaimEepromSelected_, saveRamEnabled_, saveRamWriteProtected_);
-        if (ar.reading() && acclaimEepromSelected_ && !acclaimEeprom_)
+        const bool hasEepromState = eeprom_ && version >= eepromStateVersion_;
+        if (ar.reading() && acclaimEepromSelected_ && (!hasEepromState || segaEeprom_))
             throw std::runtime_error("Invalid cartridge save state.");
         if (ar.reading() && realtecMapper_ &&
             (mapperRegisters_[realtecMode] > realtecGame || mapperRegisters_[realtecBankMask] > 3 ||
              mapperRegisters_[realtecBankSelect] > 3))
             throw std::runtime_error("Invalid Realtec mapper save state.");
         saveRam_.archiveState(ar);
-        if (acclaimEeprom_)
-            acclaimEeprom_->archiveState(ar);
+        if (hasEepromState)
+            eeprom_->archiveState(ar);
     }
 
     void CartridgeSRAM::archiveState(StateArchive &ar)
@@ -123,7 +135,7 @@ namespace R2MEGA::Core
     {
         ar(bytes_, pendingPage_, writeBase_, writeOffset_, pageDirty_, clock_, masterData_, pullDataLow_,
            phase_, afterAck_, address_, bits_, input_);
-        if (ar.reading() && (address_ >= bytes_.size() || writeOffset_ >= pendingPage_.size() || bits_ > 8 ||
+        if (ar.reading() && (address_ >= bytes_.size() || writeOffset_ >= writeBufferSize() || bits_ > 8 ||
                              phase_ > Phase::ReadAck || afterAck_ > Phase::ReadAck))
             throw std::runtime_error("Invalid EEPROM save state.");
     }
