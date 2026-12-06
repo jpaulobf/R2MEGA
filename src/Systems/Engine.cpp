@@ -21,7 +21,12 @@ namespace R2MEGA::Systems
 {
     namespace
     {
-        void reportLoadedCartridge(const Core::Cartridge &cartridge)
+        const char *consoleRegionName(Core::ConsoleRegion region)
+        {
+            return region == Core::ConsoleRegion::Japan ? "Japan (NTSC-J)" : "USA (NTSC-U)";
+        }
+
+        void reportLoadedCartridge(const Core::Cartridge &cartridge, Core::ConsoleRegion region)
         {
             const auto singleLine = [](std::string value)
             {
@@ -30,7 +35,7 @@ namespace R2MEGA::Systems
                 return value;
             };
             std::ostringstream report;
-            report << "System: Mega Drive / Genesis (NTSC)\n"
+            report << "System: Mega Drive / Genesis - " << consoleRegionName(region) << '\n'
                    << "File: " << singleLine(cartridge.path().u8string()) << '\n';
             if (cartridge.romName() != cartridge.path().filename().u8string())
                 report << "ZIP entry: " << singleLine(cartridge.romName()) << '\n';
@@ -65,6 +70,7 @@ namespace R2MEGA::Systems
         try
         {
             std::unique_ptr<Core::Board> board;
+            auto consoleRegion = Core::ConsoleRegion::Usa;
             Common::AudioSettings audioSettings;
             Common::RenderLayers renderLayers;
             Input input;
@@ -152,6 +158,20 @@ namespace R2MEGA::Systems
                 input.setGameSupportsSixButtons(false);
                 resetSession();
             };
+            emulationCallbacks.consoleRegion = [&consoleRegion]()
+            { return consoleRegion; };
+            emulationCallbacks.setConsoleRegion = [&](Core::ConsoleRegion region)
+            {
+                if (region == consoleRegion)
+                    return;
+                consoleRegion = region;
+                std::cout << "System: Mega Drive / Genesis - " << consoleRegionName(region) << '\n';
+                if (board)
+                {
+                    board->setConsoleRegion(region);
+                    emulationCallbacks.reset();
+                }
+            };
             const auto reportStateError = [](const char *action, const std::exception &error)
             {
                 std::cerr << "R2MEGA: " << action << ": " << error.what() << '\n';
@@ -182,6 +202,7 @@ namespace R2MEGA::Systems
                     next->setRenderLayers(renderLayers);
                     next->beginTransparencyCapture();
                     board = std::move(next);
+                    consoleRegion = board->consoleRegion();
                     const bool wasManuallyPaused = manuallyPaused;
                     resetSession();
                     manuallyPaused = wasManuallyPaused;
@@ -217,7 +238,8 @@ namespace R2MEGA::Systems
                 const auto header = cartridge.header();
                 const bool supportsSixButtons = header && header->ioSupport.find('6') != std::string::npos;
                 auto next = std::make_unique<Core::Board>();
-                reportLoadedCartridge(cartridge);
+                reportLoadedCartridge(cartridge, consoleRegion);
+                next->setConsoleRegion(consoleRegion);
                 next->insertCartridge(std::move(cartridge));
                 next->setAudioSettings(audioSettings);
                 next->setRenderLayers(renderLayers);
