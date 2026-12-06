@@ -40,7 +40,8 @@ namespace R2MEGA::Core
 
         const unsigned index = offset >> 1;
         if (index == 0)
-            return 0xa0; // Modelo internacional NTSC, versão 0, sem unidade de disco.
+            // Bit 7 distingue exportação do Japão. Ambos usam NTSC e não têm unidade de disco.
+            return (consoleRegion_ == ConsoleRegion::Japan ? 0x00 : 0x80) | 0x20;
         if (index >= 1 && index <= 3)
         {
             const std::uint8_t direction = registers_[index + 3];
