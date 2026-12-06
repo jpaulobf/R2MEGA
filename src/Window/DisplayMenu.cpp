@@ -1,4 +1,5 @@
 #include "Window/DisplayMenu.h"
+#include "Core/IO/ControllerPorts.h"
 #include <imgui.h>
 #include <cmath>
 #include <cstdio>
@@ -29,7 +30,10 @@ namespace R2MEGA::Window
     }
 
     DisplayMenuSelection drawDisplayMenu(SDL_Window *window, DisplaySettings &settings, FullscreenController &fullscreen,
-                                         float windowScale, const std::function<void(bool)> &setDitheringFilter,
+                                         float windowScale,
+                                         const std::function<Core::ConsoleRegion()> &consoleRegion,
+                                         const std::function<void(Core::ConsoleRegion)> &setConsoleRegion,
+                                         const std::function<void(bool)> &setDitheringFilter,
                                          const std::function<void(bool)> &setTransparencyFilter,
                                          const std::function<void(const Common::RenderLayers &)> &setRenderLayers)
     {
@@ -37,6 +41,17 @@ namespace R2MEGA::Window
         if (!ImGui::BeginMenu("Display"))
             return selection;
 
+        if (ImGui::BeginMenu("Console Region", consoleRegion && setConsoleRegion))
+        {
+            using Core::ConsoleRegion;
+            const auto region = consoleRegion();
+            if (ImGui::MenuItem("USA (NTSC-U)", nullptr, region == ConsoleRegion::Usa))
+                setConsoleRegion(ConsoleRegion::Usa);
+            if (ImGui::MenuItem("Japan (NTSC-J)", nullptr, region == ConsoleRegion::Japan))
+                setConsoleRegion(ConsoleRegion::Japan);
+            ImGui::EndMenu();
+        }
+        ImGui::Separator();
         ImGui::MenuItem("VSync", nullptr, &settings.vsyncEnabled);
         ImGui::Separator();
         ImGui::MenuItem("Integer Scaling", nullptr, &settings.integerScaling);
