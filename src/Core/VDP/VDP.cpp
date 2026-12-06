@@ -78,7 +78,8 @@ namespace R2MEGA::Core
             verticalInterruptPending_ = true;
             verticalInterruptFlag_ = true;
         }
-        if (line_ < visibleLines && cycleInLine_ == horizontalInterruptCycle)
+        // O contador de H-INT ainda avança na primeira linha do VBlank.
+        if (line_ <= visibleLines && cycleInLine_ == horizontalInterruptCycle)
         {
             if (horizontalInterruptCounter_ == 0)
             {
@@ -183,7 +184,10 @@ namespace R2MEGA::Core
         const unsigned firstRange = h40 ? 0xb7 : 0x94;
         const unsigned secondRange = h40 ? 0xe4 : 0xe9;
         const unsigned ticksPerLine = firstRange + 0x100 - secondRange;
-        const unsigned tick = cycleInLine_ * ticksPerLine / masterCyclesPerLine;
+        // Em H32, o início da borda direita (H=$8C) coincide com o início da linha interna.
+        constexpr unsigned h32RightBorder = 0x8c;
+        const unsigned phase = h40 ? 0 : h32RightBorder;
+        const unsigned tick = (cycleInLine_ * ticksPerLine / masterCyclesPerLine + phase) % ticksPerLine;
         const unsigned horizontal = tick < firstRange ? tick : secondRange + tick - firstRange;
         return std::uint16_t((vertical << 8) | horizontal);
     }
@@ -851,7 +855,7 @@ namespace R2MEGA::Core
         return paletteColor(registers_[7] & 0x3f);
     }
 
-    void VDP::writeControl(std::uint16_t value)
+    unsigned VDP::writeControl(std::uint16_t value)
     {
         if (!commandPending_)
         {
@@ -863,11 +867,18 @@ namespace R2MEGA::Core
                 // Os registradores $0B a $17 só aceitam escritas no modo 5.
                 const bool mode5 = (registers_[1] & 0x04) != 0;
                 if (index < (mode5 ? registers_.size() : 0x0b))
+                {
+                    const auto enabled = value & ~registers_[index];
                     registers_[index] = std::uint8_t(value);
+                    if (index == 0 && (enabled & 0x10) && horizontalInterruptPending_)
+                        return 4;
+                    if (index == 1 && (enabled & 0x20) && verticalInterruptPending_)
+                        return 6;
+                }
             }
             else
                 commandPending_ = true;
-            return;
+            return 0;
         }
         address_ = (address_ & 0x3fff) | std::uint16_t((value & 3) << 14);
         code_ = (code_ & 3) | std::uint8_t((value >> 2) & 0x3c);
@@ -880,6 +891,7 @@ namespace R2MEGA::Core
             else
                 startDma(mode == 3 ? DmaMode::Copy : DmaMode::Bus);
         }
+        return 0;
     }
 
     void VDP::writeData(std::uint16_t value)
@@ -1030,6 +1042,15 @@ namespace R2MEGA::Core
         --fifoCount_;
         if (fromDma && --dmaQueued_ == 0 && dmaRemaining_ == 0)
             finishDma();
+    }
+
+    bool VDP::tryReadData(std::uint16_t &value)
+    {
+        // A leitura da porta de dados espera as escritas pendentes da FIFO.
+        if (fifoCount_ != 0)
+            return false;
+        value = readData();
+        return true;
     }
 
     std::uint16_t VDP::readData()

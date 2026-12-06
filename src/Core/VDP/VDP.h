@@ -43,11 +43,11 @@ namespace R2MEGA::Core
         // Em $C00008, V ocupa o byte alto e H ocupa o byte baixo.
         std::uint16_t readHvCounter() const;
         // V-INT tem prioridade sobre H-INT; cada pedido permanece até o reconhecimento.
-        unsigned interruptLevel() const
+        unsigned interruptLevel(bool sampleHorizontal = true, bool sampleVertical = true) const
         {
-            if (verticalInterruptPending_ && (registers_[1] & 0x20))
+            if (sampleVertical && verticalInterruptPending_ && (registers_[1] & 0x20))
                 return 6;
-            return horizontalInterruptPending_ && (registers_[0] & 0x10) ? 4 : 0;
+            return sampleHorizontal && horizontalInterruptPending_ && (registers_[0] & 0x10) ? 4 : 0;
         }
         // A saída INT do Z80 vai do disparo vertical até o fim da primeira linha de VBlank.
         bool z80InterruptAsserted() const
@@ -56,7 +56,9 @@ namespace R2MEGA::Core
         }
         void acknowledgeInterrupt(unsigned level);
         std::uint16_t readData();
-        void writeControl(std::uint16_t value);
+        bool tryReadData(std::uint16_t &value);
+        // Retorna o nível de uma interrupção pendente habilitada por esta escrita.
+        unsigned writeControl(std::uint16_t value);
         void writeData(std::uint16_t value);
         bool tryWriteData(std::uint16_t value);
         void setDmaReader(std::function<std::uint16_t(std::uint32_t)> reader);
