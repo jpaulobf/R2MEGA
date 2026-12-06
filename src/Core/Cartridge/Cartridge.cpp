@@ -19,6 +19,11 @@ namespace R2MEGA::Core
         {
             return address >= 0x200000 && address < 0x300000;
         }
+
+        constexpr bool segaEepromWindow(std::uint32_t address)
+        {
+            return address >= 0x200000 && address <= Cartridge::windowEnd;
+        }
     }
 
     Cartridge Cartridge::load(const std::filesystem::path &path)
@@ -61,9 +66,14 @@ namespace R2MEGA::Core
         if (header && result.rom_.size() == 0x400000)
         {
             if (header->productCode.rfind("GM T-81406 ", 0) == 0)
-                result.acclaimEeprom_.emplace(EEPROM24Cxx::Model::C04);
+                result.eeprom_.emplace(EEPROM24Cxx::Model::C04);
             else if (header->productCode.rfind("GM T-81576 ", 0) == 0)
-                result.acclaimEeprom_.emplace(EEPROM24Cxx::Model::C65);
+                result.eeprom_.emplace(EEPROM24Cxx::Model::C65);
+            else if (header->productCode.rfind("GM T-81476 ", 0) == 0)
+            {
+                result.eeprom_.emplace(EEPROM24Cxx::Model::C65);
+                result.eepromStateVersion_ = 3;
+            }
         }
         if (header && result.rom_.size() == saveRamBase)
         {
@@ -76,6 +86,12 @@ namespace R2MEGA::Core
             // A placa do FIFA '97 tem SRAM de 8 KiB e o cabeçalho omite o campo RA.
             else if (header->productCode == "GM T-172156-01")
                 result.saveRam_ = CartridgeSRAM(0x2000, 0xff);
+            else if (header->productCode == "GM MK-1228 -00")
+            {
+                result.eeprom_.emplace(EEPROM24Cxx::Model::X24C01);
+                result.segaEeprom_ = true;
+                result.eepromStateVersion_ = 4;
+            }
         }
         if (header && result.saveRam_.size() == 0 && result.rom_[0x1b0] == 'R' && result.rom_[0x1b1] == 'A' &&
             result.rom_[0x1b2] == 0xf8 && result.rom_[0x1b3] == 0x20)
@@ -151,8 +167,8 @@ namespace R2MEGA::Core
     void Cartridge::resetMapper()
     {
         acclaimEepromSelected_ = false;
-        if (acclaimEeprom_)
-            acclaimEeprom_->resetBus();
+        if (eeprom_)
+            eeprom_->resetBus();
         saveRamEnabled_ = saveRamControl_ != SaveRamControl::EnableOnly && saveRamStart_ >= rom_.size();
         saveRamWriteProtected_ = false;
         for (unsigned slot = 0; slot < mapperRegisters_.size(); ++slot)
@@ -172,8 +188,9 @@ namespace R2MEGA::Core
 
     std::uint8_t Cartridge::readByte(std::uint32_t address, std::uint8_t openBus) const
     {
-        if (acclaimEepromSelected_ && acclaimEepromWindow(address))
-            return (address & 1) ? acclaimEeprom_->data() : openBus;
+        if ((segaEeprom_ && segaEepromWindow(address)) ||
+            (acclaimEepromSelected_ && acclaimEepromWindow(address)))
+            return (address & 1) ? eeprom_->data() : openBus;
         if (selectsSaveRam(address))
             return address & 1 ? saveRam_.read((address - saveRamStart_) / 2) : 0xff;
         auto offset = address & romMask_;
@@ -200,12 +217,19 @@ namespace R2MEGA::Core
 
     void Cartridge::writeByte(std::uint32_t address, std::uint8_t value)
     {
-        if (acclaimEeprom_ && acclaimEepromWindow(address))
+        if (segaEeprom_ && segaEepromWindow(address))
+        {
+            // A via baixa controla SDA em D0 e SCL em D1.
+            if (address & 1)
+                eeprom_->setLines(value & 2, value & 1);
+            return;
+        }
+        if (eeprom_ && !segaEeprom_ && acclaimEepromWindow(address))
         {
             if (address & 1)
-                acclaimEeprom_->setData(value & 1);
+                eeprom_->setData(value & 1);
             else
-                acclaimEeprom_->setClock(value & 1);
+                eeprom_->setClock(value & 1);
             return;
         }
         if (!saveRamWriteProtected_ && (address & 1) && selectsSaveRam(address))
@@ -215,7 +239,7 @@ namespace R2MEGA::Core
     void Cartridge::writeWord(std::uint32_t address, std::uint16_t value)
     {
         // Na placa Acclaim de 32 Mbit, a escrita com ambas as vias seleciona a fonte das leituras.
-        if (acclaimEeprom_ && acclaimEepromWindow(address))
+        if (eeprom_ && !segaEeprom_ && acclaimEepromWindow(address))
         {
             acclaimEepromSelected_ = (value & 1) == 0;
             return;

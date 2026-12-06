@@ -53,7 +53,7 @@ namespace R2MEGA::Core
 
     private:
         friend class Board;
-        void archiveState(StateArchive &ar);
+        void archiveState(StateArchive &ar, unsigned version);
 
         static constexpr std::uint32_t saveRamBase = 0x200000;
         bool selectsSaveRam(std::uint32_t address) const;
@@ -77,7 +77,9 @@ namespace R2MEGA::Core
             realtecGame
         };
         std::array<std::uint8_t, 8> mapperRegisters_{};
-        std::optional<EEPROM24Cxx> acclaimEeprom_;
+        std::optional<EEPROM24Cxx> eeprom_;
+        unsigned eepromStateVersion_ = 1;
+        bool segaEeprom_ = false;
         bool acclaimEepromSelected_ = false;
         CartridgeSRAM saveRam_;
         std::uint32_t saveRamStart_ = saveRamBase;
