@@ -2,6 +2,17 @@
 
 Todas as mudanças notáveis do R2MEGA são documentadas aqui.
 
+## v0.4.7 — Seletor de região
+
+- Adicionado o seletor de região do console em `Display > Console Region`, com as opções `USA (NTSC-U)` e `Japan (NTSC-J)`.
+
+## v0.4.5 — Compatibilidade
+
+- Corrigida a tela preta na inicialização de **Fatal Rewind (USA, Europe)** e da **Rev 1**. Após habilitar uma interrupção pendente do VDP, o 68000 executa mais uma instrução antes de atendê-la. O VDP reconhece o pedido de maior prioridade.
+- Corrigida a linha que piscava no topo da tela em **Ferrari Grand Prix Challenge (USA)**. O contador de interrupções horizontais do VDP agora avança também na primeira linha do VBlank.
+- Corrigida a faixa que piscava na quinta linha da imagem em **Formula One (USA)**. O contador horizontal em H32 agora está alinhado com o início da área visível.
+- Corrigidas as listras azuis e pretas na inicialização de **Frank Thomas Big Hurt Baseball (USA, Europe)** com a emulação da EEPROM 24C65 do cartucho Acclaim.
+
 ## v0.4.4 — Transparência e compatibilidade
 
 - `Display > Enable Transparency` mistura as cores dos elementos translúcidos com as do fundo nas áreas que usam um padrão xadrez para simular transparência.
