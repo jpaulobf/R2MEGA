@@ -45,6 +45,26 @@ namespace
 
     using EmulationCallbacks = R2MEGA::Window::Window::EmulationCallbacks;
 
+    void testConsoleRegionMenu()
+    {
+        using R2MEGA::Core::ConsoleRegion;
+        using R2MEGA::Window::Window;
+        auto region = ConsoleRegion::Usa;
+        EmulationCallbacks emulation;
+        emulation.consoleRegion = [&]
+        { return region; };
+        emulation.setConsoleRegion = [&](ConsoleRegion selected)
+        { region = selected; };
+        Window window({}, {}, {}, {}, {}, std::move(emulation));
+        window.open();
+        activateMenu(window, "Console Region", "Display");
+        auto *submenu = ImGui::FindWindowByName("###Menu_01");
+        require(submenu && submenu->Active, "Console Region submenu did not open");
+        ImGui::ActivateItemByID(ImHashStr("Japan (NTSC-J)", 0, submenu->ID));
+        window.render();
+        require(region == ConsoleRegion::Japan, "Console Region menu did not select Japan");
+    }
+
     void testDisplayFilterMenu(const char *item, std::function<void(bool)> EmulationCallbacks::*callback)
     {
         using R2MEGA::Window::Window;
@@ -1067,6 +1087,7 @@ int main()
         testPauseShortcut();
         testAbout();
         testAudioMenu();
+        testConsoleRegionMenu();
         testDisplayFilterMenu("Smooth Dithering", &EmulationCallbacks::setDitheringFilter);
         testDisplayFilterMenu("Enable Transparency", &EmulationCallbacks::setTransparencyFilter);
         testRenderLayerMenu();

@@ -21,6 +21,70 @@ static void requireAt(bool value, int line)
 }
 #define require(value) requireAt((value), __LINE__)
 
+static void testPendingVdpInterrupts(const std::filesystem::path &directory)
+{
+    std::vector<std::uint8_t> rom(0x100);
+    const auto putWord = [&](unsigned address, std::uint16_t value)
+    {
+        rom[address] = static_cast<std::uint8_t>(value >> 8);
+        rom[address + 1] = static_cast<std::uint8_t>(value);
+    };
+    putWord(0, 0x00ff);
+    putWord(2, 0xff00);
+    putWord(6, 0x20);
+    putWord(0x20, 0x46fc); // MOVE #$2000,SR
+    putWord(0x22, 0x2000);
+    putWord(0x24, 0x4a38); // TST.B ($FFFE00).W
+    putWord(0x26, 0xfe00);
+    putWord(0x28, 0x67fa); // BEQ $24
+    putWord(0x2a, 0x33fc); // MOVE.W #$8010,($C00004).L
+    putWord(0x2c, 0x8010);
+    putWord(0x2e, 0x00c0);
+    putWord(0x30, 0x0004);
+    putWord(0x32, 0x33fc); // MOVE.W #$8120,($C00004).L
+    putWord(0x34, 0x8120);
+    putWord(0x36, 0x00c0);
+    putWord(0x38, 0x0004);
+    putWord(0x3a, 0x60fe); // BRA $3A
+    putWord(0x40, 0x5280); // H-INT: ADDQ.L #1,D0
+    putWord(0x42, 0x4e73);
+    putWord(0x50, 0x7201); // V-INT: MOVEQ #1,D1
+    putWord(0x52, 0x4e73);
+    putWord(28 * 4 + 2, 0x40);
+    putWord(30 * 4 + 2, 0x50);
+
+    const auto path = directory / "board-pending-vdp-interrupts.bin";
+    {
+        std::ofstream file(path, std::ios::binary);
+        file.write(reinterpret_cast<const char *>(rom.data()), rom.size());
+        require(bool(file));
+    }
+    auto board = std::make_unique<Board>();
+    board->insertCartridge(Cartridge::load(path));
+    const auto vblank = VDP::visibleLines * VDP::masterCyclesPerLine;
+    while (board->masterCycles() <= vblank + VDP::verticalInterruptCycle)
+        board->clock();
+    board->writeByte(0xfffe00, 1);
+
+    const auto deadline = vblank + 3000;
+    while (board->masterCycles() < deadline && board->m68k().state().pc != 0x32)
+        board->clock();
+    require(board->m68k().state().pc == 0x32 && board->vdp().interruptLevel() == 4);
+    auto restored = board->restoredState(board->saveState());
+
+    for (auto *machine : {board.get(), restored.get()})
+    {
+        while (machine->masterCycles() < deadline && machine->m68k().state().pc != 0x40)
+            machine->clock();
+        require(machine->m68k().state().pc == 0x40 && machine->readWord(0xfffefe) == 0x3a);
+        require(machine->vdp().registerValue(1) == 0x20 && machine->vdp().interruptLevel() == 4);
+        while (machine->masterCycles() < deadline)
+            machine->clock();
+        require(machine->m68k().state().data[0] == 2 && machine->m68k().state().data[1] == 0);
+        require(machine->vdp().interruptLevel() == 0);
+    }
+}
+
 static void testVdpPortMirrors()
 {
     auto board = std::make_unique<Board>();
@@ -97,7 +161,9 @@ static void testSaveState(const std::filesystem::path &directory, const std::fil
         require(bool(file));
     }
     auto board = std::make_unique<Board>();
+    board->setConsoleRegion(ConsoleRegion::Japan);
     board->insertCartridge(Cartridge::load(path));
+    require(board->readByte(0xa10001) == 0x20 && board->readWord(0xa10000) == 0x0020);
     constexpr std::uint8_t z80Program[]{0x21, 0x00, 0x01, 0x34, 0x18, 0xfd}; // LD HL,$100; INC (HL); JR $3
     for (unsigned i = 0; i < sizeof(z80Program); ++i)
         board->writeMemory(static_cast<std::uint16_t>(i), z80Program[i]);
@@ -144,6 +210,7 @@ static void testSaveState(const std::filesystem::path &directory, const std::fil
     board->takeAudio(originalAudio);
     const auto saved = board->saveState();
     auto restored = board->restoredState(saved);
+    require(restored->consoleRegion() == ConsoleRegion::Japan && restored->readByte(0xa10001) == 0x20);
     require(restored->saveState() == saved);
     require(restored->vdp().filteredPixels() == board->vdp().filteredPixels());
     for (unsigned cycle = 0; cycle < 25000; ++cycle)
@@ -196,6 +263,7 @@ int main(int argc, char **argv)
 
     testSaveState(directory, path);
     testVdpPortMirrors();
+    testPendingVdpInterrupts(directory);
     testRealtecMapper(directory);
 
     auto boardStorage = std::make_unique<Board>();
@@ -227,12 +295,12 @@ int main(int argc, char **argv)
     require(board.readByte(0xc00004) == 0x02 && board.readByte(0xc00005) == 0);
     {
         auto counterBoard = std::make_unique<Board>();
-        require(counterBoard->readWord(0xc00008) == 0);
+        require(counterBoard->readWord(0xc00008) == 0x008c);
         for (unsigned i = 0; i < 20; ++i)
             counterBoard->clock();
-        require(counterBoard->readWord(0xc00008) == 1 &&
+        require(counterBoard->readWord(0xc00008) == 0x008d &&
                 counterBoard->readByte(0xc00008) == 0 &&
-                counterBoard->readByte(0xc00009) == 1);
+                counterBoard->readByte(0xc00009) == 0x8d);
         counterBoard->writeWord(0xc00004, 0x8104);
         counterBoard->writeWord(0xc00004, 0x8f02);
         counterBoard->writeWord(0xc00004, 0x4000);
@@ -536,6 +604,21 @@ int main(int argc, char **argv)
     require(!dmaBoard.vdp().dmaActive());
     require(dmaBoard.vdp().vramByte(0) == 0x12 && dmaBoard.vdp().vramByte(1) == 0x34);
     require(dmaBoard.vdp().vramByte(2) == 0x56 && dmaBoard.vdp().vramByte(3) == 0x78);
+    dmaBoard.writeWord(0xc00004, 0x4004); // Escrita na VRAM $0004.
+    dmaBoard.writeWord(0xc00006, 0x0000);
+    require(dmaBoard.tryWriteWord(0xc00000, 0xabcd));
+    dmaBoard.writeWord(0xc00004, 0x0004); // Leitura da mesma palavra com a escrita ainda na fila.
+    dmaBoard.writeWord(0xc00006, 0x0000);
+    std::uint16_t vramRead = 0;
+    require(!dmaBoard.tryReadWord(0xc80002, vramRead)); // Espelho da porta de dados.
+    require(vramRead == 0 && dmaBoard.vdp().dataAddress() == 4);
+    bool vramReadReady = false;
+    for (unsigned i = 0; i < VDP::masterCyclesPerLine && !vramReadReady; ++i)
+    {
+        dmaBoard.clock();
+        vramReadReady = dmaBoard.tryReadWord(0xc80002, vramRead);
+    }
+    require(vramReadReady && vramRead == 0xabcd && dmaBoard.vdp().dataAddress() == 6);
     dmaBoard.writeWord(0xc00004, 0x4000); // Limpa o padrão zero antes do teste de fundo.
     dmaBoard.writeWord(0xc00004, 0x0000);
     dmaBoard.writeWord(0xc00000, 0);
@@ -771,27 +854,108 @@ int main(int argc, char **argv)
         require(send(0xa3) && receive(false) == 0x42);
         stop();
 
-        insertAcclaim("GM T-81576 -00", "board-college-slam-eeprom.bin");
-        require(board.readWord(0x200000) == 0x1234);
-        board.writeWord(0x200000, 0);
-        require(board.readWord(0x200000) == 1 && board.readByte(0x300000) == 0x78);
+        for (const auto *product : {"GM T-81576 -00", "GM T-81476 -00"})
+        {
+            insertAcclaim(product, "board-acclaim-c65.bin");
+            require(board.readWord(0x200000) == 0x1234);
+            board.writeWord(0x200000, 0);
+            require(board.readWord(0x200000) == 1 && board.readByte(0x300000) == 0x78);
+            start();
+            require(send(0xa0) && send(0x12) && send(0xf7));
+            require(send(0x19) && send(0x38) && send(0x57)); // A cache atravessa o limite de oito bytes.
+            stop();
+            board.reset();
+            require(board.readWord(0x200000) == 0x1234);
+            board.writeWord(0x200000, 0);
+            start();
+            require(send(0xa0) && send(0x12) && send(0xf7));
+            start();
+            require(send(0xa1));
+            const auto snapshot = board.saveState();
+            auto restored = board.restoredState(snapshot);
+            require(restored->saveState() == snapshot);
+            require(receive(true) == 0x19 && receive(true) == 0x38 && receive(false) == 0x57);
+            stop();
+            start();
+            require(send(0xa0) && send(0x02) && send(0xf7));
+            start();
+            require(send(0xa1) && receive(false) == 0xff);
+            stop();
+        }
+    }
+
+    {
+        std::vector<unsigned char> rom(0x200000);
+        const std::string_view console = "SEGA GENESIS", product = "GM MK-1228 -00";
+        std::copy(console.begin(), console.end(), rom.begin() + 0x100);
+        std::copy(product.begin(), product.end(), rom.begin() + 0x180);
+        const auto path = directory / "board-sega-eeprom.bin";
+        std::ofstream file(path, std::ios::binary);
+        file.write(reinterpret_cast<const char *>(rom.data()), rom.size());
+        file.close();
+        require(bool(file));
+        board.insertCartridge(Cartridge::load(path));
+
+        const auto start = [&]
+        {
+            board.writeByte(0x200001, 3);
+            board.writeByte(0x200001, 2);
+            board.writeByte(0x200001, 0);
+        };
+        const auto send = [&](std::uint8_t value)
+        {
+            for (unsigned bit = 0x80; bit; bit >>= 1)
+            {
+                const std::uint16_t sda = (value & bit) != 0;
+                board.writeWord(0x200000, sda);
+                board.writeWord(0x200000, sda | 2);
+                board.writeWord(0x200000, sda);
+            }
+            board.writeByte(0x200001, 1);
+            board.writeByte(0x200001, 3);
+            require(board.readWord(0x3ffffe) == 0); // ACK também no espelho.
+            board.writeByte(0x200001, 1);
+        };
+        const auto stop = [&]
+        {
+            board.writeByte(0x200001, 0);
+            board.writeByte(0x200001, 2);
+            board.writeByte(0x200001, 3);
+        };
+        const auto receive = [&](bool acknowledge)
+        {
+            std::uint8_t value = 0;
+            for (unsigned bit = 0; bit < 8; ++bit)
+            {
+                board.writeByte(0x200001, 3);
+                value = std::uint8_t((value << 1) | board.readByte(0x200001));
+                board.writeByte(0x200001, 1);
+            }
+            const std::uint8_t sda = !acknowledge;
+            board.writeByte(0x200001, sda);
+            board.writeByte(0x200001, sda | 2);
+            board.writeByte(0x200001, sda);
+            return value;
+        };
+
+        require(board.readWord(0x200000) == 1);
+        board.writeByte(0x200000, 0); // A via alta não aciona o chip.
+        require(board.readByte(0x200001) == 1);
         start();
-        require(send(0xa0) && send(0x12) && send(0xf7));
-        require(send(0x19) && send(0x38) && send(0x57)); // A cache atravessa o limite de oito bytes.
+        send(0xfe); // Endereço $7F no próprio byte de controle, com R/W = 0.
+        send(0x42);
+        send(0x73); // A escrita volta ao início da página de quatro bytes ($7C).
         stop();
         board.reset();
-        require(board.readWord(0x200000) == 0x1234);
-        board.writeWord(0x200000, 0);
         start();
-        require(send(0xa0) && send(0x12) && send(0xf7));
-        start();
-        require(send(0xa1));
-        require(receive(true) == 0x19 && receive(true) == 0x38 && receive(false) == 0x57);
+        send(0xf9); // Leitura direta de $7C.
+        require(receive(false) == 0x73);
         stop();
         start();
-        require(send(0xa0) && send(0x02) && send(0xf7));
-        start();
-        require(send(0xa1) && receive(false) == 0xff);
+        send(0xff);
+        const auto snapshot = board.saveState();
+        require(board.restoredState(snapshot)->saveState() == snapshot);
+        require(receive(true) == 0x42 && receive(false) == 0xff); // Leitura sequencial de $7F para $00.
         stop();
     }
 

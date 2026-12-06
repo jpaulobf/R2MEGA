@@ -100,37 +100,62 @@ int main()
     horizontal.writeControl(0x8010);
     require(horizontal.interruptLevel() == 4);
     horizontal.acknowledgeInterrupt(4);
+
+    horizontal.writeControl(0x8a00); // Um pedido por linha, enquanto o contador está ativo.
+    while (horizontal.line() != VDP::visibleLines)
+        horizontal.clock();
+    horizontal.acknowledgeInterrupt(4);
+    while (horizontal.cycleInLine() < VDP::horizontalInterruptCycle)
+        horizontal.clock();
+    require(horizontal.interruptLevel() == 0);
+    horizontal.clock();
+    require(horizontal.interruptLevel() == 4); // A primeira linha do VBlank ainda gera H-INT.
+    horizontal.acknowledgeInterrupt(4);
+    while (horizontal.line() == VDP::visibleLines)
+        horizontal.clock();
+    while (horizontal.cycleInLine() <= VDP::horizontalInterruptCycle)
+        horizontal.clock();
+    require(horizontal.interruptLevel() == 0);
     horizontal.reset();
     require(horizontal.interruptLevel() == 0);
 
     auto counter = std::make_unique<VDP>();
     counter->reset();
-    require(counter->readHvCounter() == 0x0000);
+    require(counter->readHvCounter() == 0x008c);
     for (unsigned i = 0; i < 20; ++i)
         counter->clock();
-    require(counter->readHvCounter() == 0x0001);
-    while (counter->cycleInLine() != 2959)
+    require(counter->readHvCounter() == 0x008d);
+    while (counter->cycleInLine() != 159)
         counter->clock();
     require(counter->readHvCounter() == 0x0093);
     counter->clock();
     require(counter->readHvCounter() == 0x00e9); // H32 salta a faixa de sincronismo.
-    while (counter->cycleInLine() != 3419)
+    while (counter->cycleInLine() != 619)
         counter->clock();
     require(counter->readHvCounter() == 0x00ff);
     counter->clock();
-    require(counter->readHvCounter() == 0x0100);
+    require(counter->readHvCounter() == 0x0000);
+    constexpr auto activeH32Start = VDP::masterCyclesPerLine - VDP::h32Width * VDP::masterCyclesPerDot;
+    while (counter->cycleInLine() != activeH32Start)
+        counter->clock();
+    require(counter->readHvCounter() == 0x000c); // Primeiro pixel ativo após a borda esquerda.
+    while (counter->cycleInLine() != VDP::masterCyclesPerLine - 1)
+        counter->clock();
+    require(counter->readHvCounter() == 0x008b);
+    counter->clock();
+    require(counter->readHvCounter() == 0x018c);
     while (counter->line() != 234)
         counter->clock();
-    require(counter->readHvCounter() == 0xea00);
+    require(counter->readHvCounter() == 0xea8c);
     while (counter->line() != 235)
         counter->clock();
-    require(counter->readHvCounter() == 0xe500); // V recua durante o VBlank NTSC.
+    require(counter->readHvCounter() == 0xe58c); // V recua durante o VBlank NTSC.
     while (counter->line() != 261)
         counter->clock();
-    require(counter->readHvCounter() == 0xff00);
+    require(counter->readHvCounter() == 0xff8c);
     while (counter->frame() == 0)
         counter->clock();
-    require(counter->readHvCounter() == 0x0000);
+    require(counter->readHvCounter() == 0x008c);
 
     auto wideCounter = std::make_unique<VDP>();
     wideCounter->reset();
