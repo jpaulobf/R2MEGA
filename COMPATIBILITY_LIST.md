@@ -16,7 +16,7 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 
 **Triagem inicial** indica que a ROM chegou pelo menos à primeira fase ou ao primeiro trecho jogável, com áudio e vídeo funcionais e sem travamentos durante o trecho testado. Falhas observadas aparecem nos comentários.
 
-Triagem inicial concluída de A a E.
+Triagem inicial concluída de A a G.
 
 | Nome do jogo | Região | Nota | Comentários |
 | --- | :---: | :---: | --- |
@@ -207,6 +207,73 @@ Triagem inicial concluída de A a E.
 | Ex-Mutants | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Exo Squad | USA | ⭐⭐⭐⭐⭐ | Triagem inicial após a correção da tela preta na inicialização. |
 | Exodus - Journey to the Promised Land (Unl) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| F1 - World Championship Edition (Proto 1) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| F1 - World Championship Edition (Proto 2) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| F1 Circus MD (Proto) (1991-12-28) (Sega Channel) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| F-15 Strike Eagle II (Sample) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| F-15 Strike Eagle II | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| F-22 Interceptor - Advanced Tactical Fighter (F-205) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| F-22 Interceptor - Advanced Tactical Fighter (F-202) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| F-22 Interceptor (1991-09-17) (Sega Channel) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| F-117 Night Storm | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Faery Tale Adventure, The | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Family Feud | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Fantasia | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Fantastic Dizzy (En,Fr,De,Es,It) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Fatal Fury | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Fatal Fury 2 | USA, Korea | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Fatal Labyrinth | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Fatal Rewind (Rev 1) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial após a correção da tela preta na inicialização. |
+| Fatal Rewind | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial após a correção da tela preta na inicialização. |
+| Ferrari Grand Prix Challenge | USA | ⭐⭐⭐⭐⭐ | Triagem inicial após a correção da linha que piscava no topo da tela. |
+| FFMD_095b | — | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Fido Dido (Proto) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| FIFA International Soccer (En,Fr,De,Es) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| FIFA Soccer 95 (En,Fr,De,Es) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| FIFA Soccer 96 (En,Fr,De,Es,It,Sv) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| FIFA Soccer 97 (En,Fr,De,Es,It,Sv) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Fighting Masters | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Fire Shark | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Flashback - The Quest for Identity (En,Fr) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Flicky | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Flintstones, The (Proto) (Ocean) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Flintstones, The (Taito) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Formula One | USA | ⭐⭐⭐⭐⭐ | Triagem inicial após a correção da faixa que piscava na quinta linha da imagem. |
+| Frank Thomas Big Hurt Baseball | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial após a correção das listras azuis e pretas na inicialização com a emulação da EEPROM 24C65. |
+| Frogger (Rev 1) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Frogger | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Fun Car Rally (Proto) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Funny World & Balloon Boy (Unl) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| FZ Senki Axis ~ Final Zone | Japan, USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Gadget Twins | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Gaiares | Japan, USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Gain Ground | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Galaxy Force II (Steam Version) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Game Genie (Program) | USA, Europe | ⭐⭐⭐⭐⭐ | Inicialização do programa verificada. |
+| Game Genie (Rev A) (Program) | USA, Europe | ⭐⭐⭐⭐⭐ | Inicialização do programa verificada. |
+| Garfield - Caught in the Act | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial após a correção da corrupção gráfica. |
+| Gargoyles | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Gauntlet IV | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Gemfire | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| General Chaos | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Generations Lost | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Genghis Khan II - Clan of the Gray Wolf | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Ghostbusters | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Gods | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Golden Axe | World | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Golden Axe 3 | NTSC-J | ⭐⭐⭐⭐⭐ | Triagem inicial com o console em NTSC-J. |
+| Golden Axe II | World | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Golden Axe II_1991_Sega_h_Golden_Axe_2_Enhanced_Colors | — | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Golden Axe III Nude_Sarah_Vane_Hack | NTSC-J | ⭐⭐⭐⭐⭐ | Triagem inicial com o console em NTSC-J. |
+| Granada (Rev A) | Japan, USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Granada | Japan, USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Great Circus Mystery Starring Mickey & Minnie, The | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Great Waldo Search, The | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Greatest Heavyweights | USA | ⭐⭐⭐⭐⭐ | Triagem inicial após a correção da tela preta com a emulação da EEPROM X24C01. |
+| Greendog - The Beached Surfer Dude! | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Grind Stormer | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Growl | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Gunstar Heroes | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Sonic The Hedgehog | USA | ⭐⭐⭐⭐⭐ | SFI - rodado até o início do mundo 2 |
 | Sonic The Hedgehog 2 (Rev A) (Virtual Console) | USA, Europe | ⭐⭐⭐⭐⭐ | Testado até o mundo 2, sem falhas observadas. |
 | Street Fighter II - Special Champion Edition | USA | ⭐⭐⭐⭐⭐ | Teste manual. Rodou bem no trecho testado. |
