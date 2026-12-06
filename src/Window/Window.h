@@ -14,6 +14,11 @@ namespace R2MEGA::Systems
     enum class ControllerMode;
 }
 
+namespace R2MEGA::Core
+{
+    enum class ConsoleRegion : std::uint8_t;
+}
+
 namespace R2MEGA::Window
 {
     // Gerencia a janela, seus eventos e a apresentação da interface.
@@ -77,6 +82,8 @@ namespace R2MEGA::Window
             std::function<bool()> hasRom;
             std::function<void()> reset;
             std::function<void()> unload;
+            std::function<Core::ConsoleRegion()> consoleRegion;
+            std::function<void(Core::ConsoleRegion)> setConsoleRegion;
             std::function<Common::AudioSettings()> audioSettings;
             std::function<void(const Common::AudioSettings &)> setAudioSettings;
             std::function<void(bool)> setDitheringFilter;

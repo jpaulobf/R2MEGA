@@ -451,7 +451,9 @@ namespace R2MEGA::Window
                 ImGui::EndMenu();
             }
             const auto displaySelection = drawDisplayMenu(s.window, s.displaySettings, s.fullscreen,
-                                                          s.displayedWindowScale, s.emulationCallbacks.setDitheringFilter,
+                                                          s.displayedWindowScale, s.emulationCallbacks.consoleRegion,
+                                                          s.emulationCallbacks.setConsoleRegion,
+                                                          s.emulationCallbacks.setDitheringFilter,
                                                           s.emulationCallbacks.setTransparencyFilter,
                                                           s.emulationCallbacks.setRenderLayers);
             if (displaySelection.windowScale)
