@@ -14,13 +14,15 @@ namespace R2MEGA::Core
         enum class Model
         {
             C04,
-            C65
+            C65,
+            X24C01
         };
 
         explicit EEPROM24Cxx(Model model);
         void resetBus();
         void setClock(bool high);
         void setData(bool high);
+        void setLines(bool clock, bool data);
         bool data() const { return masterData_ && !pullDataLow_; }
 
     private:
@@ -44,6 +46,7 @@ namespace R2MEGA::Core
         void clockFalling();
         void driveReadBit();
         void bufferWrite();
+        unsigned writeBufferSize() const;
 
         Model model_;
         std::vector<std::uint8_t> bytes_;

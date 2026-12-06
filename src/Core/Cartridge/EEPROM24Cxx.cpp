@@ -3,7 +3,15 @@
 namespace R2MEGA::Core
 {
     EEPROM24Cxx::EEPROM24Cxx(Model model)
-        : model_(model), bytes_(model == Model::C65 ? 8192 : 512, 0xff) {}
+        : model_(model), bytes_(model == Model::X24C01 ? 128 : model == Model::C65 ? 8192
+                                                                                   : 512,
+                                0xff) {}
+
+    unsigned EEPROM24Cxx::writeBufferSize() const
+    {
+        return model_ == Model::X24C01 ? 4 : model_ == Model::C65 ? 64
+                                                                  : 16;
+    }
 
     void EEPROM24Cxx::resetBus()
     {
@@ -22,7 +30,7 @@ namespace R2MEGA::Core
 
         if (high && pageDirty_)
         {
-            const unsigned writeSize = model_ == Model::C65 ? 64 : 16;
+            const auto writeSize = writeBufferSize();
             for (unsigned i = 0; i < writeSize; ++i)
                 bytes_[(writeBase_ + i) % bytes_.size()] = pendingPage_[i];
         }
@@ -40,6 +48,17 @@ namespace R2MEGA::Core
             clockRising();
         else
             clockFalling();
+    }
+
+    void EEPROM24Cxx::setLines(bool clock, bool data)
+    {
+        // Uma escrita da placa Sega altera SCL e SDA juntas.
+        // Com uma borda de SCL, SDA muda durante a fase baixa.
+        if (!clock)
+            setClock(false);
+        setData(data);
+        if (clock)
+            setClock(true);
     }
 
     void EEPROM24Cxx::clockRising()
@@ -68,7 +87,13 @@ namespace R2MEGA::Core
 
     void EEPROM24Cxx::receiveByte()
     {
-        if (phase_ == Phase::Control)
+        if (phase_ == Phase::Control && model_ == Model::X24C01)
+        {
+            // O primeiro byte contém o endereço de sete bits e o bit R/W.
+            address_ = input_ >> 1;
+            afterAck_ = (input_ & 1) ? Phase::Read : Phase::Write;
+        }
+        else if (phase_ == Phase::Control)
         {
             const bool longAddress = model_ == Model::C65;
             if ((input_ & (longAddress ? 0xfe : 0xf0)) != 0xa0)
@@ -102,11 +127,11 @@ namespace R2MEGA::Core
 
     void EEPROM24Cxx::bufferWrite()
     {
-        const unsigned writeSize = model_ == Model::C65 ? 64 : 16;
+        const auto writeSize = writeBufferSize();
         if (!pageDirty_)
         {
             // O 24C65 associa até oito páginas consecutivas de oito bytes à cache.
-            const unsigned pageSize = model_ == Model::C65 ? 8 : 16;
+            const unsigned pageSize = model_ == Model::C65 ? 8 : writeSize;
             writeOffset_ = address_ % pageSize;
             writeBase_ = address_ - writeOffset_;
             for (unsigned i = 0; i < writeSize; ++i)
