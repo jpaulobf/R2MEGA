@@ -45,6 +45,31 @@ namespace
 
     using EmulationCallbacks = R2MEGA::Window::Window::EmulationCallbacks;
 
+    void testRewindMenu()
+    {
+        using R2MEGA::Common::RewindLevel;
+        R2MEGA::Window::Window window({}, {}, []
+                                      { return false; });
+        window.open();
+        const auto initial = window.rewindSettings();
+        require(!initial.enabled && initial.level == RewindLevel::Normal, "Rewind must default to off and Normal");
+
+        auto *menu = openMenu(window, "Hacks");
+        ImGui::ActivateItemByID(menu->GetID("Rewind Level"));
+        window.render();
+        auto *levels = ImGui::FindWindowByName("###Menu_01");
+        require(!levels || !levels->Active, "Rewind Level must be disabled until Rewind is enabled");
+        ImGui::ActivateItemByID(menu->GetID("Enable Rewind"));
+        window.render();
+        require(window.rewindSettings().enabled, "Enable Rewind must toggle the setting");
+        activateMenu(window, "Rewind Level", "Hacks");
+        levels = ImGui::FindWindowByName("###Menu_01");
+        require(levels && levels->Active, "Rewind Level must open when Rewind is enabled");
+        ImGui::ActivateItemByID(levels->GetID("Precise"));
+        window.render();
+        require(window.rewindSettings().level == RewindLevel::Precise, "Rewind Level must apply the selected interval");
+    }
+
     void testConsoleRegionMenu()
     {
         using R2MEGA::Core::ConsoleRegion;
@@ -1087,6 +1112,7 @@ int main()
         testPauseShortcut();
         testAbout();
         testAudioMenu();
+        testRewindMenu();
         testConsoleRegionMenu();
         testDisplayFilterMenu("Smooth Dithering", &EmulationCallbacks::setDitheringFilter);
         testDisplayFilterMenu("Enable Transparency", &EmulationCallbacks::setTransparencyFilter);
