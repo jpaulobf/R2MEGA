@@ -48,6 +48,7 @@ namespace R2MEGA::Window
         KeyboardDialog keyboardDialog;
         bool focused = false, minimized = false;
         bool fastForwardEnabled = true;
+        Common::RewindSettings rewindSettings;
         bool vsyncActive = false;
         std::uint64_t refreshPeriod = 0;
         explicit Impl(OpenHandler handler, VideoProvider video,
@@ -364,6 +365,11 @@ namespace R2MEGA::Window
         return impl_->fastForwardEnabled;
     }
 
+    Common::RewindSettings Window::rewindSettings() const
+    {
+        return impl_->rewindSettings;
+    }
+
     bool Window::synchronizeVSync(bool fastForward)
     {
         auto &s = *impl_;
@@ -519,7 +525,21 @@ namespace R2MEGA::Window
             }
             if (ImGui::BeginMenu("Hacks"))
             {
+                auto &rewind = s.rewindSettings;
                 ImGui::MenuItem("Enable Fast-Forward", "Tab / R2 (hold)", &s.fastForwardEnabled);
+                ImGui::MenuItem("Enable Rewind", "Caps Lock / L2 (hold)", &rewind.enabled);
+                if (ImGui::BeginMenu("Rewind Level", rewind.enabled))
+                {
+                    using Common::RewindLevel;
+                    constexpr std::pair<const char *, RewindLevel> levels[] = {
+                        {"Light", RewindLevel::Light},
+                        {"Normal", RewindLevel::Normal},
+                        {"Precise", RewindLevel::Precise}};
+                    for (const auto &level : levels)
+                        if (ImGui::MenuItem(level.first, nullptr, rewind.level == level.second))
+                            rewind.level = level.second;
+                    ImGui::EndMenu();
+                }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("About"))

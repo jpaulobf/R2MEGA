@@ -1,5 +1,6 @@
 #pragma once
 #include "Common/AudioSettings.h"
+#include "Common/RewindSettings.h"
 #include "Common/RenderLayers.h"
 #include <memory>
 #include <filesystem>
@@ -113,6 +114,7 @@ namespace R2MEGA::Window
         // Bloqueia a entrada de jogo enquanto a janela ou um diálogo captura o teclado.
         bool acceptsInput() const;
         bool fastForwardEnabled() const;
+        Common::RewindSettings rewindSettings() const;
         // Aplica a preferência do menu, suspensa durante o avanço rápido, e retorna o VSync efetivo.
         bool synchronizeVSync(bool fastForward);
         // Intervalo nominal entre atualizações do monitor, em nanossegundos.
