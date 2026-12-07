@@ -685,7 +685,7 @@ namespace R2MEGA::Core
 
     const VDP::Pixels &VDP::transparencyPixels(bool smoothDithering) const
     {
-        if (!transparency_ || frame_ < transparency_->firstCompleteFrame || interlaceMode2())
+        if (!transparency_ || interlaceMode2())
             return smoothDithering ? filteredPixels() : pixels_;
 
         auto &frame = *transparency_;
@@ -693,6 +693,8 @@ namespace R2MEGA::Core
         const std::array<std::uint64_t, 5> position{frame_, line_, cycleInLine_, visible, smoothDithering};
         if (frame.outputPosition == position)
             return frame.output;
+        if (frame_ < frame.firstCompleteFrame)
+            return smoothDithering ? filteredPixels() : pixels_;
 
         frame.detect(0, visible);
         frame.detect(1, visible);

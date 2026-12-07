@@ -86,6 +86,7 @@ namespace R2MEGA::Core
     private:
         friend class Board;
         void archiveState(StateArchive &ar);
+        void archiveRewindTransparency(StateArchive &ar, bool enabled, bool smoothDithering);
 
         static constexpr unsigned horizontalScrollWidth = 1024;
         static constexpr unsigned verticalScrollRange = 2048;
