@@ -35,6 +35,7 @@ namespace R2MEGA::Systems
         void setGameSupportsSixButtons(bool supported) { gameSupportsSixButtons_ = supported; }
         bool usesSixButtons(unsigned player) const;
         bool fastForwardPressed() const { return tabHeld_ || gamepadFastForwardPressed_; }
+        bool rewindPressed() const { return capsLockHeld_ || gamepadRewindPressed_; }
         std::size_t gamepadCount() const { return gamepads_.size(); }
 
     private:
@@ -59,6 +60,8 @@ namespace R2MEGA::Systems
         bool gameSupportsSixButtons_ = false;
         bool initialized_ = false;
         bool tabHeld_ = false;
+        bool capsLockHeld_ = false;
         bool gamepadFastForwardPressed_ = false;
+        bool gamepadRewindPressed_ = false;
     };
 }

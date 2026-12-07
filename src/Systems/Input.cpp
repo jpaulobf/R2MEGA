@@ -41,7 +41,9 @@ namespace R2MEGA::Systems
     {
         pressedKeys_.clear();
         tabHeld_ = false;
+        capsLockHeld_ = false;
         gamepadFastForwardPressed_ = false;
+        gamepadRewindPressed_ = false;
     }
 
     void Input::setKeyboardMapping(const KeyboardMapping &mapping)
@@ -139,12 +141,16 @@ namespace R2MEGA::Systems
             pressedKeys_.erase(event.key.key);
             if (event.key.key == SDLK_TAB)
                 tabHeld_ = false;
+            if (event.key.key == SDLK_CAPSLOCK)
+                capsLockHeld_ = false;
         }
         else if (event.type == SDL_EVENT_KEY_DOWN && enabled && !event.key.repeat &&
                  !(event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_GUI)))
         {
             if (event.key.key == SDLK_TAB)
                 tabHeld_ = true;
+            if (event.key.key == SDLK_CAPSLOCK)
+                capsLockHeld_ = true;
             if (keyMap_.count(event.key.key))
                 pressedKeys_.insert(event.key.key);
         }
@@ -167,6 +173,7 @@ namespace R2MEGA::Systems
                 result[binding.player] |= binding.button;
         }
         gamepadFastForwardPressed_ = false;
+        gamepadRewindPressed_ = false;
         constexpr int deadZone = 16000;
         for (const auto &entry : gamepads_)
         {
@@ -175,6 +182,8 @@ namespace R2MEGA::Systems
                 continue;
             gamepadFastForwardPressed_ = gamepadFastForwardPressed_ ||
                                          SDL_GetGamepadAxis(device.handle.get(), SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > deadZone;
+            gamepadRewindPressed_ = gamepadRewindPressed_ ||
+                                    SDL_GetGamepadAxis(device.handle.get(), SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > deadZone;
 
             const int player = playerForSlot(device.slot);
             if (player < 0)
