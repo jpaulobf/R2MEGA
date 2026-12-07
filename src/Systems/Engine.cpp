@@ -3,6 +3,7 @@
 #include "Systems/FrameCounter.h"
 #include "Systems/FramePacer.h"
 #include "Systems/Input.h"
+#include "Systems/RewindBuffer.h"
 #include "Systems/SaveStateStore.h"
 #include "Window/Window.h"
 #include "Core/Cartridge/Cartridge.h"
@@ -74,6 +75,8 @@ namespace R2MEGA::Systems
             Common::AudioSettings audioSettings;
             Common::RenderLayers renderLayers;
             Input input;
+            RewindBuffer rewind;
+            bool rewinding = false;
             bool running = false;
             bool manuallyPaused = false;
             bool paused = false;
@@ -95,6 +98,8 @@ namespace R2MEGA::Systems
                 manuallyPaused = false;
                 paused = false;
                 resetTiming = true;
+                rewind.clear();
+                rewinding = false;
                 input.clear();
                 frameCounter.reset(Clock::now());
             };
@@ -289,6 +294,7 @@ namespace R2MEGA::Systems
             FramePacer pacer(Core::Scheduler::MasterClock, cyclesPerFrame);
             bool wasFastForward = false;
             unsigned fastFrames = 0;
+            Common::RewindSettings rewindSettings;
             while (window.processEvents())
             {
                 const bool nextPaused = running && (manuallyPaused || window.isMenuOpen());
@@ -302,15 +308,36 @@ namespace R2MEGA::Systems
                     paused = nextPaused;
                     resetTiming = true;
                 }
+                const auto nextRewindSettings = window.rewindSettings();
+                if (nextRewindSettings.enabled != rewindSettings.enabled || nextRewindSettings.level != rewindSettings.level)
+                {
+                    rewindSettings = nextRewindSettings;
+                    if (rewindSettings.enabled)
+                        rewind.configure(Core::Scheduler::MasterClock, cyclesPerFrame, rewindSettings.level);
+                    else
+                        rewind.clear();
+                }
                 const auto buttons = input.update(window.acceptsInput());
-                if (board)
+                const bool emulating = running && !paused;
+                const bool nextRewinding = emulating && rewindSettings.enabled && input.rewindPressed();
+                if (nextRewinding != rewinding)
+                {
+                    rewinding = nextRewinding;
+                    if (rewinding)
+                        rewind.beginRewind();
+                    else
+                        rewind.endRewind();
+                    frameCounter.reset(Clock::now());
+                    resetTiming = true;
+                }
+                if (board && !rewinding)
                     for (unsigned player = 0; player < buttons.size(); ++player)
                     {
                         board->setSixButtonController(player, input.usesSixButtons(player));
                         board->setControllerButtons(player, buttons[player]);
                     }
-                const bool emulating = running && !paused;
-                const bool fastForward = emulating && window.fastForwardEnabled() && input.fastForwardPressed();
+                const bool fastForward = emulating && !rewinding && window.fastForwardEnabled() &&
+                                         input.fastForwardPressed();
                 const bool vsync = window.synchronizeVSync(fastForward);
                 const auto now = SDL_GetTicksNS();
                 if (resetTiming || fastForward != wasFastForward)
@@ -329,8 +356,20 @@ namespace R2MEGA::Systems
                                          (fastForward || pacer.takeFrame(now, frame == 0 ? displayLead : 0));
                      ++frame)
                 {
-                    // Nos quadros sem apresentação, o VDP ainda avalia sprites e avança o raster.
-                    board->setVideoOutputEnabled(!fastForward || fastFrames + 1 == fastFramesPerPresent);
+                    if (rewinding)
+                    {
+                        if (rewind.step(*board))
+                        {
+                            lastBusAccess = {};
+                            firstCpuException = {};
+                            rememberCpuException();
+                        }
+                        continue;
+                    }
+                    if (rewindSettings.enabled)
+                        rewind.capture(*board, transparencyFilter, ditheringFilter);
+                    // Com rewind, os quadros pulados na apresentação também fornecem pixels ao histórico.
+                    board->setVideoOutputEnabled(rewindSettings.enabled || !fastForward || fastFrames + 1 == fastFramesPerPresent);
                     const auto previousFrame = board->vdp().frame();
                     for (unsigned cycle = 0; cycle < cyclesPerFrame; ++cycle)
                     {
