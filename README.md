@@ -37,6 +37,10 @@ You can find the packages on the [R2MEGA releases page](https://github.com/jpaul
   to the emulator's home screen.
 - To speed up the game, turn on **Hacks > Enable Fast-Forward** and hold **Tab**
   or the gamepad's **R2** (right trigger).
+- To go back in time, turn on **Hacks > Enable Rewind** and hold **Caps Lock**
+  or **L2** (left trigger).
+  **Hacks > Rewind Level** captures a state every 6 frames in Light, 3 in
+  Normal (the default), or 2 in Precise.
 
 ## Controls
 
