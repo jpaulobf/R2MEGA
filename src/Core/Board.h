@@ -45,6 +45,9 @@ namespace R2MEGA::Core
         std::vector<std::uint8_t> saveState();
         // Prepara outra placa com a mesma ROM sem alterar a execução atual.
         std::unique_ptr<Board> restoredState(const std::vector<std::uint8_t> &data) const;
+        // Estados temporários produzidos e consumidos pela mesma placa e pelo mesmo cartucho.
+        void captureRewindState(std::vector<std::uint8_t> &data, bool transparency, bool dithering);
+        void restoreRewindState(const std::vector<std::uint8_t> &data);
 
         const Moto68000 &m68k() const { return cpu_; }
         const VDP &vdp() const { return vdp_; }

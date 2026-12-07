@@ -67,6 +67,25 @@ namespace R2MEGA::Core
         return next;
     }
 
+    void Board::captureRewindState(std::vector<std::uint8_t> &data, bool transparency, bool dithering)
+    {
+        data.clear();
+        StateArchive ar(data);
+        archiveState(ar, stateVersion);
+        ar(sampleHIntAfter_, sampleVIntAfter_);
+        vdp_.archiveRewindTransparency(ar, transparency, dithering);
+    }
+
+    void Board::restoreRewindState(const std::vector<std::uint8_t> &data)
+    {
+        StateArchive ar(data, data.size());
+        archiveState(ar, stateVersion);
+        ar(sampleHIntAfter_, sampleVIntAfter_);
+        vdp_.archiveRewindTransparency(ar, false, false);
+        ar.finish();
+        audioSamples_.clear();
+    }
+
     void Board::archiveState(StateArchive &ar, unsigned version)
     {
         cpu_.archiveState(ar);
@@ -179,5 +198,26 @@ namespace R2MEGA::Core
         if (ar.reading() && (line_ >= linesPerFrame || cycleInLine_ >= masterCyclesPerLine ||
                              fifoHead_ >= fifo_.size() || fifoCount_ > fifo_.size() || dmaMode_ > DmaMode::Copy))
             throw std::runtime_error("Invalid VDP save state.");
+        if (ar.reading())
+            dithering_->outputPosition = {};
+    }
+
+    void VDP::archiveRewindTransparency(StateArchive &ar, bool enabled, bool smoothDithering)
+    {
+        bool hasOutput = enabled && transparency_ && &transparencyPixels(smoothDithering) == &transparency_->output;
+        ar(hasOutput);
+        if (ar.reading() && transparency_)
+        {
+            // O próximo quadro completo volta a fornecer as amostras usadas pelo filtro.
+            transparency_->firstCompleteFrame = frame_ + ((line_ == 0 && cycleInLine_ == 0) ? 1 : 2);
+            transparency_->outputPosition = {};
+        }
+        if (!hasOutput)
+            return;
+
+        ar(smoothDithering);
+        ar(transparency_->output);
+        if (ar.reading())
+            transparency_->outputPosition = {frame_, line_, cycleInLine_, visibleWidth(), smoothDithering};
     }
 }
