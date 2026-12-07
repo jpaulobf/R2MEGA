@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(R2MEGA VERSION 0.4.7 LANGUAGES C CXX)
+project(R2MEGA VERSION 0.4.8 LANGUAGES C CXX)
 
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -70,13 +70,14 @@ if(R2MEGA_BUILD_GUI)
     target_include_directories(R2MEGA_imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
     target_link_libraries(R2MEGA_imgui PUBLIC SDL3::SDL3-static)
     add_library(R2MEGA_application STATIC
-        src/Systems/Audio.cpp src/Systems/Engine.cpp src/Systems/Input.cpp src/Systems/SaveStateStore.cpp
+        src/Systems/Audio.cpp src/Systems/Engine.cpp src/Systems/Input.cpp
+        src/Systems/RewindBuffer.cpp src/Systems/SaveStateStore.cpp
         src/Window/Window.cpp src/Window/DisplayMenu.cpp src/Window/FullscreenController.cpp
         src/Window/FileManager.cpp
         src/Window/KeyboardConfig.cpp src/Window/KeyboardDialog.cpp)
     target_compile_features(R2MEGA_application PUBLIC cxx_std_17)
-    target_include_directories(R2MEGA_application PUBLIC src)
-    target_link_libraries(R2MEGA_application PUBLIC R2MEGA_imgui PRIVATE R2MEGA_core)
+    target_include_directories(R2MEGA_application PUBLIC src PRIVATE ${zlib_SOURCE_DIR} ${zlib_BINARY_DIR})
+    target_link_libraries(R2MEGA_application PUBLIC R2MEGA_imgui PRIVATE R2MEGA_core zlibstatic)
     target_compile_definitions(R2MEGA_application PRIVATE R2_APP_VERSION="${PROJECT_VERSION}")
     if(MSVC)
         target_compile_options(R2MEGA_application PRIVATE /W4 /utf-8)
@@ -238,6 +239,9 @@ if(BUILD_TESTING AND R2MEGA_BUILD_GUI)
     target_link_libraries(input_tests PRIVATE R2MEGA_application R2MEGA_imgui)
     add_test(NAME input_tests COMMAND input_tests)
     set_tests_properties(input_tests PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy")
+    add_executable(rewind_tests tests/RewindTests.cpp)
+    target_link_libraries(rewind_tests PRIVATE R2MEGA_application)
+    add_test(NAME rewind_tests COMMAND rewind_tests ${CMAKE_CURRENT_BINARY_DIR}/rewind-test-fixtures)
     add_executable(window_smoke_tests tests/WindowSmokeTests.cpp)
     target_link_libraries(window_smoke_tests PRIVATE R2MEGA_application R2MEGA_imgui)
     add_test(NAME window_smoke_tests COMMAND window_smoke_tests)
