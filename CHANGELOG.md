@@ -2,6 +2,11 @@
 
 Todas as mudanças notáveis do R2MEGA são documentadas aqui.
 
+## v0.4.8 — Rewind
+
+- Ative `Hacks > Enable Rewind` para voltar até cerca de 10 segundos de jogo. Mantenha `Caps Lock` no teclado ou `L2` no controle pressionado para retroceder e solte para retomar a partida daquele ponto.
+- Em `Hacks > Rewind Level`, escolha com que frequência o emulador registra o estado da partida: `Light` a cada 6 quadros, `Normal` (padrão) a cada 3 ou `Precise` a cada 2.
+
 ## v0.4.7 — Seletor de região
 
 - Adicionado o seletor de região do console em `Display > Console Region`, com as opções `USA (NTSC-U)` e `Japan (NTSC-J)`.
