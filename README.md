@@ -10,19 +10,28 @@
 the console's games on your computer. Play solo or with a friend, use a
 keyboard or gamepad, and adjust the picture and sound to your liking.
 
-## What's improved
+## Features
 
-- **More games work.** *Beyond Oasis* now starts up, *Blades of Vengeance*
-  gets past the title screen, and split-screen display in *Bonanza Bros.* is fixed.
-- **More ways to adjust the picture.** The window resizes to fit the game. Keep
-  pixels sharp as you scale up, smooth the image, or add scanlines for a CRT look.
-- **Stereo sound with volume controls.** Adjust the overall volume or
-  turn individual audio channels up, down, or off.
+- **Save states.** Save and resume at any point with three slots per game.
+- **Rewind and fast-forward.** Go back up to about ten seconds with three
+  rewind precision levels, or speed through slow sections. Both work with
+  keyboard and gamepad shortcuts.
+- **Display modes and filters.** Play in a resizable window or in fullscreen.
+  Keep pixels sharp with integer scaling and PixelArt, soften the enlarged
+  image with bilinear filtering, or add adjustable CRT-style scanlines.
+  Smooth Dithering blends checkerboard patterns used to simulate extra
+  colors, while Enable Transparency blends translucent effects into the background.
+- **Sprite and layer controls.** Remove the console's per-line sprite limits
+  to reduce flicker, or toggle sprites and each background layer individually.
+- **Two-player controls.** Play with keyboards or gamepads, with support for
+  three- and six-button controllers and remappable keyboard controls.
+- **Stereo audio.** Adjust or mute the master volume and individual
+  SN76489 PSG and YM2612 channels, including the DAC.
+- **ROM and region options.** Open ROMs directly or from ZIP archives,
+  reopen recent games, and switch between USA and Japan NTSC modes.
 
-R2MEGA is still in development. In version 0.3.5, all games and variants
-added under A and B reached the first level or the first playable section in testing.
-See the notes for each game in the [compatibility list](COMPATIBILITY_LIST.md)
-and follow changes by version in the [changelog](CHANGELOG.md).
+R2MEGA is still in development. See the [compatibility list](COMPATIBILITY_LIST.md)
+for game-by-game test results and the [changelog](CHANGELOG.md) for changes by version.
 
 ## How to play
 
@@ -35,6 +44,9 @@ You can find the packages on the [R2MEGA releases page](https://github.com/jpaul
 - **File > Recent Files** lets you reopen up to ten recently loaded games.
   Press **F12** to restart the current game or use **File > Unload** to return
   to the emulator's home screen.
+- Choose a slot under **File > Save State Slot**. Use **File > Save State**
+  (**F5**) to save your progress and **File > Load State** (**F6**) to resume
+  from that slot.
 - To speed up the game, turn on **Hacks > Enable Fast-Forward** and hold **Tab**
   or the gamepad's **R2** (right trigger).
 - To go back in time, turn on **Hacks > Enable Rewind** and hold **Caps Lock**
@@ -72,9 +84,14 @@ original keys in the dialog.
 
 - **Window size.** Choose **1X** to **5X** in the **Display** menu or use
   **Ctrl+1** through **Ctrl+5**.
+- **Fullscreen.** Use **Ctrl+F** or **Alt+Enter** to toggle fullscreen with
+  the game's aspect ratio, or choose **Display > Fullscreen Stretched** to
+  fill the screen. Press **Esc** to exit either mode.
 - **Sharpness.** **Display > Integer Scaling** is on by default and keeps
-  all pixels evenly sized when you scale up. **Bilinear Filter**
-  smooths the enlarged image.
+  all pixels evenly sized when you scale up. Select **PixelArt** for sharp
+  edges or **Bilinear Filter** for a smoother image.
+- **Dithering and transparency.** Toggle **Display > Smooth Dithering**
+  and **Display > Enable Transparency** independently.
 - **CRT look.** Turn on **Display > Scanlines** and adjust their strength
   under **Scanline Levels**.
 - **VSync.** **Display > VSync** is on by default and helps prevent screen
