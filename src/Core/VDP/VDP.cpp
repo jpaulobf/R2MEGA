@@ -302,6 +302,7 @@ namespace R2MEGA::Core
         unsigned link = 0;
         unsigned lineSprites = 0;
         unsigned remainingDots = visibleWidth();
+        const bool drawUnlimited = spriteUnlimited_ && videoOutputEnabled_;
         // A ordem da lista define qual sprite conserva o pixel em uma sobreposição.
         for (unsigned visited = 0; visited < maxSprites; ++visited)
         {
@@ -317,15 +318,19 @@ namespace R2MEGA::Core
 
             if (localY < tilesHigh * tileHeight)
             {
-                if (lineSprites == maxLineSprites || remainingDots == 0)
+                const bool withinHardwareBudget = lineSprites < maxLineSprites && remainingDots != 0;
+                if (!withinHardwareBudget)
                 {
                     spriteOverflow_ = true;
-                    break;
+                    if (!drawUnlimited)
+                        break;
                 }
                 ++lineSprites;
                 const unsigned spriteWidth = tilesWide * 8;
-                const unsigned drawnDots = std::min(spriteWidth, remainingDots);
-                remainingDots -= drawnDots;
+                // Só os pixels que cabem no hardware podem sinalizar colisão à ROM.
+                const unsigned hardwareDots = withinHardwareBudget ? std::min(spriteWidth, remainingDots) : 0;
+                remainingDots -= hardwareDots;
+                const unsigned drawnDots = drawUnlimited ? spriteWidth : hardwareDots;
 
                 // X igual a zero oculta os sprites seguintes desta linha.
                 if (positionX == 0)
@@ -346,7 +351,8 @@ namespace R2MEGA::Core
                     auto &pixel = spriteLine_[unsigned(x)];
                     if (pixel.color)
                     {
-                        spriteCollision_ = true;
+                        if (localX < hardwareDots)
+                            spriteCollision_ = true;
                         continue;
                     }
                     pixel = {std::uint8_t(((attribute >> 9) & 0x30) | color), (attribute & 0x8000) != 0};

@@ -32,6 +32,7 @@ namespace R2MEGA::Core
         void setVideoOutputEnabled(bool enabled) { videoOutputEnabled_ = enabled; }
         // Máscara de apresentação aplicada na composição, após a avaliação dos sprites.
         void setRenderLayers(const Common::RenderLayers &layers) { renderLayers_ = layers; }
+        void setSpriteUnlimited(bool enabled) { spriteUnlimited_ = enabled; }
 
         std::uint32_t cycleInLine() const { return cycleInLine_; }
         std::uint32_t dot() const { return cycleInLine_ / ((registers_[12] & 1) ? h40MasterCyclesPerDot : masterCyclesPerDot); }
@@ -91,6 +92,7 @@ namespace R2MEGA::Core
         static constexpr unsigned horizontalScrollWidth = 1024;
         static constexpr unsigned verticalScrollRange = 2048;
         Common::RenderLayers renderLayers_;
+        bool spriteUnlimited_ = true;
 
         struct PlanePixel
         {
