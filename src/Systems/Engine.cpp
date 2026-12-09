@@ -74,6 +74,7 @@ namespace R2MEGA::Systems
             auto consoleRegion = Core::ConsoleRegion::Usa;
             Common::AudioSettings audioSettings;
             Common::RenderLayers renderLayers;
+            bool unlimitedSpritesEnabled = true;
             Input input;
             RewindBuffer rewind;
             bool rewinding = false;
@@ -205,6 +206,7 @@ namespace R2MEGA::Systems
                     auto next = SaveStateStore::forApplication().load(*board, slot);
                     next->setAudioSettings(audioSettings);
                     next->setRenderLayers(renderLayers);
+                    next->setSpriteUnlimited(unlimitedSpritesEnabled);
                     next->beginTransparencyCapture();
                     board = std::move(next);
                     consoleRegion = board->consoleRegion();
@@ -236,6 +238,12 @@ namespace R2MEGA::Systems
                 if (board)
                     board->setRenderLayers(renderLayers);
             };
+            emulationCallbacks.setSpriteUnlimited = [&](bool enabled)
+            {
+                unlimitedSpritesEnabled = enabled;
+                if (board)
+                    board->setSpriteUnlimited(enabled);
+            };
             const auto openRom = [&](const std::filesystem::path &path)
             {
                 auto cartridge = Core::Cartridge::load(path);
@@ -248,6 +256,7 @@ namespace R2MEGA::Systems
                 next->insertCartridge(std::move(cartridge));
                 next->setAudioSettings(audioSettings);
                 next->setRenderLayers(renderLayers);
+                next->setSpriteUnlimited(unlimitedSpritesEnabled);
                 next->beginTransparencyCapture();
                 board = std::move(next);
                 input.setGameSupportsSixButtons(supportsSixButtons);
