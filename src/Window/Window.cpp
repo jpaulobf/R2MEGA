@@ -48,6 +48,7 @@ namespace R2MEGA::Window
         KeyboardDialog keyboardDialog;
         bool focused = false, minimized = false;
         bool fastForwardEnabled = true;
+        bool unlimitedSpritesEnabled = true;
         Common::RewindSettings rewindSettings;
         bool vsyncActive = false;
         std::uint64_t refreshPeriod = 0;
@@ -540,6 +541,10 @@ namespace R2MEGA::Window
                             rewind.level = level.second;
                     ImGui::EndMenu();
                 }
+                ImGui::Separator();
+                if (ImGui::MenuItem("Enable Unlimited Sprites", nullptr, &s.unlimitedSpritesEnabled) && s.emulationCallbacks.setSpriteUnlimited)
+                    s.emulationCallbacks.setSpriteUnlimited(s.unlimitedSpritesEnabled);
+                // ImGui::Separator();
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("About"))

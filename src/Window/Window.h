@@ -92,6 +92,7 @@ namespace R2MEGA::Window
             std::function<void(const Common::RenderLayers &)> setRenderLayers;
             std::function<void(unsigned)> saveState;
             std::function<void(unsigned)> loadState;
+            std::function<void(bool)> setSpriteUnlimited;
         };
 
         explicit Window(OpenHandler openHandler = {}, VideoProvider videoProvider = {}, RunningProvider runningProvider = {},
