@@ -2,10 +2,12 @@
 
 Todas as mudanças notáveis do R2MEGA são documentadas aqui.
 
-## v0.4.8 — Rewind
+## v0.4.9 — Rewind e sprites ilimitados
 
 - Ative `Hacks > Enable Rewind` para voltar até cerca de 10 segundos de jogo. Mantenha `Caps Lock` no teclado ou `L2` no controle pressionado para retroceder e solte para retomar a partida daquele ponto.
 - Em `Hacks > Rewind Level`, escolha com que frequência o emulador registra o estado da partida: `Light` a cada 6 quadros, `Normal` (padrão) a cada 3 ou `Precise` a cada 2.
+- `Hacks > Enable Unlimited Sprites` vem ativado por padrão e remove os limites de sprites e de pixels de sprite por linha na imagem para reduzir o flicker. Desative a opção para restaurar o visual original em jogos que usam o limite de propósito, como na tela de título de **Sonic the Hedgehog**.
+- Corrigida a trava na inicialização de **Lotus II (USA, Europe)** ao aceitar a escrita no registrador de modo de memória (`$A11000`).
 
 ## v0.4.7 — Seletor de região
 
