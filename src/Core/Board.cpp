@@ -24,6 +24,12 @@ namespace R2MEGA::Core
             return address >= 0xb80000 && address <= 0xb9ffff;
         }
 
+        constexpr bool memoryModeRegister(std::uint32_t address)
+        {
+            // O modo de memória controla o refresh de cartuchos de desenvolvimento com DRAM.
+            return (address & ~1u) == 0xa11000;
+        }
+
         [[noreturn]] void notImplemented()
         {
             throw std::logic_error("R2MEGA machine emulation is not implemented yet");
@@ -338,7 +344,7 @@ namespace R2MEGA::Core
     void Board::writeByte(std::uint32_t address, std::uint8_t value)
     {
         address = decodeVdpAddress(address);
-        if (z80BusUnavailable(address) || unusedIoRegisters(address) || edgeModemWindow(address))
+        if (z80BusUnavailable(address) || unusedIoRegisters(address) || edgeModemWindow(address) || memoryModeRegister(address))
             return;
         if (address <= Cartridge::windowEnd)
         {
@@ -403,7 +409,7 @@ namespace R2MEGA::Core
         if (address & 1)
             throw std::invalid_argument("Unaligned 68000 word write");
         address = decodeVdpAddress(address);
-        if (z80BusUnavailable(address) || unusedIoRegisters(address) || edgeModemWindow(address))
+        if (z80BusUnavailable(address) || unusedIoRegisters(address) || edgeModemWindow(address) || memoryModeRegister(address))
             return;
         if (cartridge_.writeControlWord(address, value))
             return;
