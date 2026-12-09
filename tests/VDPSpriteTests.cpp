@@ -127,9 +127,52 @@ static void testRenderLayers()
     require(vdp.filteredPixels()[16] == red);
 }
 
+static void testUnlimitedSprites(bool h40)
+{
+    constexpr auto green = 0xff00fc00u, blue = 0xff0000fcu, yellow = 0xfffcfc00u, backdrop = 0xff000000u;
+    constexpr unsigned overflow = 0x0040, collision = 0x0020;
+    VDP vdp;
+    setup(vdp);
+    setRegister(vdp, 12, h40);
+    const unsigned limit = h40 ? 20 : 16;
+    for (unsigned i = 0; i <= limit; ++i)
+        setSprite(vdp, i, 128 + i * 8, 128, 0, 2, i + 1);
+    setSprite(vdp, limit + 1, 128 + limit * 8, 128, 0, 3, 0);
+
+    clockFrame(vdp);
+    require(pixel(vdp, limit * 8, 0) == green); // Sprites extras respeitam a ordem da lista.
+    require((vdp.readStatus() & (overflow | collision)) == overflow);
+    vdp.setSpriteUnlimited(false);
+    clockFrame(vdp);
+    require(pixel(vdp, limit * 8 - 1, 0) == green);
+    require(pixel(vdp, limit * 8, 0) == backdrop);
+    require((vdp.readStatus() & (overflow | collision)) == overflow);
+
+    setup(vdp);
+    setRegister(vdp, 12, h40);
+    const unsigned wideSprites = (h40 ? 320 : 256) / 32 - 1;
+    for (unsigned i = 0; i < wideSprites; ++i)
+        setSprite(vdp, i, 1, 128, 0x0c00, 1, i + 1);
+    setSprite(vdp, wideSprites, 1, 128, 0x0800, 1, wideSprites + 1); // Restam 8 pixels do orçamento.
+    setSprite(vdp, wideSprites + 1, 128, 128, 0x0c00, 1, wideSprites + 2);
+    setSprite(vdp, wideSprites + 2, 128 + 32, 128, 0, 3, 0);
+
+    clockFrame(vdp);
+    require(pixel(vdp, 8, 0) == backdrop);
+    require(pixel(vdp, 32, 0) == backdrop);
+    require((vdp.readStatus() & (overflow | collision)) == overflow);
+    vdp.setSpriteUnlimited(true);
+    clockFrame(vdp);
+    require(pixel(vdp, 8, 0) == green && pixel(vdp, 31, 0) == yellow);
+    require(pixel(vdp, 32, 0) == blue);
+    require((vdp.readStatus() & (overflow | collision)) == overflow);
+}
+
 int main()
 {
     testRenderLayers();
+    testUnlimitedSprites(false);
+    testUnlimitedSprites(true);
     VDP vdp;
     setup(vdp);
     writeVram(vdp, 0xe000, 1); // Plano B vermelho atrás dos sprites.
@@ -195,6 +238,7 @@ int main()
     require(pixel(vdp, 16, 0) == 0xff000000);
 
     setup(vdp);
+    vdp.setSpriteUnlimited(false);
     for (unsigned i = 0; i < 17; ++i)
         setSprite(vdp, i, 128 + i * 8, 128, 0, 2, i == 16 ? 0 : i + 1);
     clockFrame(vdp);

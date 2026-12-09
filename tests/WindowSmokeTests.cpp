@@ -45,6 +45,21 @@ namespace
 
     using EmulationCallbacks = R2MEGA::Window::Window::EmulationCallbacks;
 
+    void testUnlimitedSpritesMenu()
+    {
+        bool enabled = true;
+        EmulationCallbacks emulation;
+        emulation.setSpriteUnlimited = [&](bool selected)
+        { enabled = selected; };
+        R2MEGA::Window::Window window({}, {}, {}, {}, {}, std::move(emulation));
+        window.open();
+
+        activateMenu(window, "Enable Unlimited Sprites", "Hacks");
+        require(!enabled, "Unlimited sprites must start enabled and turn off on the first toggle");
+        activateMenu(window, "Enable Unlimited Sprites", "Hacks");
+        require(enabled, "Unlimited sprites must turn back on");
+    }
+
     void testRewindMenu()
     {
         using R2MEGA::Common::RewindLevel;
@@ -1113,6 +1128,7 @@ int main()
         testAbout();
         testAudioMenu();
         testRewindMenu();
+        testUnlimitedSpritesMenu();
         testConsoleRegionMenu();
         testDisplayFilterMenu("Smooth Dithering", &EmulationCallbacks::setDitheringFilter);
         testDisplayFilterMenu("Enable Transparency", &EmulationCallbacks::setTransparencyFilter);

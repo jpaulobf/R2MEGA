@@ -290,6 +290,8 @@ int main(int argc, char **argv)
     require(board.ym2612().registerValue(0, 0x44) == 0x66);
     require(board.readWord(2) == 0xff00);
     require(board.readWord(0xa10000) == 0x00a0);
+    require(board.tryWriteWord(0xa11000, 0)); // Seleciona o modo ROM na inicialização de Lotus II.
+    require(board.tryWriteByte(0xa11000, 0) && board.tryWriteByte(0xa11001, 0));
     require(board.readWord(0xc00004) == 0x0200);
     require(board.readWord(0xc00006) == 0x0200);
     require(board.readByte(0xc00004) == 0x02 && board.readByte(0xc00005) == 0);
