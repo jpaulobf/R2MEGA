@@ -49,6 +49,8 @@ namespace R2MEGA::Window
         bool focused = false, minimized = false;
         bool fastForwardEnabled = true;
         bool unlimitedSpritesEnabled = true;
+        bool cpuOverclockEnabled = false;
+        int cpuClockPercent = 100;
         Common::RewindSettings rewindSettings;
         bool vsyncActive = false;
         std::uint64_t refreshPeriod = 0;
@@ -188,6 +190,8 @@ namespace R2MEGA::Window
             std::string next = prefix;
             if (!romName.empty())
                 next += " | " + romName;
+            if (cpuOverclockEnabled)
+                next += " | CPU OVERCLOCK enabled... Games can crash!!";
             if (next != title && SDL_SetWindowTitle(window, next.c_str()))
                 title = std::move(next);
         }
@@ -544,7 +548,14 @@ namespace R2MEGA::Window
                 ImGui::Separator();
                 if (ImGui::MenuItem("Enable Unlimited Sprites", nullptr, &s.unlimitedSpritesEnabled) && s.emulationCallbacks.setSpriteUnlimited)
                     s.emulationCallbacks.setSpriteUnlimited(s.unlimitedSpritesEnabled);
-                // ImGui::Separator();
+                ImGui::Separator();
+                bool clockChanged = ImGui::MenuItem("Enable CPU Overclock", nullptr, &s.cpuOverclockEnabled);
+                ImGui::BeginDisabled(!s.cpuOverclockEnabled);
+                clockChanged |= ImGui::SliderInt("CPU Clock", &s.cpuClockPercent, 100, 200, "%d%%",
+                                                 ImGuiSliderFlags_AlwaysClamp);
+                ImGui::EndDisabled();
+                if (clockChanged && s.emulationCallbacks.setM68KClockPercent)
+                    s.emulationCallbacks.setM68KClockPercent(s.cpuOverclockEnabled ? s.cpuClockPercent : 100);
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("About"))

@@ -93,6 +93,7 @@ namespace R2MEGA::Window
             std::function<void(unsigned)> saveState;
             std::function<void(unsigned)> loadState;
             std::function<void(bool)> setSpriteUnlimited;
+            std::function<void(unsigned)> setM68KClockPercent;
         };
 
         explicit Window(OpenHandler openHandler = {}, VideoProvider videoProvider = {}, RunningProvider runningProvider = {},
