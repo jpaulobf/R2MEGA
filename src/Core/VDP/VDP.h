@@ -169,7 +169,10 @@ namespace R2MEGA::Core
         BackgroundSample backgroundSample(PlanePixel pixel, unsigned plane) const;
         void blendBackgroundDithering(unsigned line, unsigned visible,
                                       const std::array<DitheringColumns, 4> &columns) const;
-        void paintDithering(unsigned line, unsigned x, unsigned count, std::uint32_t rgb) const;
+        void blendSparseBackgroundDithering(unsigned line, unsigned visible,
+                                            const std::array<DitheringColumns, 4> &columns) const;
+        void paintDithering(unsigned line, unsigned x, unsigned count, std::uint32_t rgb,
+                            bool preserveBlended = false) const;
         std::uint32_t paletteColor(unsigned index) const { return 0xff000000u | rgbPalette_[index]; }
         std::uint32_t backdropColor() const;
         void startDma(DmaMode mode);

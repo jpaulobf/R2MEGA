@@ -12,10 +12,12 @@ namespace R2MEGA::Core
 
     static constexpr unsigned checkerOpacity = 50;
     static constexpr unsigned edgeOpacity = 30;
+    // O bit alto separa os pares das heurísticas de borda para xadrez de 1×1.
+    static constexpr unsigned pairedCheckerFlag = 0x80;
 
     static std::uint32_t blendTransparency(std::uint32_t foreground, std::uint32_t background)
     {
-        const auto opacity = foreground >> 24;
+        const auto opacity = (foreground >> 24) & ~pairedCheckerFlag;
         if (opacity == checkerOpacity)
             return 0xff000000u | averageRgb(foreground, background);
 
@@ -454,8 +456,19 @@ namespace R2MEGA::Core
             for (unsigned x = 0; x + size <= visible; ++x)
             {
                 const auto &first = samples[top][x].planes[plane];
-                const auto &second = samples[top][x + 1].planes[plane];
-                if (!first.fromPlane || !second.fromPlane || bool(first.color) == bool(second.color))
+                const auto &next = samples[top][x + 1].planes[plane];
+                const auto &third = samples[top][x + 2].planes[plane];
+                const bool startsOpaque = first.color != 0;
+                const bool startsWithPair = startsOpaque == bool(next.color);
+                const auto &second = startsWithPair ? third : next;
+                if (!first.fromPlane || !second.fromPlane || startsOpaque == bool(second.color))
+                    continue;
+
+                const bool paired = startsWithPair || bool(next.color) == bool(third.color);
+                const unsigned pixelsPerColor = paired ? 2 : 1;
+                const unsigned phase = paired && !startsWithPair ? 1 : 0;
+                const unsigned span = paired ? 6 : size;
+                if (x + span > visible)
                     continue;
 
                 const auto &opaque = first.color ? first : second;
@@ -467,16 +480,17 @@ namespace R2MEGA::Core
                 {
                     const unsigned start = columns[(top + row) % size][sourceX];
                     starts[row] = start;
-                    if (start + size > visible)
+                    if (start + span > visible)
                     {
                         matches = false;
                         break;
                     }
-                    for (unsigned column = 0; column < size; ++column)
+                    for (unsigned column = 0; column < span; ++column)
                     {
                         const auto &sample = samples[top + row][start + column].planes[plane];
-                        const bool samePhase = (row + column) % 2 == 0;
-                        const auto expected = samePhase == bool(first.color) ? opaque.color : 0;
+                        const bool alternate = ((column + phase) & pixelsPerColor) != 0;
+                        const bool samePhase = alternate == bool(row & 1);
+                        const auto expected = samePhase == startsOpaque ? opaque.color : 0;
                         if (!sample.fromPlane || sample.color != expected ||
                             sample.pixel.priority != opaque.pixel.priority ||
                             sample.pixel.sourceX != ((sourceX + column) & (horizontalScrollWidth - 1)) ||
@@ -489,9 +503,10 @@ namespace R2MEGA::Core
                 }
                 if (matches)
                 {
-                    const auto tint = (opaque.color & 0x00ffffffu) | (checkerOpacity << 24);
+                    const auto opacity = checkerOpacity | (paired ? pairedCheckerFlag : 0u);
+                    const auto tint = (opaque.color & 0x00ffffffu) | (opacity << 24);
                     for (unsigned row = 0; row < size; ++row)
-                        std::fill_n(blend.data() + (top + row) * width + starts[row], size, tint);
+                        std::fill_n(blend.data() + (top + row) * width + starts[row], span, tint);
                 }
             }
         }
@@ -751,13 +766,16 @@ namespace R2MEGA::Core
                 columns[line % columns.size()].index(frame.samples[line], visible);
                 if (line != 0)
                     blendBackgroundDithering(line, visible, columns);
+                if (line >= 2)
+                    blendSparseBackgroundDithering(line, visible, columns);
             }
             frame.outputPosition = position;
         }
         return frame.hasBlendedPixels ? frame.output : pixels_;
     }
 
-    void VDP::paintDithering(unsigned line, unsigned x, unsigned count, std::uint32_t rgb) const
+    void VDP::paintDithering(unsigned line, unsigned x, unsigned count, std::uint32_t rgb,
+                             bool preserveBlended) const
     {
         auto &frame = *dithering_;
         if (!frame.hasBlendedPixels)
@@ -767,16 +785,78 @@ namespace R2MEGA::Core
         }
         const auto color = 0xff000000u | rgb;
         auto *output = frame.output.data() + line * width;
+        const auto *raw = pixels_.data() + line * width;
         const auto &sprites = frame.visibleSprites[line];
-        if (sprites.none())
+        if (!preserveBlended && sprites.none())
         {
             std::fill_n(output + x, count, color);
             return;
         }
-        // Só os pixels visíveis dos sprites cobrem a mistura.
+        // Preserva sprites visíveis e dá prioridade ao xadrez contínuo.
         for (unsigned column = x; column < x + count; ++column)
-            if (!sprites[column])
+            if (!sprites[column] && (!preserveBlended || output[column] == raw[column]))
                 output[column] = color;
+    }
+
+    void VDP::blendSparseBackgroundDithering(unsigned line, unsigned visible,
+                                             const std::array<DitheringColumns, 4> &columns) const
+    {
+        const auto &samples = dithering_->samples;
+        const auto &lower = samples[line];
+        const auto &middle = samples[line - 1];
+        const auto &upper = samples[line - 2];
+        const auto &middleColumns = columns[(line - 1) % columns.size()];
+        const auto &upperColumns = columns[(line - 2) % columns.size()];
+
+        constexpr unsigned minimumColumns = 12;
+        for (unsigned x = 0; x + minimumColumns <= visible;)
+        {
+            const auto first = lower[x];
+            const auto second = lower[x + 1];
+            if (!first.fromPlane() || first.source() != second.source() || first.color == second.color ||
+                lower[x + 2].color != first.color)
+            {
+                ++x;
+                continue;
+            }
+
+            const auto middleX = middleColumns.screenX(first);
+            const auto upperX = upperColumns.screenX(first);
+            const auto rightmost = std::max({x, middleX, upperX});
+            if (rightmost + minimumColumns > visible || upper[upperX].color != first.color ||
+                (middle[middleX].color != first.color && middle[middleX].color != second.color))
+            {
+                ++x;
+                continue;
+            }
+
+            const auto solid = middle[middleX].color;
+            unsigned count = 0;
+            while (rightmost + count < visible)
+            {
+                const auto sourceX = (first.sourceX + count) & (horizontalScrollWidth - 1);
+                const auto color = (count & 1) ? second.color : first.color;
+                const auto &a = upper[upperX + count];
+                const auto &b = middle[middleX + count];
+                const auto &c = lower[x + count];
+                if (a.sourceX != sourceX || b.sourceX != sourceX || c.sourceX != sourceX ||
+                    a.color != color || b.color != solid || c.color != color)
+                    break;
+                ++count;
+            }
+            if (count < minimumColumns)
+            {
+                ++x;
+                continue;
+            }
+
+            // Uma linha lisa entre duas pontilhadas dá 75% da cor lisa e 25% da outra.
+            const auto rgb = averageRgb(solid, averageRgb(first.color, second.color));
+            paintDithering(line - 2, upperX, count, rgb, true);
+            paintDithering(line - 1, middleX, count, rgb, true);
+            paintDithering(line, x, count, rgb, true);
+            x += count;
+        }
     }
 
     void VDP::blendBackgroundDithering(unsigned line, unsigned visible,
@@ -788,16 +868,24 @@ namespace R2MEGA::Core
         const auto &lower = samples[line];
         const auto &lowerColumns = columns[line % columns.size()];
 
-        constexpr unsigned minimumColumns = 3;
-        for (unsigned x = 0; x + minimumColumns <= visible;)
+        for (unsigned x = 0; x + 3 <= visible;)
         {
             const auto first = upper[x];
-            const auto second = upper[x + 1];
+            const auto next = upper[x + 1];
+            const auto third = upper[x + 2];
+            const bool startsWithPair = first.color == next.color;
+            const auto second = startsWithPair ? third : next;
             if (!first.fromPlane() || first.source() != second.source() || first.color == second.color)
             {
                 ++x;
                 continue;
             }
+
+            const unsigned pixelsPerColor = startsWithPair || next.color == third.color ? 2 : 1;
+            // Uma borda ou o scroll pode mostrar só o último pixel do primeiro par.
+            const unsigned phase = pixelsPerColor == 2 && !startsWithPair ? 1 : 0;
+            // Exige duas transições no padrão mais largo para preservar detalhes curtos.
+            const unsigned minimumColumns = pixelsPerColor == 2 ? 6 : 3;
 
             // Alinha as linhas na coordenada do plano, antes do deslocamento horizontal de cada uma.
             const unsigned lowerX = lowerColumns.screenX(first);
@@ -807,9 +895,11 @@ namespace R2MEGA::Core
                 const auto &a = upper[x + count];
                 const auto &b = lower[lowerX + count];
                 const auto sourceX = (first.sourceX + count) & (horizontalScrollWidth - 1);
+                // O bit 0 alterna a cada pixel e o bit 1 a cada par.
+                const bool alternate = ((count + phase) & pixelsPerColor) != 0;
                 if (a.sourceX != sourceX || b.sourceX != sourceX ||
-                    a.color != ((count & 1) ? second.color : first.color) ||
-                    b.color != ((count & 1) ? first.color : second.color))
+                    a.color != (alternate ? second.color : first.color) ||
+                    b.color != (alternate ? first.color : second.color))
                     break;
                 ++count;
             }
@@ -825,7 +915,7 @@ namespace R2MEGA::Core
             paintDithering(top, x, count, rgb);
             paintDithering(line, lowerX, count, rgb);
 
-            // As duas linhas anteriores ainda podem completar um xadrez de 4×4.
+            // As duas linhas anteriores ainda podem completar o padrão.
             if (top >= 2)
             {
                 const unsigned previousTop = top - 2, previousBottom = top - 1;
@@ -846,7 +936,7 @@ namespace R2MEGA::Core
                             break;
                         ++matched;
                     }
-                    if (matched >= 4)
+                    if (matched >= std::max(4u, minimumColumns))
                     {
                         paintDithering(previousTop, previousTopX, matched, rgb);
                         paintDithering(previousBottom, previousBottomX, matched, rgb);
