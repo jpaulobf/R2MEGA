@@ -274,6 +274,29 @@ Triagem inicial concluída de A a G.
 | Grind Stormer | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Growl | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Gunstar Heroes | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| HardBall! (Unl) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Haunting Starring Polterguy | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Head-On Soccer | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Heavy Nova | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Hellfire | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Herzog Zwei | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| High Seas Havoc | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Hit the Ice - VHL - The Official Video Hockey League | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Home Alone | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Home Alone 2 - Lost in New York (1993-09-29) (Sega Channel) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Home Alone 2 - Lost in New York | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Hook | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Humans, The | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| IMG International Tour Tennis | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Immortal, The | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Incredible Crash Dummies, The | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Incredible Hulk, The | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Indiana Jones and the Last Crusade | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Insector X | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Instruments of Chaos Starring Young Indiana Jones | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Ishido - The Way of Stones (Unl) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| It Came from the Desert (Proto) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Itchy & Scratchy Game, The (Proto) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Sonic The Hedgehog | USA | ⭐⭐⭐⭐⭐ | SFI - rodado até o início do mundo 2 |
 | Sonic The Hedgehog 2 (Rev A) (Virtual Console) | USA, Europe | ⭐⭐⭐⭐⭐ | Testado até o mundo 2, sem falhas observadas. |
 | Street Fighter II - Special Champion Edition | USA | ⭐⭐⭐⭐⭐ | Teste manual. Rodou bem no trecho testado. |
