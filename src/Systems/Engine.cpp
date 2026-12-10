@@ -75,6 +75,7 @@ namespace R2MEGA::Systems
             Common::AudioSettings audioSettings;
             Common::RenderLayers renderLayers;
             bool unlimitedSpritesEnabled = true;
+            unsigned m68kClockPercent = 100;
             Input input;
             RewindBuffer rewind;
             bool rewinding = false;
@@ -244,6 +245,15 @@ namespace R2MEGA::Systems
                 if (board)
                     board->setSpriteUnlimited(enabled);
             };
+            emulationCallbacks.setM68KClockPercent = [&](unsigned percent)
+            {
+                if (percent == m68kClockPercent)
+                    return;
+                m68kClockPercent = percent;
+                if (board)
+                    board->setM68KClockPercent(percent);
+                rewind.clear();
+            };
             const auto openRom = [&](const std::filesystem::path &path)
             {
                 auto cartridge = Core::Cartridge::load(path);
@@ -254,6 +264,7 @@ namespace R2MEGA::Systems
                 reportLoadedCartridge(cartridge, consoleRegion);
                 next->setConsoleRegion(consoleRegion);
                 next->insertCartridge(std::move(cartridge));
+                next->setM68KClockPercent(m68kClockPercent);
                 next->setAudioSettings(audioSettings);
                 next->setRenderLayers(renderLayers);
                 next->setSpriteUnlimited(unlimitedSpritesEnabled);
