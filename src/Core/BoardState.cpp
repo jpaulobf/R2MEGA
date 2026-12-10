@@ -9,7 +9,7 @@ namespace R2MEGA::Core
     {
         constexpr std::uint32_t stateMagic = 0x444d3252; // R2MD
         // Incremente a versão ao alterar os campos ou a ordem da serialização.
-        constexpr std::uint32_t stateVersion = 5;
+        constexpr std::uint32_t stateVersion = 6;
     }
 
     std::vector<std::uint8_t> Board::saveState()
@@ -54,6 +54,7 @@ namespace R2MEGA::Core
 
         auto next = std::make_unique<Board>();
         next->insertCartridge(cartridge_);
+        next->setM68KClockPercent(scheduler_.m68kClockPercent_);
         next->archiveState(ar, version);
         if (version >= 2)
             ar(next->sampleHIntAfter_, next->sampleVIntAfter_);
@@ -101,7 +102,7 @@ namespace R2MEGA::Core
         ym2612_.archiveState(ar);
         sn76489_.archiveState(ar);
         controllers_.archiveState(ar);
-        scheduler_.archiveState(ar);
+        scheduler_.archiveState(ar, version);
         ar(cartridgeVresAsserted_, z80BusRequested_, z80ResetAsserted_, z80Bank_, externalInterruptLevel_,
            nextM68KBusDelay_, m68kBusWait_, m68kProgramBusWord_, audioPhase_, audioArea_,
            audioPreviousInput_, audioPreviousOutput_);
@@ -109,11 +110,18 @@ namespace R2MEGA::Core
             throw std::runtime_error("Invalid board save state.");
     }
 
-    void Scheduler::archiveState(StateArchive &ar)
+    void Scheduler::archiveState(StateArchive &ar, unsigned version)
     {
-        ar(masterCycles_, m68kPhase_, z80Phase_);
-        if (ar.reading() && (m68kPhase_ >= M68KDivider || z80Phase_ >= Z80Divider))
+        // A fase antiga do 68000 usa o mesmo divisor fixo que o YM2612.
+        ar(masterCycles_, ym2612Phase_, z80Phase_);
+        if (version >= 6)
+            ar(m68kPhase_);
+        if (!ar.reading())
+            return;
+        if (ym2612Phase_ >= M68KDivider || z80Phase_ >= Z80Divider || m68kPhase_ >= m68kPhasePeriod)
             throw std::runtime_error("Invalid scheduler save state.");
+        if (version < 6 || m68kClockPercent_ == normalClockPercent)
+            m68kPhase_ = ym2612Phase_ * normalClockPercent;
     }
 
     void ControllerPorts::archiveState(StateArchive &ar)
