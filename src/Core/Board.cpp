@@ -169,9 +169,13 @@ namespace R2MEGA::Core
         updateM68KInterruptLevel();
         return M68KBus::tryAcknowledgeInterrupt(level, response);
     }
-    void Board::clockM68K()
+    void Board::clockYM2612()
     {
         ym2612_.clock();
+    }
+
+    void Board::clockM68K()
+    {
         updateM68KInterruptLevel();
         if (!vdp_.dmaBlocksM68K())
             cpu_.clock();

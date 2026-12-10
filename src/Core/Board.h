@@ -75,6 +75,7 @@ namespace R2MEGA::Core
         using Z80Bus::clock;
         bool clock();
         std::uint64_t masterCycles() const { return scheduler_.masterCycles(); }
+        void setM68KClockPercent(unsigned percent) { scheduler_.setM68KClockPercent(percent); }
 
         // Acessos do 68000 aos dispositivos atualmente ligados ao barramento.
         std::uint8_t readByte(std::uint32_t address) override;
@@ -97,6 +98,7 @@ namespace R2MEGA::Core
         bool m68kBusReady();
         void driveCartridgeVres(bool asserted);
         void clockVDP() override;
+        void clockYM2612() override;
         void clockM68K() override;
         void updateM68KInterruptLevel();
         void clockZ80() override;
