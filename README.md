@@ -19,8 +19,9 @@ keyboard or gamepad, and adjust the picture and sound to your liking.
 - **Display modes and filters.** Play in a resizable window or in fullscreen.
   Keep pixels sharp with integer scaling and PixelArt, soften the enlarged
   image with bilinear filtering, or add adjustable CRT-style scanlines.
-  Smooth Dithering blends checkerboard patterns used to simulate extra
-  colors, while Enable Transparency blends translucent effects into the background.
+  Smooth Dithering blends checkerboard patterns that alternate single pixels
+  or horizontal pairs, while Enable Transparency blends translucent effects
+  into the background.
 - **Sprite and layer controls.** Remove the console's per-line sprite limits
   to reduce flicker, or toggle sprites and each background layer individually.
 - **Two-player controls.** Play with keyboards or gamepads, with support for
@@ -49,6 +50,10 @@ You can find the packages on the [R2MEGA releases page](https://github.com/jpaul
   from that slot.
 - To speed up the game, turn on **Hacks > Enable Fast-Forward** and hold **Tab**
   or the gamepad's **R2** (right trigger).
+- To reduce CPU-bound slowdown, turn on **Hacks > Enable CPU Overclock** and set
+  **CPU Clock** from 100% to 200% in 1% steps. The setting is off by default and
+  speeds up the 68000 while preserving video and audio clocks. Some games may
+  glitch or crash. Changing the effective clock clears the rewind history.
 - To go back in time, turn on **Hacks > Enable Rewind** and hold **Caps Lock**
   or **L2** (left trigger).
   **Hacks > Rewind Level** captures a state every 6 frames in Light, 3 in
@@ -91,7 +96,8 @@ original keys in the dialog.
   all pixels evenly sized when you scale up. Select **PixelArt** for sharp
   edges or **Bilinear Filter** for a smoother image.
 - **Dithering and transparency.** Toggle **Display > Smooth Dithering**
-  and **Display > Enable Transparency** independently.
+  and **Display > Enable Transparency** independently. Enable Transparency
+  blends patterns of opaque and transparent pixels, including horizontal pairs.
 - **CRT look.** Turn on **Display > Scanlines** and adjust their strength
   under **Scanline Levels**.
 - **VSync.** **Display > VSync** is on by default and helps prevent screen
