@@ -52,13 +52,14 @@ namespace
         require(!history.step(board), "Clearing history must discard all snapshots.");
     }
 
-    void testBoardReplay(Core::Board &board)
+    void testBoardReplay(Core::Board &board, unsigned cpuClockPercent)
     {
         const auto runFrame = [&board]
         {
             for (unsigned cycle = 0; cycle < cyclesPerFrame; ++cycle)
                 board.clock();
         };
+        board.setM68KClockPercent(cpuClockPercent);
         board.reset();
         board.beginTransparencyCapture();
         Systems::RewindBuffer history;
@@ -104,5 +105,6 @@ int main(int argc, char **argv)
     testHistory(*board, Common::RewindLevel::Light, 6);
     testHistory(*board, Common::RewindLevel::Normal, 3);
     testHistory(*board, Common::RewindLevel::Precise, 2);
-    testBoardReplay(*board);
+    testBoardReplay(*board, 100);
+    testBoardReplay(*board, 137);
 }

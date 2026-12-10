@@ -245,6 +245,94 @@ static void testBackgroundDithering()
     require(vdp.filteredPixels()[1] == 0xff000000);
 }
 
+static void testSparseBackgroundDithering()
+{
+    VDP vdp;
+    setRegister(vdp, 1, 0x44);
+    setRegister(vdp, 4, 7); // Plano B em $E000.
+    setRegister(vdp, 11, 3);
+    setRegister(vdp, 13, 0x3c);
+    writeCram(vdp, 1, 0x000e);
+    writeCram(vdp, 2, 0x0e00);
+    writeCram(vdp, 3, 0x00e0);
+    for (unsigned y = 0; y < 8; ++y)
+        for (unsigned word = 0; word < 2; ++word)
+        {
+            const auto stipple = y == 7 ? 0x2121 : (y & 1) ? 0x1111
+                                                           : 0x1212;
+            writeVram(vdp, 32 + y * 4 + word * 2, stipple);
+            writeVram(vdp, 64 + y * 4 + word * 2, (y & 1) ? 0x3333 : 0x1212);
+        }
+    writeVram(vdp, 0xe000, 1);
+    writeVram(vdp, 0xe002, 1);
+    writeVram(vdp, 0xe006, 1); // Trecho curto isolado.
+    writeVram(vdp, 0xe00a, 2);
+    writeVram(vdp, 0xe00c, 2); // A linha lisa tem uma terceira cor.
+    writeVram(vdp, 0xf002, 1);
+    writeVram(vdp, 0xf006, 2);
+    clockFrame(vdp);
+
+    constexpr auto red = 0xfffc0000u, blue = 0xff0000fcu, green = 0xff00fc00u;
+    constexpr auto sparse = 0xffbd003fu, dense = 0xff7e007eu;
+    const auto &raw = vdp.pixels();
+    const auto &filtered = vdp.filteredPixels();
+    require(raw[1] == red && raw[2] == blue && raw[VDP::width + 3] == red);
+    for (unsigned y = 0; y < 6; ++y)
+        for (unsigned x = 2; x < 16; ++x)
+            require(filtered[y * VDP::width + x] == sparse);
+    require(filtered[6 * VDP::width + 2] == dense && filtered[7 * VDP::width + 2] == dense);
+    require(filtered[VDP::width + 27] == red && filtered[26] == blue);
+    require(filtered[VDP::width + 44] == green && filtered[44] == blue);
+    require(raw[2] == blue);
+}
+
+static void testPairedBackgroundDithering()
+{
+    VDP vdp;
+    setRegister(vdp, 1, 0x44);
+    setRegister(vdp, 4, 7);    // Plano B em $E000.
+    setRegister(vdp, 5, 0x68); // Sprites em $D000.
+    setRegister(vdp, 11, 3);   // Scroll horizontal por linha.
+    setRegister(vdp, 13, 0x3c);
+    writeCram(vdp, 1, 0x000e);
+    writeCram(vdp, 2, 0x0e00);
+    writeCram(vdp, 3, 0x00e0);
+    for (unsigned y = 0; y < 8; ++y)
+    {
+        const auto checker = (y & 1) ? 0x2211 : 0x1122;
+        writeVram(vdp, 32 + y * 4, checker);
+        writeVram(vdp, 34 + y * 4, checker);
+        writeVram(vdp, 64 + y * 4, checker); // Só um período.
+        writeVram(vdp, 96 + y * 4, 0x1122);
+        writeVram(vdp, 98 + y * 4, 0x1122); // Listras sem alternância entre linhas.
+    }
+    writeVram(vdp, 0xe000, 1);
+    writeVram(vdp, 0xe002, 1);
+    writeVram(vdp, 0xe006, 2);
+    writeVram(vdp, 0xe00a, 3);
+    writeVram(vdp, 0xf002, 0x03ff); // Primeiro par parcialmente fora da tela.
+    writeVram(vdp, 0xf006, 1);
+    writeVram(vdp, 0xd000, 128);
+    writeVram(vdp, 0xd004, 4);
+    writeVram(vdp, 0xd006, 132); // Sprite em x=4.
+    writeVram(vdp, 128, 0x3000);
+    vdp.beginTransparencyCapture();
+    clockFrame(vdp);
+
+    constexpr auto red = 0xfffc0000u, blue = 0xff0000fcu, green = 0xff00fc00u, mixed = 0xff7e007eu;
+    const auto &raw = vdp.pixels();
+    const auto &filtered = vdp.filteredPixels();
+    require(raw[0] == red && raw[1] == blue && raw[2] == blue && raw[3] == red);
+    for (unsigned y = 0; y < 8; ++y)
+        for (unsigned x = 2; x < 15; ++x)
+            require(filtered[y * VDP::width + x] == ((x == 4 && y == 0) ? green : mixed));
+    require(filtered[0] == mixed && filtered[1] == mixed);
+    require(raw[23] == red && raw[24] == red && filtered[23] == red && filtered[24] == red);
+    require(raw[41] == blue && filtered[41] == blue);
+    require(raw[0] == red && raw[4] == green);
+    require(vdp.transparencyPixels(true)[0] == mixed);
+}
+
 static void testCheckerboardTransparency()
 {
     VDP vdp;
@@ -323,6 +411,59 @@ static void testCheckerboardTransparency()
     require(raw[2 * VDP::width + 2] == red && scrolled[2 * VDP::width + 2] == redBlue);
 }
 
+static void testPairedTransparency()
+{
+    VDP vdp;
+    vdp.beginTransparencyCapture();
+    setRegister(vdp, 1, 0x44);
+    setRegister(vdp, 2, 0x30); // Plano A em $C000.
+    setRegister(vdp, 4, 7);    // Plano B em $E000.
+    setRegister(vdp, 11, 3);
+    setRegister(vdp, 13, 0x3c);
+    writeCram(vdp, 1, 0x000e);
+    writeCram(vdp, 2, 0x00e0);
+    writeCram(vdp, 3, 0x0e00);
+    for (unsigned y = 0; y < 8; ++y)
+    {
+        const auto checker = (y & 1) ? 0x0011 : 0x1100;
+        writeVram(vdp, 32 + y * 4, checker);
+        writeVram(vdp, 34 + y * 4, checker);
+        writeVram(vdp, 64 + y * 4, 0x2222);
+        writeVram(vdp, 66 + y * 4, 0x3333);
+        writeVram(vdp, 96 + y * 4, checker); // Só um período.
+        writeVram(vdp, 128 + y * 4, 0x1100); // Listras sem alternância entre linhas.
+        writeVram(vdp, 130 + y * 4, 0x1100);
+    }
+    writeVram(vdp, 0xc000, 1);
+    writeVram(vdp, 0xc002, 1);
+    writeVram(vdp, 0xc006, 3);
+    writeVram(vdp, 0xc008, 4);
+    for (unsigned x = 0; x < 5; ++x)
+        writeVram(vdp, 0xe000 + x * 2, 2);
+    writeVram(vdp, 0xf000, 0x03ff); // A primeira linha começa no meio do par.
+    writeVram(vdp, 0xf004, 1);
+    writeVram(vdp, 0xf008, 2);
+    writeVram(vdp, 0xf00c, 3);
+    clockFrame(vdp);
+
+    constexpr auto red = 0xfffc0000u, green = 0xff00fc00u, blue = 0xff0000fcu;
+    constexpr auto redGreen = 0xff7e7e00u, redBlue = 0xff7e007eu;
+    const auto &raw = vdp.pixels();
+    require(raw[0] == red && raw[1] == green && raw[4] == red && raw[5] == blue);
+    require(vdp.filteredPixels()[0] == red && vdp.filteredPixels()[1] == green);
+    for (const bool smoothDithering : {false, true})
+    {
+        const auto &filtered = vdp.transparencyPixels(smoothDithering);
+        for (unsigned y = 0; y < 8; ++y)
+            for (unsigned x = 4; x < 13; ++x)
+                require(filtered[y * VDP::width + x] == ((x & 4) ? redBlue : redGreen));
+        require(filtered[0] == redGreen && filtered[1] == redGreen);
+        require(filtered[14] == redBlue);
+        for (unsigned x = 23; x < 38; ++x)
+            require(filtered[x] == raw[x]); // O detalhe curto e as listras ficam intactos.
+    }
+}
+
 static void testSparseTransparencyGradient()
 {
     VDP vdp;
@@ -375,7 +516,10 @@ int main(int argc, char **argv)
     require(argc == 2);
     testPlaneNameTableWrap();
     testBackgroundDithering();
+    testSparseBackgroundDithering();
+    testPairedBackgroundDithering();
     testCheckerboardTransparency();
+    testPairedTransparency();
     testSparseTransparencyGradient();
     VDP vdp;
     vdp.reset();

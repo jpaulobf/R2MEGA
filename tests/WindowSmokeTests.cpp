@@ -45,6 +45,34 @@ namespace
 
     using EmulationCallbacks = R2MEGA::Window::Window::EmulationCallbacks;
 
+    void testCpuOverclockMenu()
+    {
+        std::vector<unsigned> selected;
+        EmulationCallbacks emulation;
+        emulation.setM68KClockPercent = [&](unsigned percent)
+        { selected.push_back(percent); };
+        R2MEGA::Window::Window window({}, {}, {}, {}, {}, std::move(emulation));
+        window.open();
+
+        int count = 0;
+        SDL_Window **windows = SDL_GetWindows(&count);
+        require(windows && count == 1, "Expected one emulator window");
+        auto *native = windows[0];
+        SDL_free(windows);
+        const auto title = [&]
+        { return std::string(SDL_GetWindowTitle(native)); };
+        window.render();
+        const auto normalTitle = title();
+        const char *warning = " | CPU OVERCLOCK enabled... Games can crash!!";
+        require(normalTitle.find(warning) == std::string::npos && selected.empty(), "CPU overclock must default to off");
+        activateMenu(window, "Enable CPU Overclock", "Hacks");
+        require(title() == normalTitle + warning && selected == std::vector<unsigned>{100},
+                "Enabling CPU overclock must show the warning and start at 100%");
+        activateMenu(window, "Enable CPU Overclock", "Hacks");
+        require(title() == normalTitle && selected == std::vector<unsigned>{100, 100},
+                "Disabling CPU overclock must remove the warning and use 100%");
+    }
+
     void testUnlimitedSpritesMenu()
     {
         bool enabled = true;
@@ -1129,6 +1157,7 @@ int main()
         testAudioMenu();
         testRewindMenu();
         testUnlimitedSpritesMenu();
+        testCpuOverclockMenu();
         testConsoleRegionMenu();
         testDisplayFilterMenu("Smooth Dithering", &EmulationCallbacks::setDitheringFilter);
         testDisplayFilterMenu("Enable Transparency", &EmulationCallbacks::setTransparencyFilter);

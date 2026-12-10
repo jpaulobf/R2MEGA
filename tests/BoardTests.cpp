@@ -224,6 +224,28 @@ static void testSaveState(const std::filesystem::path &directory, const std::fil
     require(restored->saveState() == board->saveState());
     require(restored->vdp().vramByte(0) == 0x12 && restored->vdp().vramByte(3) == 0x78);
 
+    restored->setM68KClockPercent(137);
+    const auto normalCpuCycles = board->m68k().state().cycles;
+    const auto fastCpuCycles = restored->m68k().state().cycles;
+    for (unsigned cycle = 0; cycle < 14003; ++cycle)
+    {
+        board->clock();
+        restored->clock();
+        require(restored->ym2612().sample() == board->ym2612().sample());
+    }
+    require(restored->m68k().state().cycles - fastCpuCycles > board->m68k().state().cycles - normalCpuCycles);
+    require(restored->z80().state().cycles == board->z80().state().cycles);
+    require(restored->vdp().line() == board->vdp().line() &&
+            restored->vdp().cycleInLine() == board->vdp().cycleInLine());
+    board->takeAudio(originalAudio);
+    restored->takeAudio(restoredAudio);
+    require(!originalAudio.empty() && restoredAudio == originalAudio);
+
+    auto fastReplay = restored->restoredState(restored->saveState());
+    for (unsigned cycle = 0; cycle < 701; ++cycle)
+        require(fastReplay->clock() == restored->clock());
+    require(fastReplay->saveState() == restored->saveState());
+
     const auto rejects = [](const Board &active, const std::vector<std::uint8_t> &data)
     {
         try
