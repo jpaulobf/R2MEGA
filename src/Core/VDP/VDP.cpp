@@ -44,6 +44,7 @@ namespace R2MEGA::Core
         horizontalInterruptPending_ = false;
         horizontalInterruptCounter_ = 0;
         registers_.fill(0);
+        displayHistory_ = 0;
         lineHorizontalScroll_.fill(0);
         lineVerticalScroll_.fill(0);
         vram_.clear();
@@ -83,6 +84,8 @@ namespace R2MEGA::Core
         // O contador de H-INT ainda avança na primeira linha do VBlank.
         if (line_ <= visibleLines && cycleInLine_ == horizontalInterruptCycle)
         {
+            // A rotina de H-INT pode preparar a rolagem vertical da próxima linha.
+            lineVerticalScroll_ = {vsram_.read(0), vsram_.read(1)};
             if (horizontalInterruptCounter_ == 0)
             {
                 horizontalInterruptPending_ = true;
@@ -94,21 +97,30 @@ namespace R2MEGA::Core
         constexpr unsigned activeStart = 860;
         static_assert(masterCyclesPerLine - activeStart == width * h40MasterCyclesPerDot);
         static_assert(masterCyclesPerLine - activeStart == h32Width * masterCyclesPerDot);
+        if (cycleInLine_ == activeStart - 1)
+            seedDisplayHistory();
         if (line_ < height && cycleInLine_ >= activeStart)
         {
             const auto offset = cycleInLine_ - activeStart;
             if (offset == 0)
             {
-                latchPlaneScroll(line_);
+                latchHorizontalScroll(line_);
                 prepareSpriteLine(line_);
             }
-            if (videoOutputEnabled_)
+            const bool h40 = (registers_[12] & 1) != 0;
+            const bool atDot = h40 ? offset % h40MasterCyclesPerDot == 0
+                                   : offset % masterCyclesPerDot == 0;
+            if (atDot)
             {
-                // Cada modo usa um divisor constante no trecho executado a cada pixel.
-                const bool h40 = (registers_[12] & 1) != 0;
-                const bool atDot = h40 ? offset % h40MasterCyclesPerDot == 0
-                                       : offset % masterCyclesPerDot == 0;
-                if (atDot)
+                bool showDisplay = displayEnabled();
+                if (!h40)
+                {
+                    // Aproximação em H32: o bit de exibição chega à saída 16 pixels depois.
+                    const bool delayed = (displayHistory_ & 0x8000) != 0;
+                    displayHistory_ = std::uint16_t((displayHistory_ << 1) | showDisplay);
+                    showDisplay = delayed;
+                }
+                if (videoOutputEnabled_)
                 {
                     const auto x = h40 ? offset / h40MasterCyclesPerDot : offset / masterCyclesPerDot;
                     auto &samples = dithering_->samples[line_];
@@ -121,7 +133,8 @@ namespace R2MEGA::Core
                         if (transparencyRow)
                             transparencyRow->fill({});
                     }
-                    const auto sample = renderSample(x, line_, transparencyRow ? &(*transparencyRow)[x] : nullptr);
+                    const auto sample = renderSample(x, line_, showDisplay,
+                                                     transparencyRow ? &(*transparencyRow)[x] : nullptr);
                     samples[x] = sample.background;
                     visibleSprites[x] = sample.spriteColor != 0;
                     pixels_[line_ * width + x] = sample.spriteColor ? paletteColor(sample.spriteColor)
@@ -202,14 +215,13 @@ namespace R2MEGA::Core
             horizontalInterruptPending_ = false;
     }
 
-    void VDP::latchPlaneScroll(unsigned y)
+    void VDP::latchHorizontalScroll(unsigned y)
     {
-        // A rolagem horizontal e a vertical de tela inteira são capturadas antes dos pixels da linha.
+        // A rolagem horizontal é capturada antes dos pixels da linha.
         static constexpr unsigned lineMasks[4]{0, 7, 0xf8, 0xff};
         const unsigned scrollLine = y & lineMasks[registers_[11] & 3];
         const unsigned address = (unsigned(registers_[13] & 0x3f) << 10) + 4 * scrollLine;
         lineHorizontalScroll_ = {vramWord(address), vramWord(address + 2)};
-        lineVerticalScroll_ = {vsram_.read(0), vsram_.read(1)};
     }
 
     VDP::PlanePixel VDP::planePixel(unsigned plane, unsigned x, unsigned y, unsigned tileShift) const
@@ -219,11 +231,23 @@ namespace R2MEGA::Core
         static constexpr unsigned heights[4]{32, 64, 96, 128};
         const unsigned cellsWide = widths[registers_[16] & 3];
         const unsigned cellsHigh = heights[(registers_[16] >> 4) & 3];
-        const unsigned verticalScroll = ((registers_[11] & 4) ? vsram_.read(2 * (x >> 4) + plane)
-                                                              : lineVerticalScroll_[plane]) &
-                                        ((128u << tileShift) - 1);
+        const unsigned horizontalScroll = lineHorizontalScroll_[plane];
+        unsigned verticalScroll = lineVerticalScroll_[plane];
+        if (registers_[11] & 4)
+        {
+            const unsigned fineScroll = horizontalScroll & 15;
+            if (x >= fineScroll)
+                verticalScroll = vsram_.read(2 * ((x - fineScroll) >> 4) + plane);
+            else
+            {
+                // A coluna parcial à esquerda usa zero em H32 ou os bits comuns
+                // aos dois valores da última coluna de VSRAM em H40.
+                verticalScroll = (registers_[12] & 1) ? (vsram_.read(38) & vsram_.read(39)) : 0;
+            }
+        }
+        verticalScroll &= (128u << tileShift) - 1;
         // Preserva a coordenada antes da repetição do plano para distinguir cópias na mesma linha.
-        const unsigned scrollX = (x - lineHorizontalScroll_[plane]) & (horizontalScrollWidth - 1);
+        const unsigned scrollX = (x - horizontalScroll) & (horizontalScrollWidth - 1);
         const unsigned sourceX = scrollX & (cellsWide * 8 - 1);
         const unsigned scrolledY = y + verticalScroll;
         // As alturas de 32, 64 e 128 células permitem usar uma máscara para a rolagem.
@@ -366,9 +390,10 @@ namespace R2MEGA::Core
         }
     }
 
-    VDP::RasterSample VDP::renderSample(unsigned x, unsigned y, TransparencySample *transparency) const
+    VDP::RasterSample VDP::renderSample(unsigned x, unsigned y, bool showDisplay,
+                                        TransparencySample *transparency) const
     {
-        if (!(registers_[1] & 0x40))
+        if (!showDisplay)
             return {{backdropColor()}};
         const auto sprite = renderLayers_.sprites ? spriteLine_[x] : PlanePixel{};
         const std::uint8_t highSprite = sprite.priority ? sprite.color : 0;
@@ -966,8 +991,11 @@ namespace R2MEGA::Core
                 const bool mode5 = (registers_[1] & 0x04) != 0;
                 if (index < (mode5 ? registers_.size() : 0x0b))
                 {
-                    const auto enabled = value & ~registers_[index];
+                    const auto oldValue = registers_[index];
+                    const auto enabled = value & ~oldValue;
                     registers_[index] = std::uint8_t(value);
+                    if (index == 12 && ((value ^ oldValue) & 1))
+                        seedDisplayHistory();
                     if (index == 0 && (enabled & 0x10) && horizontalInterruptPending_)
                         return 4;
                     if (index == 1 && (enabled & 0x20) && verticalInterruptPending_)
@@ -1070,7 +1098,7 @@ namespace R2MEGA::Core
     bool VDP::externalAccessSlot()
     {
         const bool h40 = (registers_[12] & 1) != 0;
-        if (line_ < visibleLines && (registers_[1] & 0x40))
+        if (line_ < visibleLines && displayEnabled())
         {
             // Posições em clocks mestres medidas para os slots externos do modo 5.
             // Fonte: Genesis Plus GX, core/vdp_ctrl.c, fifo_timing_h32/h40.

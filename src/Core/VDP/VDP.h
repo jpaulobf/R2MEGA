@@ -86,7 +86,7 @@ namespace R2MEGA::Core
 
     private:
         friend class Board;
-        void archiveState(StateArchive &ar);
+        void archiveState(StateArchive &ar, unsigned version);
         void archiveRewindTransparency(StateArchive &ar, bool enabled, bool smoothDithering);
 
         static constexpr unsigned horizontalScrollWidth = 1024;
@@ -159,13 +159,15 @@ namespace R2MEGA::Core
         PlanePixel planePixel(unsigned plane, unsigned x, unsigned y, unsigned tileShift) const;
         PlanePixel windowPixel(unsigned x, unsigned y, unsigned tileShift) const;
         bool windowVisible(unsigned x, unsigned y) const;
-        void latchPlaneScroll(unsigned y);
+        void latchHorizontalScroll(unsigned y);
         void prepareSpriteLine(unsigned y);
         std::uint16_t vramWord(unsigned address) const;
         unsigned patternColor(unsigned tile, unsigned x, unsigned y, unsigned tileShift) const;
         bool interlaceMode2() const { return interlaceMode_ == 3; }
         unsigned rasterLine(unsigned y) const { return interlaceMode2() ? 2 * y + oddField_ : y; }
-        RasterSample renderSample(unsigned x, unsigned y, TransparencySample *transparency) const;
+        bool displayEnabled() const { return (registers_[1] & 0x40) != 0; }
+        void seedDisplayHistory() { displayHistory_ = displayEnabled() ? 0xffff : 0; }
+        RasterSample renderSample(unsigned x, unsigned y, bool showDisplay, TransparencySample *transparency) const;
         BackgroundSample backgroundSample(PlanePixel pixel, unsigned plane) const;
         void blendBackgroundDithering(unsigned line, unsigned visible,
                                       const std::array<DitheringColumns, 4> &columns) const;
@@ -195,6 +197,7 @@ namespace R2MEGA::Core
         bool horizontalInterruptPending_ = false;
         std::uint8_t horizontalInterruptCounter_ = 0;
         std::array<std::uint8_t, 24> registers_{};
+        std::uint16_t displayHistory_ = 0;
         std::array<std::uint16_t, 2> lineHorizontalScroll_{};
         std::array<std::uint16_t, 2> lineVerticalScroll_{};
         VRAM vram_;
