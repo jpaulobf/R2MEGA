@@ -297,6 +297,20 @@ Triagem inicial concluída de A a G.
 | Ishido - The Way of Stones (Unl) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | It Came from the Desert (Proto) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Itchy & Scratchy Game, The (Proto) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Ka-Ge-Ki - Fists of Steel | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Kawasaki Superbike Challenge | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial após a correção dos artefatos na última linha da pista. |
+| Kid Chameleon | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| King of the Monsters | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| King of the Monsters 2 | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| King Salmon - The Big Catch | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Klax (Tengen) | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| La Russa Baseball 95 | USA, Australia | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Lakers versus Celtics and the NBA Playoffs | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Landstalker (1993-07-13) (Sega Channel) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Landstalker | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Last Action Hero | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Last Battle | USA, Europe, Korea | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Lawnmower Man, The | USA, Europe | ⭐⭐⭐⭐ | Triagem inicial após a correção das faixas na Industrial Zone. A mira ainda aparece mais clara por causa do efeito Shadow/Highlight. |
 | Sonic The Hedgehog | USA | ⭐⭐⭐⭐⭐ | SFI - rodado até o início do mundo 2 |
 | Sonic The Hedgehog 2 (Rev A) (Virtual Console) | USA, Europe | ⭐⭐⭐⭐⭐ | Testado até o mundo 2, sem falhas observadas. |
 | Street Fighter II - Special Champion Edition | USA | ⭐⭐⭐⭐⭐ | Teste manual. Rodou bem no trecho testado. |
