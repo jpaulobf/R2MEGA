@@ -46,6 +46,81 @@ static void clockFrame(VDP &vdp)
         vdp.clock();
 }
 
+static void testH32DisplayBlanking()
+{
+    VDP vdp;
+    setRegister(vdp, 1, 0x44);
+    setRegister(vdp, 2, 0x30);
+    setRegister(vdp, 4, 7);
+    writeCram(vdp, 1, 0x00e0);
+    for (unsigned address = 0; address < 32; address += 2)
+        writeVram(vdp, address, 0x1111);
+
+    constexpr unsigned activeStart = VDP::masterCyclesPerLine - VDP::h32Width * VDP::masterCyclesPerDot;
+    const auto clockToPixel = [&](unsigned y, unsigned x)
+    {
+        while (vdp.line() != y || vdp.cycleInLine() < activeStart + x * VDP::masterCyclesPerDot)
+            vdp.clock();
+    };
+
+    clockToPixel(0, 40);
+    setRegister(vdp, 1, 0x04);
+    require(vdp.registerValue(1) == 0x04);
+    clockToPixel(0, 44);
+    setRegister(vdp, 1, 0x44);
+    clockToPixel(0, 244);
+    setRegister(vdp, 1, 0x04);
+    clockToPixel(1, 1);
+
+    const auto &pixels = vdp.pixels();
+    require(pixels[55] == 0xff00fc00 && pixels[56] == 0xff000000);
+    require(pixels[59] == 0xff000000 && pixels[60] == 0xff00fc00);
+    require(pixels[255] == 0xff00fc00 && pixels[VDP::width] == 0xff000000);
+}
+
+static void testColumnScrollWithHorizontalOffset()
+{
+    VDP vdp;
+    setRegister(vdp, 1, 0x44);
+    setRegister(vdp, 2, 0x30);
+    setRegister(vdp, 4, 7);
+    setRegister(vdp, 11, 4);
+    setRegister(vdp, 13, 0x3c);
+    writeVram(vdp, 0xf000, 0xfff8); // Plano A se desloca 8 pixels à esquerda.
+    writeVram(vdp, 0xf002, 3);      // Plano B se desloca 3 pixels à direita.
+    writeVsram(vdp, 0, 1);
+    writeVsram(vdp, 1, 2);
+    writeVsram(vdp, 2, 3);
+    writeVsram(vdp, 3, 4);
+    writeVsram(vdp, 38, 7);
+    writeVsram(vdp, 39, 5);
+    for (unsigned row = 0; row < 6; ++row)
+    {
+        const unsigned color = row + 1;
+        writeCram(vdp, color, std::uint16_t(2 * color));
+        writeVram(vdp, row * 4, std::uint16_t(0x1111 * color));
+        writeVram(vdp, row * 4 + 2, std::uint16_t(0x1111 * color));
+    }
+
+    vdp.setRenderLayers({false, true, false, false});
+    clockFrame(vdp);
+    const auto &pixels = vdp.pixels();
+    require(pixels[7] == 0xff240000 && pixels[8] == 0xff480000);
+    require(pixels[23] == 0xff480000 && pixels[24] == 0xff900000);
+
+    vdp.setRenderLayers({false, false, true, false});
+    clockFrame(vdp);
+    require(pixels[2] == 0xff240000 && pixels[3] == 0xff6c0000);
+    require(pixels[18] == 0xff6c0000 && pixels[19] == 0xffb40000);
+
+    setRegister(vdp, 12, 0x81);
+    clockFrame(vdp);
+    require(pixels[2] == 0xffd80000 && pixels[3] == 0xff6c0000);
+    vdp.setRenderLayers({false, true, false, false});
+    clockFrame(vdp);
+    require(pixels[7] == 0xffd80000 && pixels[8] == 0xff480000);
+}
+
 static void testInterlaceMode2()
 {
     VDP vdp;
@@ -512,6 +587,8 @@ static void testSparseTransparencyGradient()
 
 int main(int argc, char **argv)
 {
+    testH32DisplayBlanking();
+    testColumnScrollWithHorizontalOffset();
     testInterlaceMode2();
     require(argc == 2);
     testPlaneNameTableWrap();
@@ -619,10 +696,13 @@ int main(int argc, char **argv)
     require(scroll.pixels()[8] == 0xfffc0000);
     require(scroll.pixels()[16] == 0xff00fc00);
 
+    while (scroll.cycleInLine() <= VDP::horizontalInterruptCycle)
+        scroll.clock();
+    writeVsram(scroll, 1, 8); // Após o H-INT, ainda antes dos pixels visíveis.
+    require(scroll.vsramWord(1) == 8);
     while (scroll.cycleInLine() < 1000)
         scroll.clock();
     writeVram(scroll, 0xf002, 0);
-    writeVsram(scroll, 1, 8);
     clockFrame(scroll);
     require(scroll.pixels()[16] == 0xff00fc00);         // A linha em andamento usa a rolagem anterior.
     require(scroll.pixels()[VDP::width] == 0xff0000fc); // A próxima linha usa as duas novas rolagens.
