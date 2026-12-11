@@ -9,7 +9,7 @@ namespace R2MEGA::Core
     {
         constexpr std::uint32_t stateMagic = 0x444d3252; // R2MD
         // Incremente a versão ao alterar os campos ou a ordem da serialização.
-        constexpr std::uint32_t stateVersion = 6;
+        constexpr std::uint32_t stateVersion = 7;
     }
 
     std::vector<std::uint8_t> Board::saveState()
@@ -98,7 +98,7 @@ namespace R2MEGA::Core
         cartridge_.archiveState(ar, version);
         workRam_.archiveState(ar);
         audioRam_.archiveState(ar);
-        vdp_.archiveState(ar);
+        vdp_.archiveState(ar, version);
         ym2612_.archiveState(ar);
         sn76489_.archiveState(ar);
         controllers_.archiveState(ar);
@@ -175,7 +175,7 @@ namespace R2MEGA::Core
             throw std::runtime_error("Invalid PSG save state.");
     }
 
-    void VDP::archiveState(StateArchive &ar)
+    void VDP::archiveState(StateArchive &ar, unsigned version)
     {
         ar(cycleInLine_, line_, frame_, videoOutputEnabled_, interlaceMode_, oddField_, verticalInterruptPending_,
            verticalInterruptFlag_, horizontalInterruptPending_, horizontalInterruptCounter_, registers_,
@@ -203,6 +203,10 @@ namespace R2MEGA::Core
         for (auto &entry : fifo_)
             ar(entry.address, entry.value, entry.code, entry.slots, entry.dma);
         ar(fifoHead_, fifoCount_);
+        if (version >= 7)
+            ar(displayHistory_);
+        else if (ar.reading())
+            seedDisplayHistory();
         if (ar.reading() && (line_ >= linesPerFrame || cycleInLine_ >= masterCyclesPerLine ||
                              fifoHead_ >= fifo_.size() || fifoCount_ > fifo_.size() || dmaMode_ > DmaMode::Copy))
             throw std::runtime_error("Invalid VDP save state.");
