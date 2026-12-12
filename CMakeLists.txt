@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(R2MEGA VERSION 0.5.0 LANGUAGES C CXX)
+project(R2MEGA VERSION 0.5.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -26,6 +26,7 @@ add_library(R2MEGA_core STATIC
     src/Core/Cartridge/Cartridge.cpp
     src/Core/Cartridge/EEPROM24Cxx.cpp
     src/Core/CPU/Moto68000/Moto68000.cpp
+    src/Core/CPU/Moto68000/Disassembler.cpp
     src/Core/CPU/Z80/Z80.cpp
     src/Core/CPU/Z80/Z80Clock.cpp
     src/Core/VDP/VDP.cpp
@@ -72,7 +73,7 @@ if(R2MEGA_BUILD_GUI)
     add_library(R2MEGA_application STATIC
         src/Systems/Audio.cpp src/Systems/Engine.cpp src/Systems/Input.cpp
         src/Systems/RewindBuffer.cpp src/Systems/SaveStateStore.cpp
-        src/Window/Window.cpp src/Window/DisplayMenu.cpp src/Window/FullscreenController.cpp
+        src/Window/Window.cpp src/Window/DebugWindow.cpp src/Window/DisplayMenu.cpp src/Window/FullscreenController.cpp
         src/Window/FileManager.cpp
         src/Window/KeyboardConfig.cpp src/Window/KeyboardDialog.cpp)
     target_compile_features(R2MEGA_application PUBLIC cxx_std_17)
