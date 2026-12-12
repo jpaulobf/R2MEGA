@@ -16,7 +16,7 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 
 **Triagem inicial** indica que a ROM chegou pelo menos à primeira fase ou ao primeiro trecho jogável, com áudio e vídeo funcionais e sem travamentos durante o trecho testado. Falhas observadas aparecem nos comentários.
 
-Triagem inicial concluída de A a G.
+Triagem inicial concluída de A a L.
 
 | Nome do jogo | Região | Nota | Comentários |
 | --- | :---: | :---: | --- |
@@ -310,7 +310,22 @@ Triagem inicial concluída de A a G.
 | Landstalker | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Last Action Hero | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Last Battle | USA, Europe, Korea | ⭐⭐⭐⭐⭐ | Triagem inicial. |
-| Lawnmower Man, The | USA, Europe | ⭐⭐⭐⭐ | Triagem inicial após a correção das faixas na Industrial Zone. A mira ainda aparece mais clara por causa do efeito Shadow/Highlight. |
+| Lawnmower Man, The | USA, Europe | ⭐⭐⭐⭐ | Triagem inicial após a correção das faixas na Industrial Zone. A correção da mira com Shadow/Highlight foi confirmada em uma captura posterior. |
+| Legend of Galahad, The ~ Galahad | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Lemmings | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Lemmings 2 - The Tribes | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Lethal Enforcers | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Lethal Enforcers II - Gun Fighters | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| LHX Attack Chopper | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Liberty or Death | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Light Crusader | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. A oscilação da câmera ao caminhar também ocorre no BlastEm, Genesis Plus GX e Fusion 3.64. |
+| Lightening Force - Quest for the Darkstar | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Lobo (Proto) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial após a correção do espelho do contador H/V do VDP. Primeira luta jogável. |
+| Lost Vikings, The (November, 1993) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Lost Vikings, The (October, 1995) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Lost World, The - Jurassic Park | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Lotus II | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial após a correção da escrita no registrador de modo de memória ($A11000). |
+| Lotus Turbo Challenge | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Sonic The Hedgehog | USA | ⭐⭐⭐⭐⭐ | SFI - rodado até o início do mundo 2 |
 | Sonic The Hedgehog 2 (Rev A) (Virtual Console) | USA, Europe | ⭐⭐⭐⭐⭐ | Testado até o mundo 2, sem falhas observadas. |
 | Street Fighter II - Special Champion Edition | USA | ⭐⭐⭐⭐⭐ | Teste manual. Rodou bem no trecho testado. |
