@@ -2,6 +2,16 @@
 
 Todas as mudanças notáveis do R2MEGA são documentadas aqui.
 
+## v0.5.1 — Compatibilidade, Shadow/Highlight e disassembler
+
+- Adicionado o modo **Shadow/Highlight** do VDP. As prioridades dos planos e as cores especiais dos sprites agora escurecem ou clareiam a imagem conforme o efeito usado pelo jogo, inclusive com o filtro de transparência ativo.
+- Corrigidos os artefatos na última linha da pista em **Kawasaki Superbike Challenge (USA, Europe)** e as faixas na Industrial Zone de **The Lawnmower Man (USA, Europe)**, com ajustes na rolagem vertical e na temporização da exibição em H32. O Shadow/Highlight também corrigiu a intensidade da mira em **The Lawnmower Man**.
+- Corrigido o acesso aos espelhos do contador H/V do VDP (`$C00008–$C0000F`). **Lobo (Proto) (USA)** passou a chegar à primeira luta jogável.
+- A triagem inicial da [lista de compatibilidade](COMPATIBILITY_LIST.md) avançou de A–G para A–L.
+- O novo menu `Debug > Disassembler`, logo depois de `Input`, mostra as instruções do Motorola 68000, o PC, os registradores e as flags. Use `Pause`, `Continue` e `Step instruction` para controlar a execução. Clique em uma instrução ou informe um endereço hexadecimal para alternar um breakpoint. A janela acompanha a principal pelo lado direito, com 1 pixel entre as bordas.
+- O formato de save state passou para a versão 7 para preservar a temporização da exibição do VDP. O emulador continua lendo os estados anteriores da mesma ROM.
+- Corrigido o Rewind para voltar a quadros gravados com o filtro de transparência ligado mesmo depois de desativá-lo. Ao reativar o filtro, a imagem filtrada volta a ser exibida após a captura de um quadro completo.
+
 ## v0.4.9 — Rewind e sprites ilimitados
 
 - Ative `Hacks > Enable Rewind` para voltar até cerca de 10 segundos de jogo. Mantenha `Caps Lock` no teclado ou `L2` no controle pressionado para retroceder e solte para retomar a partida daquele ponto.
