@@ -112,16 +112,22 @@ namespace R2MEGA::Core
 
     void Scheduler::archiveState(StateArchive &ar, unsigned version)
     {
-        // A fase antiga do 68000 usa o mesmo divisor fixo que o YM2612.
-        ar(masterCycles_, ym2612Phase_, z80Phase_);
+        // O formato grava as duas fases fixas separadas.
+        auto ym2612Phase = fixedPhase_ % M68KDivider;
+        auto z80Phase = fixedPhase_ % Z80Divider;
+        ar(masterCycles_, ym2612Phase, z80Phase);
+        auto m68kPhase = m68kClockPercent_ == normalClockPercent ? ym2612Phase * normalClockPercent : m68kPhase_;
         if (version >= 6)
-            ar(m68kPhase_);
+            ar(m68kPhase);
         if (!ar.reading())
             return;
-        if (ym2612Phase_ >= M68KDivider || z80Phase_ >= Z80Divider || m68kPhase_ >= m68kPhasePeriod)
+        if (ym2612Phase >= M68KDivider || z80Phase >= Z80Divider || m68kPhase >= m68kPhasePeriod)
             throw std::runtime_error("Invalid scheduler save state.");
-        if (version < 6 || m68kClockPercent_ == normalClockPercent)
-            m68kPhase_ = ym2612Phase_ * normalClockPercent;
+        // Existe uma única fase comum para cada par, pois os divisores são coprimos.
+        fixedPhase_ = ym2612Phase;
+        while (fixedPhase_ % Z80Divider != z80Phase)
+            fixedPhase_ += M68KDivider;
+        m68kPhase_ = version < 6 ? ym2612Phase * normalClockPercent : m68kPhase;
     }
 
     void ControllerPorts::archiveState(StateArchive &ar)
@@ -211,7 +217,11 @@ namespace R2MEGA::Core
                              fifoHead_ >= fifo_.size() || fifoCount_ > fifo_.size() || dmaMode_ > DmaMode::Copy))
             throw std::runtime_error("Invalid VDP save state.");
         if (ar.reading())
+        {
+            invalidateTileRows();
+            updateWindowRange();
             dithering_->outputPosition = {};
+        }
     }
 
     void VDP::archiveRewindTransparency(StateArchive &ar, bool enabled, bool smoothDithering)
