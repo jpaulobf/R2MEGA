@@ -484,6 +484,16 @@ static void testCheckerboardTransparency()
     require(raw[VDP::width + 1] == green && scrolled[VDP::width + 1] == redGreen);
     require(scrolled[VDP::width + 5] == edgeBlue && scrolled[VDP::width + 6] == edgeBlue);
     require(raw[2 * VDP::width + 2] == red && scrolled[2 * VDP::width + 2] == redBlue);
+
+    vdp.endTransparencyCapture();
+    require(&vdp.transparencyPixels() == &raw);
+    for (unsigned cycle = 0; cycle < VDP::masterCyclesPerLine; ++cycle)
+        vdp.clock();
+    vdp.beginTransparencyCapture();
+    clockFrame(vdp);
+    require(&vdp.transparencyPixels() == &raw);
+    clockFrame(vdp);
+    require(vdp.transparencyPixels()[2 * VDP::width + 2] == redBlue);
 }
 
 static void testPairedTransparency()

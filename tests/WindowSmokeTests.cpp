@@ -45,6 +45,93 @@ namespace
 
     using EmulationCallbacks = R2MEGA::Window::Window::EmulationCallbacks;
 
+    void testDisassemblerWindow()
+    {
+        using namespace R2MEGA::Window;
+        std::vector<bool> states;
+        ImGuiContext *debugContext = nullptr;
+        bool paused = false;
+        unsigned steps = 0;
+        std::vector<std::uint32_t> breakpoints;
+        DebugCallbacks debug;
+        debug.setOpen = [&](bool open)
+        { states.push_back(open); };
+        debug.view = [&]()
+        {
+            debugContext = ImGui::GetCurrentContext();
+            DebugView view;
+            view.available = view.running = true;
+            view.paused = paused;
+            view.cpu.pc = 0x200;
+            view.breakpoints = breakpoints;
+            return view;
+        };
+        debug.read = [](std::uint32_t)
+        { return std::optional<std::uint16_t>(0x4e71); };
+        debug.pause = [&](bool value)
+        { paused = value; };
+        debug.step = [&]()
+        { ++steps; };
+        debug.toggleBreakpoint = [&](std::uint32_t address)
+        { breakpoints = {address}; };
+        debug.clearBreakpoints = [&]()
+        { breakpoints.clear(); };
+        Window window({}, {}, {}, {}, {}, {}, std::move(debug));
+        window.open();
+        auto *mainContext = ImGui::GetCurrentContext();
+        activateMenu(window, "Disassembler", "Debug");
+        require(states == std::vector<bool>{true} && debugContext && debugContext != mainContext &&
+                    ImGui::GetCurrentContext() == mainContext,
+                "Disassembler must open with its own ImGui context");
+
+        int count = 0;
+        SDL_Window **windows = SDL_GetWindows(&count);
+        require(windows && count == 2, "Expected two native windows");
+        auto *debugNative = std::string(SDL_GetWindowTitle(windows[0])) == "R2MEGA - Disassembler"
+                                ? windows[0]
+                                : windows[1];
+        auto *mainNative = windows[0] == debugNative ? windows[1] : windows[0];
+        SDL_free(windows);
+        const auto checkSnap = [&]()
+        {
+            int x = 0, y = 0, width = 0, debugX = 0, debugY = 0;
+            require(SDL_GetWindowPosition(mainNative, &x, &y) && SDL_GetWindowSize(mainNative, &width, nullptr) &&
+                        SDL_GetWindowPosition(debugNative, &debugX, &debugY),
+                    "Could not read the window positions");
+            require(debugX == x + width + 1 && debugY == y, "Expected a one-pixel gap between the borderless test windows");
+        };
+        checkSnap();
+        require(SDL_SetWindowPosition(mainNative, 16, 24) && window.processEvents(), "Could not move the main window");
+        checkSnap();
+
+        const auto press = [&](const char *id)
+        {
+            ImGui::SetCurrentContext(debugContext);
+            auto *panel = ImGui::FindWindowByName("Disassembler");
+            require(panel != nullptr, "Disassembler panel is missing");
+            ImGui::ActivateItemByID(panel->GetID(id));
+            ImGui::SetCurrentContext(mainContext);
+            window.render();
+        };
+        press("Pause");
+        require(paused, "Pause must reach emulation");
+        press("Step instruction");
+        require(steps == 1, "Step must reach emulation");
+        press("Toggle breakpoint");
+        require(breakpoints == std::vector<std::uint32_t>{0}, "Breakpoint must use the entered address");
+        press("Clear breakpoints");
+        require(breakpoints.empty(), "Clear breakpoints must reach emulation");
+        press("Continue");
+        require(!paused, "Continue must reach emulation");
+
+        SDL_Event close{};
+        close.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+        close.window.windowID = SDL_GetWindowID(debugNative);
+        require(SDL_PushEvent(&close) && window.processEvents(), "Closing the disassembler must leave the emulator open");
+        require(states == std::vector<bool>{true, false} && ImGui::GetCurrentContext() == mainContext,
+                "Closing the disassembler must restore the main context");
+    }
+
     void testCpuOverclockMenu()
     {
         std::vector<unsigned> selected;
@@ -1172,6 +1259,7 @@ int main()
         testInputMenu();
         testKeyboardToWindow();
         testSpeedControls();
+        testDisassemblerWindow();
     }
     catch (const std::exception &error)
     {

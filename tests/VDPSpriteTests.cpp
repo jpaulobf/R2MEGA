@@ -82,6 +82,58 @@ static void setup(VDP &vdp)
     fillTile(vdp, 4, 4);
 }
 
+static void testShadowHighlight()
+{
+    VDP vdp;
+    setup(vdp);
+    setRegister(vdp, 3, 0x2c);
+    setRegister(vdp, 7, 3);
+    setRegister(vdp, 12, 0x89); // H40 com Shadow/Highlight.
+    setRegister(vdp, 17, 0x8a); // Janela a partir de x=160.
+    fillTile(vdp, 5, 14);
+    fillTile(vdp, 6, 15);
+    writeCram(vdp, 14, 0x0eee);
+    writeCram(vdp, 62, 0x00ee);
+    writeCram(vdp, 63, 0x00ee);
+
+    for (unsigned x = 0; x < 104; x += 8)
+        writeVram(vdp, 0xc000 + x / 4, 1);
+    writeVram(vdp, 0xc000 + 8 / 4, 0x8001);
+    writeVram(vdp, 0xc000 + 48 / 4, 0x8001);
+    writeVram(vdp, 0xc000 + 64 / 4, 0x8001);
+    writeVram(vdp, 0xe000 + 16 / 4, 0x8000); // B transparente clareia A.
+    writeVram(vdp, 0xc000 + 96 / 4, 0x8001);
+    writeVram(vdp, 0xb000 + 160 / 4, 0x8000); // Janela transparente clareia B.
+    writeVram(vdp, 0xe000 + 160 / 4, 2);
+
+    setSprite(vdp, 0, 128 + 32, 128, 0, 0x6005, 1);
+    setSprite(vdp, 1, 128 + 48, 128, 0, 0xe005, 2);
+    setSprite(vdp, 2, 128 + 64, 128, 0, 0xe006, 3);
+    setSprite(vdp, 3, 128 + 72, 128, 0, 2, 4);
+    setSprite(vdp, 4, 128 + 80, 128, 0, 0x8002, 5);
+    setSprite(vdp, 5, 128 + 88, 128, 0, 5, 6);
+    setSprite(vdp, 6, 128 + 96, 128, 0, 0x6006, 7);
+    setSprite(vdp, 7, 128 + 112, 128, 0, 0x6005, 8);
+    setSprite(vdp, 8, 128 + 112, 128, 0, 0x8002, 0);
+
+    constexpr auto red = 0xfffc0000u, shadowRed = 0xff7e0000u;
+    clockFrame(vdp);
+    require(pixel(vdp, 0, 0) == shadowRed);
+    require(pixel(vdp, 8, 0) == red && pixel(vdp, 16, 0) == red);
+    require(pixel(vdp, 32, 0) == red && pixel(vdp, 48, 0) == 0xfffc7e7eu);
+    require(pixel(vdp, 64, 0) == shadowRed && pixel(vdp, 72, 0) == 0xff007e00u);
+    require(pixel(vdp, 80, 0) == 0xff00fc00u && pixel(vdp, 88, 0) == 0xfffcfcfcu);
+    require(pixel(vdp, 96, 0) == red);
+    require(pixel(vdp, 104, 0) == 0xff00007eu && pixel(vdp, 112, 0) == 0xff0000fcu);
+    require(pixel(vdp, 160, 0) == 0xff00fc00u);
+    require((vdp.readStatus() & 0x0020) != 0);
+
+    setRegister(vdp, 12, 0x81);
+    clockFrame(vdp);
+    require(pixel(vdp, 0, 0) == red && pixel(vdp, 32, 0) == 0xfffcfc00u);
+    require(pixel(vdp, 112, 0) == 0xfffcfc00u);
+}
+
 static void testRenderLayers()
 {
     VDP vdp;
@@ -170,6 +222,7 @@ static void testUnlimitedSprites(bool h40)
 
 int main()
 {
+    testShadowHighlight();
     testRenderLayers();
     testUnlimitedSprites(false);
     testUnlimitedSprites(true);
