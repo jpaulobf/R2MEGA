@@ -97,6 +97,7 @@ namespace R2MEGA::Core
         void output(std::uint16_t port, std::uint8_t value) override;
 
     private:
+        friend class Scheduler;
         void archiveState(StateArchive &ar, unsigned version);
         void observe(const M68KPins &pins) override;
         bool m68kBusReady();
