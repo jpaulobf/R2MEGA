@@ -102,6 +102,18 @@ namespace R2MEGA::Core
             std::uint16_t sourceX = 0;
             std::uint16_t sourceY = 0;
         };
+        struct TileRow
+        {
+            static constexpr unsigned invalidColumn = horizontalScrollWidth / 8;
+            unsigned column = invalidColumn;
+            std::uint32_t pattern = 0;
+            std::uint16_t attribute = 0;
+            std::uint16_t sourceY = 0;
+            unsigned patternShiftMask = 0;
+
+            std::uint8_t color(unsigned x) const;
+            bool priority() const { return (attribute & 0x8000) != 0; }
+        };
         struct BackgroundSample
         {
             std::uint32_t color = 0;
@@ -159,9 +171,12 @@ namespace R2MEGA::Core
             Fill,
             Copy
         };
-        PlanePixel planePixel(unsigned plane, unsigned x, unsigned y, unsigned tileShift) const;
-        PlanePixel windowPixel(unsigned x, unsigned y, unsigned tileShift) const;
-        bool windowVisible(unsigned x, unsigned y) const;
+        PlanePixel planePixel(unsigned plane, unsigned x, unsigned y, unsigned tileShift);
+        PlanePixel windowPixel(unsigned x, unsigned y, unsigned tileShift);
+        TileRow fetchPlaneRow(unsigned plane, unsigned column, unsigned x, unsigned y, unsigned tileShift) const;
+        TileRow fetchTileRow(unsigned column, unsigned entryAddress, unsigned y, unsigned tileShift) const;
+        void invalidateTileRows();
+        void updateWindowRange();
         void latchHorizontalScroll(unsigned y);
         void prepareSpriteLine(unsigned y);
         std::uint16_t vramWord(unsigned address) const;
@@ -170,7 +185,7 @@ namespace R2MEGA::Core
         unsigned rasterLine(unsigned y) const { return interlaceMode2() ? 2 * y + oddField_ : y; }
         bool displayEnabled() const { return (registers_[1] & 0x40) != 0; }
         void seedDisplayHistory() { displayHistory_ = displayEnabled() ? 0xffff : 0; }
-        RasterSample renderSample(unsigned x, unsigned y, bool showDisplay, TransparencySample *transparency) const;
+        RasterSample renderSample(unsigned x, unsigned y, bool showDisplay, TransparencySample *transparency);
         BackgroundSample backgroundSample(PlanePixel pixel, unsigned plane) const;
         static std::uint32_t composeSprite(std::uint32_t background, bool shadow,
                                            bool shadowHighlight, PlanePixel sprite, std::uint32_t spriteColor);
@@ -205,6 +220,9 @@ namespace R2MEGA::Core
         std::uint16_t displayHistory_ = 0;
         std::array<std::uint16_t, 2> lineHorizontalScroll_{};
         std::array<std::uint16_t, 2> lineVerticalScroll_{};
+        std::array<TileRow, 2> planeRows_{};
+        TileRow windowRow_;
+        unsigned windowStart_ = 0, windowWidth_ = 0;
         VRAM vram_;
         CRAM cram_;
         std::array<std::uint32_t, CRAM::size()> rgbPalette_{};

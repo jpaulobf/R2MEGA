@@ -52,6 +52,8 @@ namespace R2MEGA::Core
         displayHistory_ = 0;
         lineHorizontalScroll_.fill(0);
         lineVerticalScroll_.fill(0);
+        invalidateTileRows();
+        updateWindowRange();
         vram_.clear();
         cram_.clear();
         rgbPalette_.fill(0);
@@ -110,6 +112,8 @@ namespace R2MEGA::Core
             if (offset == 0)
             {
                 latchHorizontalScroll(line_);
+                invalidateTileRows();
+                updateWindowRange();
                 prepareSpriteLine(line_);
             }
             const bool h40 = (registers_[12] & 1) != 0;
@@ -229,18 +233,51 @@ namespace R2MEGA::Core
         lineHorizontalScroll_ = {vramWord(address), vramWord(address + 2)};
     }
 
-    VDP::PlanePixel VDP::planePixel(unsigned plane, unsigned x, unsigned y, unsigned tileShift) const
+    void VDP::invalidateTileRows()
     {
-        // O registrador 16 define largura e altura em blocos de oito pixels.
+        planeRows_[0].column = planeRows_[1].column = windowRow_.column = TileRow::invalidColumn;
+    }
+
+    std::uint8_t VDP::TileRow::color(unsigned x) const
+    {
+        const unsigned shift = ((x & 7) * 4) ^ patternShiftMask;
+        const auto color = (pattern >> shift) & 15;
+        return color ? std::uint8_t(((attribute >> 9) & 0x30) | color) : 0;
+    }
+
+    VDP::TileRow VDP::fetchTileRow(unsigned column, unsigned entryAddress, unsigned y, unsigned tileShift) const
+    {
+        const auto attribute = vramWord(entryAddress);
+        const unsigned rowMask = (1u << tileShift) - 1;
+        const unsigned tileY = (y ^ ((attribute & 0x1000) ? rowMask : 0)) & rowMask;
+        const auto address = std::uint16_t((unsigned(attribute) << (tileShift + 2)) + tileY * 4);
+        const auto pattern = (std::uint32_t(vramWord(address)) << 16) | vramWord(address + 2);
+        return {column, pattern, attribute, static_cast<std::uint16_t>(y & (verticalScrollRange - 1)),
+                attribute & 0x0800 ? 0u : 28u};
+    }
+
+    VDP::PlanePixel VDP::planePixel(unsigned plane, unsigned x, unsigned y, unsigned tileShift)
+    {
+        // Os limites de coluna do scroll vertical coincidem com limites de tiles.
+        const unsigned scrollX = (x - lineHorizontalScroll_[plane]) & (horizontalScrollWidth - 1);
+        const unsigned column = scrollX >> 3;
+        auto &tile = planeRows_[plane];
+        if (tile.column != column)
+            tile = fetchPlaneRow(plane, column, x, y, tileShift);
+        // Preserva a coordenada antes da repetição do plano para distinguir cópias na mesma linha.
+        return {tile.color(scrollX), tile.priority(), static_cast<std::uint16_t>(scrollX), tile.sourceY};
+    }
+
+    VDP::TileRow VDP::fetchPlaneRow(unsigned plane, unsigned column, unsigned x, unsigned y, unsigned tileShift) const
+    {
         static constexpr unsigned widths[4]{32, 64, 32, 128};
         static constexpr unsigned heights[4]{32, 64, 96, 128};
         const unsigned cellsWide = widths[registers_[16] & 3];
         const unsigned cellsHigh = heights[(registers_[16] >> 4) & 3];
-        const unsigned horizontalScroll = lineHorizontalScroll_[plane];
         unsigned verticalScroll = lineVerticalScroll_[plane];
         if (registers_[11] & 4)
         {
-            const unsigned fineScroll = horizontalScroll & 15;
+            const unsigned fineScroll = lineHorizontalScroll_[plane] & 15;
             if (x >= fineScroll)
                 verticalScroll = vsram_.read(2 * ((x - fineScroll) >> 4) + plane);
             else
@@ -250,55 +287,51 @@ namespace R2MEGA::Core
                 verticalScroll = (registers_[12] & 1) ? (vsram_.read(38) & vsram_.read(39)) : 0;
             }
         }
-        verticalScroll &= (128u << tileShift) - 1;
-        // Preserva a coordenada antes da repetição do plano para distinguir cópias na mesma linha.
-        const unsigned scrollX = (x - horizontalScroll) & (horizontalScrollWidth - 1);
-        const unsigned sourceX = scrollX & (cellsWide * 8 - 1);
-        const unsigned scrolledY = y + verticalScroll;
-        // As alturas de 32, 64 e 128 células permitem usar uma máscara para a rolagem.
+        const unsigned scrolledY = y + (verticalScroll & ((128u << tileShift) - 1));
         const unsigned row = scrolledY >> tileShift;
         const unsigned cellY = cellsHigh == 96 ? row % 96 : row & (cellsHigh - 1);
-        const unsigned cellX = sourceX >> 3;
+        const unsigned cellX = column & (cellsWide - 1);
         const unsigned base = plane == 0
                                   ? (unsigned(registers_[2] & 0x38) << 10)
                                   : (unsigned(registers_[4] & 7) << 13);
         // O endereço da tabela de cada plano volta ao início a cada 8 KiB.
         const unsigned rowOffset = (2 * cellY * cellsWide) & 0x1fff;
-        const auto entryAddress = std::uint16_t(base + rowOffset + 2 * cellX);
-        const auto attribute = vramWord(entryAddress);
-        const unsigned tileX = (attribute & 0x0800) ? 7 - (sourceX & 7) : sourceX & 7;
-        const unsigned rowMask = (1u << tileShift) - 1;
-        const unsigned tileY = (scrolledY ^ ((attribute & 0x1000) ? rowMask : 0)) & rowMask;
-        const unsigned color = patternColor(attribute, tileX, tileY, tileShift);
-        return {color ? std::uint8_t(((attribute >> 9) & 0x30) | color) : std::uint8_t{0},
-                (attribute & 0x8000) != 0, static_cast<std::uint16_t>(scrollX),
-                static_cast<std::uint16_t>(scrolledY & (verticalScrollRange - 1))};
+        return fetchTileRow(column, base + rowOffset + 2 * cellX, scrolledY, tileShift);
     }
 
-    bool VDP::windowVisible(unsigned x, unsigned y) const
+    void VDP::updateWindowRange()
     {
         const unsigned horizontalBoundary = (registers_[17] & 0x1f) * 16;
         const unsigned verticalBoundary = (registers_[18] & 0x1f) * 8;
-        const bool horizontal = (registers_[17] & 0x80) ? x >= horizontalBoundary
-                                                        : x < horizontalBoundary;
-        const bool vertical = (registers_[18] & 0x80) ? y >= verticalBoundary
-                                                      : y < verticalBoundary;
-        return horizontal || vertical;
+        const bool entireLine = (registers_[18] & 0x80) ? line_ >= verticalBoundary : line_ < verticalBoundary;
+        if (entireLine)
+        {
+            windowStart_ = 0;
+            windowWidth_ = width;
+        }
+        else if (registers_[17] & 0x80)
+        {
+            windowStart_ = std::min(horizontalBoundary, width);
+            windowWidth_ = width - windowStart_;
+        }
+        else
+        {
+            windowStart_ = 0;
+            windowWidth_ = horizontalBoundary;
+        }
     }
 
-    VDP::PlanePixel VDP::windowPixel(unsigned x, unsigned y, unsigned tileShift) const
+    VDP::PlanePixel VDP::windowPixel(unsigned x, unsigned y, unsigned tileShift)
     {
-        const bool h40 = (registers_[12] & 1) != 0;
-        const unsigned base = unsigned(registers_[3] & (h40 ? 0x3c : 0x3e)) << 10;
-        const unsigned cellsWide = h40 ? 64 : 32;
-        const auto entryAddress = std::uint16_t(base + 2 * ((y >> tileShift) * cellsWide + (x >> 3)));
-        const auto attribute = vramWord(entryAddress);
-        const unsigned tileX = (attribute & 0x0800) ? 7 - (x & 7) : x & 7;
-        const unsigned rowMask = (1u << tileShift) - 1;
-        const unsigned tileY = (y ^ ((attribute & 0x1000) ? rowMask : 0)) & rowMask;
-        const unsigned color = patternColor(attribute, tileX, tileY, tileShift);
-        return {color ? std::uint8_t(((attribute >> 9) & 0x30) | color) : std::uint8_t{0},
-                (attribute & 0x8000) != 0};
+        const unsigned column = x >> 3;
+        if (windowRow_.column != column)
+        {
+            const bool h40 = (registers_[12] & 1) != 0;
+            const unsigned base = unsigned(registers_[3] & (h40 ? 0x3c : 0x3e)) << 10;
+            const unsigned cellsWide = h40 ? 64 : 32;
+            windowRow_ = fetchTileRow(column, base + 2 * ((y >> tileShift) * cellsWide + column), y, tileShift);
+        }
+        return {windowRow_.color(x), windowRow_.priority()};
     }
 
     std::uint16_t VDP::vramWord(unsigned address) const
@@ -395,7 +428,7 @@ namespace R2MEGA::Core
     }
 
     VDP::RasterSample VDP::renderSample(unsigned x, unsigned y, bool showDisplay,
-                                        TransparencySample *transparency) const
+                                        TransparencySample *transparency)
     {
         if (!showDisplay)
             return {{backdropColor()}};
@@ -403,7 +436,8 @@ namespace R2MEGA::Core
         const auto sprite = renderLayers_.sprites ? spriteLine_[x] : PlanePixel{};
         const auto spriteColor = sprite.color ? paletteColor(sprite.color) : 0;
         // A janela substitui o plano A inclusive nos pixels transparentes.
-        const bool window = windowVisible(x, y);
+        // A subtração sem sinal também exclui os pixels à esquerda da faixa.
+        const bool window = x - windowStart_ < windowWidth_;
         const unsigned tileShift = 3 + interlaceMode2();
         const unsigned rasterY = rasterLine(y);
         PlanePixel a;
@@ -1026,6 +1060,9 @@ namespace R2MEGA::Core
                     const auto oldValue = registers_[index];
                     const auto enabled = value & ~oldValue;
                     registers_[index] = std::uint8_t(value);
+                    invalidateTileRows();
+                    if (index == 17 || index == 18)
+                        updateWindowRange();
                     if (index == 12 && ((value ^ oldValue) & 1))
                         seedDisplayHistory();
                     if (index == 0 && (enabled & 0x10) && horizontalInterruptPending_)
@@ -1101,6 +1138,7 @@ namespace R2MEGA::Core
                 value = std::uint16_t((value << 8) | (value >> 8));
             vram_.write(aligned, std::uint8_t(value >> 8));
             vram_.write(aligned + 1, std::uint8_t(value));
+            invalidateTileRows();
             break;
         }
         case 3:
@@ -1118,7 +1156,10 @@ namespace R2MEGA::Core
             const unsigned index = (address & 0x7e) >> 1;
             // A escrita usa um slot, mesmo quando o endereço não seleciona uma célula física.
             if (index < VSRAM::size())
+            {
                 vsram_.write(index, value & 0x07ff);
+                invalidateTileRows();
+            }
             break;
         }
         default:
@@ -1295,6 +1336,7 @@ namespace R2MEGA::Core
             }
             dmaSlots_ = 0;
             vram_.write(address_, dmaCopyByte_);
+            invalidateTileRows();
             dmaSource_ = (dmaSource_ + 1) & 0xffff;
             address_ = std::uint16_t(address_ + registers_[15]);
         }
@@ -1304,6 +1346,7 @@ namespace R2MEGA::Core
             {
                 // O byte alto do Fill vai para a via oposta do par na VRAM.
                 vram_.write(address_ ^ 1, std::uint8_t(dmaFillValue_ >> 8));
+                invalidateTileRows();
                 address_ = std::uint16_t(address_ + registers_[15]);
             }
             else
