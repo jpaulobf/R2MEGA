@@ -202,10 +202,8 @@ namespace R2MEGA::Core
             }
         }
 
-        bool combinedMoveOpcode(std::uint16_t opcode)
+        bool validMoveOperands(std::uint16_t opcode)
         {
-            if ((opcode >> 12) < 1 || (opcode >> 12) > 3)
-                return false;
             const bool byte = (opcode >> 12) == 1;
             const unsigned sourceMode = (opcode >> 3) & 7, sourceReg = opcode & 7;
             const unsigned targetMode = (opcode >> 6) & 7, targetReg = (opcode >> 9) & 7;
@@ -2853,7 +2851,6 @@ namespace R2MEGA::Core
     void Moto68000::clock()
     {
         ++state_.cycles;
-        const auto instructionsBefore = state_.instructions;
         pins_ = {};
         if (halted_)
         {
@@ -2870,81 +2867,64 @@ namespace R2MEGA::Core
             clockReturn();
             return;
         }
-        if (memoryOp_ == MemoryOp::Scc)
-        {
-            clockScc();
-            return;
-        }
-        if (controlOp_ != ControlOp::None)
+        if (controlOp_ != ControlOp::None && memoryOp_ != MemoryOp::Scc)
         {
             clockControl();
             return;
         }
-        if (memoryOp_ == MemoryOp::CombinedMove)
+        switch (memoryOp_)
         {
+        case MemoryOp::None:
+        case MemoryOp::Lea:
+            break;
+        case MemoryOp::CombinedMove:
             clockCombinedMove();
             return;
-        }
-        if (memoryOp_ == MemoryOp::TestClearCompare)
-        {
+        case MemoryOp::TestClearCompare:
             clockTestClearCompare();
             return;
-        }
-        if (memoryOp_ == MemoryOp::Arithmetic)
-        {
+        case MemoryOp::Arithmetic:
             clockArithmetic();
             return;
-        }
-        if (memoryOp_ == MemoryOp::MultiplyDivide)
-        {
+        case MemoryOp::MultiplyDivide:
             clockMultiplyDivide();
             return;
-        }
-        if (memoryOp_ == MemoryOp::ExtendedArithmetic)
-        {
+        case MemoryOp::ExtendedArithmetic:
             clockExtendedArithmetic();
             return;
-        }
-        if (memoryOp_ == MemoryOp::StatusImmediate)
-        {
+        case MemoryOp::StatusImmediate:
             clockStatusImmediate();
             return;
-        }
-        if (memoryOp_ == MemoryOp::BitOperation)
-        {
+        case MemoryOp::BitOperation:
             clockBitOperation();
             return;
-        }
-        if (memoryOp_ == MemoryOp::RegisterOperation)
-        {
+        case MemoryOp::RegisterOperation:
             clockRegisterOperation();
             return;
-        }
-        if (memoryOp_ == MemoryOp::ShiftRotate)
-        {
+        case MemoryOp::ShiftRotate:
             clockShiftRotate();
             return;
-        }
-        if (memoryOp_ == MemoryOp::Movep)
-        {
+        case MemoryOp::Movep:
             clockMovep();
             return;
-        }
-        if (memoryOp_ == MemoryOp::Movem)
-        {
+        case MemoryOp::Movem:
             clockMovem();
             return;
-        }
-        if (memoryOp_ == MemoryOp::StatusMove)
-        {
+        case MemoryOp::StatusMove:
             clockStatusMove();
             return;
-        }
-        if (memoryOp_ == MemoryOp::Frame)
-        {
+        case MemoryOp::Frame:
             clockFrame();
             return;
+        case MemoryOp::Scc:
+            clockScc();
+            return;
         }
+        clockPrefetch();
+    }
+
+    void Moto68000::clockPrefetch()
+    {
         // Os 16 ciclos iniciais completam os 40 ciclos totais com seis leituras de quatro ciclos.
         if (!active_ || (!resetComplete() && startupCycles_ < 16))
         {
@@ -2954,8 +2934,10 @@ namespace R2MEGA::Core
             return;
         }
 
-        if (resetComplete() && !branchActive_ && !quickLongActive_ &&
-            memoryOp_ == MemoryOp::None && busPhase_ == 0)
+        const auto instructionsBefore = state_.instructions;
+        const bool atBoundary = resetComplete() && !branchActive_ && !quickLongActive_ &&
+                                memoryOp_ == MemoryOp::None && busPhase_ == 0;
+        if (atBoundary)
         {
             if (tracePending_)
             {
@@ -2985,10 +2967,57 @@ namespace R2MEGA::Core
             return;
         }
 
-        if (resetComplete() && !branchActive_ && !quickLongActive_ && memoryOp_ == MemoryOp::None && busPhase_ == 0)
-        {
+        const auto opcode = state_.prefetch[0];
+        if (atBoundary)
             traceInstruction_ = (state_.sr & 0x8000) != 0;
-            const auto opcode = state_.prefetch[0];
+        // NOP e MOVEQ terminam na busca comum, sem aguardar uma micro-operação.
+        if (atBoundary && opcode != 0x4e71 && (opcode & 0xf100) != 0x7000)
+        {
+            const auto family = opcode >> 12;
+            if (family >= 1 && family <= 3)
+            {
+                if (!validMoveOperands(opcode))
+                {
+                    beginException(4, state_.pc, false);
+                    bus_.observe(pins_);
+                    return;
+                }
+                memoryOp_ = MemoryOp::CombinedMove;
+                auto &move = combinedMove_;
+                move = {};
+                move.size = family == 1 ? 1 : family == 2 ? 4
+                                                          : 2;
+                move.sourceMode = (opcode >> 3) & 7;
+                move.sourceReg = opcode & 7;
+                move.targetMode = (opcode >> 6) & 7;
+                move.targetReg = (opcode >> 9) & 7;
+                move.immediate = move.sourceMode == 7 && move.sourceReg == 4;
+                move.sourceExtensions = moveExtensionWords(
+                    move.sourceMode, move.sourceReg, move.size);
+                move.targetExtensions = moveExtensionWords(
+                    move.targetMode, move.targetReg, move.size);
+                move.sourceFetchesLeft = move.sourceExtensions;
+                move.specialAbsoluteLong =
+                    ((move.sourceMode >= 2 && move.sourceMode <= 6) ||
+                     (move.sourceMode == 7 && move.sourceReg <= 3)) &&
+                    move.targetMode == 7 && move.targetReg == 1;
+                move.targetFetchesLeft = move.targetExtensions -
+                                         (move.specialAbsoluteLong ? 1 : 0);
+                // Pré-decremento e indexação consomem dois ciclos internos adicionais.
+                move.sourceIdle = move.sourceMode == 4 || move.sourceMode == 6 ||
+                                          (move.sourceMode == 7 && move.sourceReg == 3)
+                                      ? 2
+                                      : 0;
+                move.targetIdle = move.targetMode == 6 ? 2 : 0;
+                if (move.sourceExtensions)
+                    move.sourceExtension[0] = state_.prefetch[1];
+                else if (move.targetExtensions)
+                    move.targetExtension[0] = state_.prefetch[1];
+                else
+                    move.nextOpcode = state_.prefetch[1];
+                clockCombinedMove();
+                return;
+            }
             if (opcode == 0x4e70 || opcode == 0x4e72 || opcode == 0x4e76)
             {
                 if (opcode != 0x4e76 && !(state_.sr & 0x2000))
@@ -3301,44 +3330,6 @@ namespace R2MEGA::Core
                 memoryStage_ = 0;
                 memoryValue_ = 0;
                 memoryIdle_ = mode == 6 || (mode == 7 && reg == 3) ? 2 : 0;
-            }
-            else if (combinedMoveOpcode(opcode))
-            {
-                memoryOp_ = MemoryOp::CombinedMove;
-                auto &move = combinedMove_;
-                move = {};
-                move.size = (opcode >> 12) == 1 ? 1 : (opcode >> 12) == 2 ? 4
-                                                                          : 2;
-                move.sourceMode = (opcode >> 3) & 7;
-                move.sourceReg = opcode & 7;
-                move.targetMode = (opcode >> 6) & 7;
-                move.targetReg = (opcode >> 9) & 7;
-                move.immediate = move.sourceMode == 7 && move.sourceReg == 4;
-                move.sourceExtensions = moveExtensionWords(
-                    move.sourceMode, move.sourceReg, move.size);
-                move.targetExtensions = moveExtensionWords(
-                    move.targetMode, move.targetReg, move.size);
-                move.sourceFetchesLeft = move.sourceExtensions;
-                move.specialAbsoluteLong =
-                    ((move.sourceMode >= 2 && move.sourceMode <= 6) ||
-                     (move.sourceMode == 7 && move.sourceReg <= 3)) &&
-                    move.targetMode == 7 && move.targetReg == 1;
-                move.targetFetchesLeft = move.targetExtensions -
-                                         (move.specialAbsoluteLong ? 1 : 0);
-                // Pré-decremento e indexação consomem dois ciclos internos adicionais.
-                move.sourceIdle = move.sourceMode == 4 || move.sourceMode == 6 ||
-                                          (move.sourceMode == 7 && move.sourceReg == 3)
-                                      ? 2
-                                      : 0;
-                move.targetIdle = move.targetMode == 6 ? 2 : 0;
-                if (move.sourceExtensions)
-                    move.sourceExtension[0] = state_.prefetch[1];
-                else if (move.targetExtensions)
-                    move.targetExtension[0] = state_.prefetch[1];
-                else
-                    move.nextOpcode = state_.prefetch[1];
-                clockCombinedMove();
-                return;
             }
             else if ((opcode & 0xf138) == 0xb108 && ((opcode >> 6) & 3) != 3)
             {
@@ -3930,7 +3921,7 @@ namespace R2MEGA::Core
                 clockArithmetic();
                 return;
             }
-            else if (opcode != 0x4e71 && (opcode & 0xf100) != 0x7000)
+            else
             {
                 beginException(4, state_.pc, false);
                 bus_.observe(pins_);
@@ -3956,7 +3947,6 @@ namespace R2MEGA::Core
             return;
         }
 
-        const auto opcode = state_.prefetch[0];
         const std::uint32_t address = !resetComplete()             ? (resetRead_ < 4 ? resetRead_ * 2 : state_.pc + (resetRead_ - 4) * 2)
                                       : branchActive_              ? branchDbccExpired_
                                                                          ? (branchRead_ == 0 ? state_.pc + 2 + signedWord(state_.prefetch[1])

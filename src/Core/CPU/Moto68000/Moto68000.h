@@ -76,6 +76,7 @@ namespace R2MEGA::Core
         void beginFault(unsigned vector, std::uint32_t address, bool write,
                         unsigned functionCode);
         void clockException();
+        void clockPrefetch();
         void clockInterruptAcknowledge();
         void clockReturn();
         void writeStatusRegister(std::uint16_t value);
