@@ -10,6 +10,11 @@ namespace R2MEGA::Core
         return (a & b & 0x00ffffffu) + (((a ^ b) & 0x00fefefeu) >> 1);
     }
 
+    static std::uint32_t shadowColor(std::uint32_t color)
+    {
+        return (color & 0xff000000u) | ((color & 0x00fefefeu) >> 1);
+    }
+
     static constexpr unsigned checkerOpacity = 50;
     static constexpr unsigned edgeOpacity = 30;
     // O bit alto separa os pares das heurísticas de borda para xadrez de 1×1.
@@ -137,7 +142,7 @@ namespace R2MEGA::Core
                                                      transparencyRow ? &(*transparencyRow)[x] : nullptr);
                     samples[x] = sample.background;
                     visibleSprites[x] = sample.spriteColor != 0;
-                    pixels_[line_ * width + x] = sample.spriteColor ? paletteColor(sample.spriteColor)
+                    pixels_[line_ * width + x] = sample.spriteColor ? sample.spriteColor
                                                                     : sample.background.color | 0xff000000u;
                 }
             }
@@ -292,9 +297,8 @@ namespace R2MEGA::Core
         const unsigned rowMask = (1u << tileShift) - 1;
         const unsigned tileY = (y ^ ((attribute & 0x1000) ? rowMask : 0)) & rowMask;
         const unsigned color = patternColor(attribute, tileX, tileY, tileShift);
-        if (color == 0)
-            return {};
-        return {std::uint8_t(((attribute >> 9) & 0x30) | color), (attribute & 0x8000) != 0};
+        return {color ? std::uint8_t(((attribute >> 9) & 0x30) | color) : std::uint8_t{0},
+                (attribute & 0x8000) != 0};
     }
 
     std::uint16_t VDP::vramWord(unsigned address) const
@@ -395,8 +399,9 @@ namespace R2MEGA::Core
     {
         if (!showDisplay)
             return {{backdropColor()}};
+        const bool shadowHighlight = (registers_[12] & 8) != 0;
         const auto sprite = renderLayers_.sprites ? spriteLine_[x] : PlanePixel{};
-        const std::uint8_t highSprite = sprite.priority ? sprite.color : 0;
+        const auto spriteColor = sprite.color ? paletteColor(sprite.color) : 0;
         // A janela substitui o plano A inclusive nos pixels transparentes.
         const bool window = windowVisible(x, y);
         const unsigned tileShift = 3 + interlaceMode2();
@@ -414,20 +419,44 @@ namespace R2MEGA::Core
         {
             transparency->planes[0] = {a.color ? paletteColor(a.color) : 0, a, !window && renderLayers_.planeA};
             transparency->planes[1] = {b.color ? paletteColor(b.color) : 0, b, renderLayers_.planeB};
-            transparency->sprite = sprite.color ? paletteColor(sprite.color) : 0;
+            transparency->sprite = spriteColor;
+            transparency->spriteIndex = sprite.color;
             transparency->spritePriority = sprite.priority;
             transparency->backdrop = backdropColor();
+            transparency->shadowHighlight = shadowHighlight;
         }
 
-        if (a.color && a.priority)
-            return {window ? BackgroundSample{paletteColor(a.color)} : backgroundSample(a, 0), highSprite};
-        if (b.color && b.priority)
-            return {backgroundSample(b, 1), highSprite};
-        if (a.color)
-            return {window ? BackgroundSample{paletteColor(a.color)} : backgroundSample(a, 0), sprite.color};
-        if (b.color)
-            return {backgroundSample(b, 1), sprite.color};
-        return {{backdropColor()}, sprite.color};
+        const bool useA = a.color && (a.priority || !b.color || !b.priority);
+        const auto plane = useA ? a : b;
+        BackgroundSample background{backdropColor()};
+        if (plane.color)
+            background = useA && window ? BackgroundSample{paletteColor(plane.color)}
+                                        : backgroundSample(plane, useA ? 0 : 1);
+        // A prioridade dos planos afeta a intensidade mesmo nos pixels transparentes.
+        const bool shadow = shadowHighlight && !a.priority && !b.priority;
+        if (shadow)
+            background.color = shadowColor(background.color);
+        if (!sprite.color || (plane.color && plane.priority && !sprite.priority))
+            return {background};
+        return {background, composeSprite(background.color | 0xff000000u, shadow,
+                                          shadowHighlight, sprite, spriteColor)};
+    }
+
+    std::uint32_t VDP::composeSprite(std::uint32_t background, bool shadow,
+                                     bool shadowHighlight, PlanePixel sprite, std::uint32_t spriteColor)
+    {
+        if (!shadowHighlight)
+            return spriteColor;
+
+        // As duas últimas cores da paleta 3 alteram a intensidade do fundo.
+        if (sprite.color == 0x3f)
+            return shadow ? background : shadowColor(background);
+        if (sprite.color == 0x3e)
+            return shadow ? background + (background & 0x00ffffffu)
+                          : shadowColor(background) + 0x007e7e7eu;
+        if (shadow && !sprite.priority && (sprite.color & 0x0f) != 0x0e)
+            return shadowColor(spriteColor);
+        return spriteColor;
     }
 
     VDP::BackgroundSample VDP::backgroundSample(PlanePixel pixel, unsigned plane) const
@@ -753,7 +782,9 @@ namespace R2MEGA::Core
                     continue;
 
                 const auto &sample = frame.samples[y][x];
-                auto color = sample.backdrop;
+                const bool shadow = sample.shadowHighlight &&
+                                    !sample.planes[0].pixel.priority && !sample.planes[1].pixel.priority;
+                auto color = shadow ? shadowColor(sample.backdrop) : sample.backdrop;
                 // Recompõe de baixo para cima: B, A/Janela e sprite em cada prioridade.
                 for (const bool priority : {false, true})
                 {
@@ -763,12 +794,13 @@ namespace R2MEGA::Core
                         if (layer.pixel.priority != priority)
                             continue;
                         if (const auto blend = frame.blends[plane][offset])
-                            color = blendTransparency(blend, color);
+                            color = blendTransparency(shadow ? shadowColor(blend) : blend, color);
                         else if (layer.color)
-                            color = layer.color;
+                            color = shadow ? shadowColor(layer.color) : layer.color;
                     }
                     if (sample.sprite && sample.spritePriority == priority)
-                        color = sample.sprite;
+                        color = composeSprite(color, shadow, sample.shadowHighlight,
+                                              {sample.spriteIndex, priority}, sample.sprite);
                 }
                 frame.output[offset] = color;
             }

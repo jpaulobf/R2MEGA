@@ -82,6 +82,7 @@ namespace R2MEGA::Core
         const Pixels &filteredPixels() const;
         // A captura fica disponível após produzir um quadro completo.
         void beginTransparencyCapture();
+        void endTransparencyCapture() { transparency_.reset(); }
         const Pixels &transparencyPixels(bool smoothDithering = false) const;
 
     private:
@@ -113,7 +114,7 @@ namespace R2MEGA::Core
         struct RasterSample
         {
             BackgroundSample background;
-            std::uint8_t spriteColor = 0;
+            std::uint32_t spriteColor = 0;
         };
         struct TransparencyPlaneSample
         {
@@ -126,7 +127,9 @@ namespace R2MEGA::Core
             std::array<TransparencyPlaneSample, 2> planes;
             std::uint32_t sprite = 0;
             std::uint32_t backdrop = 0;
+            std::uint8_t spriteIndex = 0;
             bool spritePriority = false;
+            bool shadowHighlight = false;
         };
         using TransparencyRow = std::array<TransparencySample, width>;
         struct TransparencyFrame
@@ -169,6 +172,8 @@ namespace R2MEGA::Core
         void seedDisplayHistory() { displayHistory_ = displayEnabled() ? 0xffff : 0; }
         RasterSample renderSample(unsigned x, unsigned y, bool showDisplay, TransparencySample *transparency) const;
         BackgroundSample backgroundSample(PlanePixel pixel, unsigned plane) const;
+        static std::uint32_t composeSprite(std::uint32_t background, bool shadow,
+                                           bool shadowHighlight, PlanePixel sprite, std::uint32_t spriteColor);
         void blendBackgroundDithering(unsigned line, unsigned visible,
                                       const std::array<DitheringColumns, 4> &columns) const;
         void blendSparseBackgroundDithering(unsigned line, unsigned visible,
