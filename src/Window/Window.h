@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <SDL3/SDL.h>
 #include "Systems/KeyboardMapping.h"
+#include "Window/DebugWindow.h"
 
 namespace R2MEGA::Systems
 {
@@ -98,7 +99,7 @@ namespace R2MEGA::Window
 
         explicit Window(OpenHandler openHandler = {}, VideoProvider videoProvider = {}, RunningProvider runningProvider = {},
                         VideoStatusProvider videoStatusProvider = {}, InputCallbacks inputCallbacks = {},
-                        EmulationCallbacks emulationCallbacks = {});
+                        EmulationCallbacks emulationCallbacks = {}, DebugCallbacks debugCallbacks = {});
 
         ~Window();
 

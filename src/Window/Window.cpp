@@ -43,6 +43,8 @@ namespace R2MEGA::Window
         VideoStatusProvider videoStatusProvider;
         InputCallbacks inputCallbacks;
         EmulationCallbacks emulationCallbacks;
+        DebugCallbacks debugCallbacks;
+        std::unique_ptr<DebugWindow> debugger;
         FileManager files;
         KeyboardConfig keyboardConfig;
         KeyboardDialog keyboardDialog;
@@ -56,10 +58,11 @@ namespace R2MEGA::Window
         std::uint64_t refreshPeriod = 0;
         explicit Impl(OpenHandler handler, VideoProvider video,
                       RunningProvider running, VideoStatusProvider status, InputCallbacks input,
-                      EmulationCallbacks emulation)
+                      EmulationCallbacks emulation, DebugCallbacks debug)
             : openHandler(std::move(handler)), videoProvider(std::move(video)),
               runningProvider(std::move(running)), videoStatusProvider(std::move(status)),
               inputCallbacks(std::move(input)), emulationCallbacks(std::move(emulation)),
+              debugCallbacks(std::move(debug)),
               files([this](const std::filesystem::path &path)
                     {
                 if (!openHandler) throw std::runtime_error("ROM loading is unavailable.");
@@ -198,6 +201,7 @@ namespace R2MEGA::Window
 
         ~Impl()
         {
+            debugger.reset();
             if (rendererReady)
                 ImGui_ImplSDLRenderer3_Shutdown();
             if (platformReady)
@@ -217,10 +221,10 @@ namespace R2MEGA::Window
 
     Window::Window(OpenHandler openHandler, VideoProvider videoProvider,
                    RunningProvider runningProvider, VideoStatusProvider videoStatusProvider,
-                   InputCallbacks inputCallbacks, EmulationCallbacks emulationCallbacks)
+                   InputCallbacks inputCallbacks, EmulationCallbacks emulationCallbacks, DebugCallbacks debugCallbacks)
         : impl_(std::make_unique<Impl>(std::move(openHandler), std::move(videoProvider), std::move(runningProvider),
                                        std::move(videoStatusProvider), std::move(inputCallbacks),
-                                       std::move(emulationCallbacks))) {}
+                                       std::move(emulationCallbacks), std::move(debugCallbacks))) {}
     Window::~Window() = default;
 
     void Window::open()
@@ -261,6 +265,7 @@ namespace R2MEGA::Window
         if (!ImGui_ImplSDLRenderer3_Init(s.renderer))
             throw std::runtime_error("Unable to initialize the ImGui renderer backend.");
         s.rendererReady = true;
+        s.debugger = std::make_unique<DebugWindow>(s.window, s.debugCallbacks);
     }
 
     bool Window::processEvents()
@@ -270,10 +275,13 @@ namespace R2MEGA::Window
             throw std::logic_error("Open the window before processing events.");
         bool resized = false;
         bool leftFullscreen = false;
+        bool snapDebugger = false;
         const auto windowID = SDL_GetWindowID(s.window);
         SDL_Event event;
         while (SDL_PollEvent(&event))
         {
+            if (s.debugger->processEvent(event))
+                continue;
             if (s.keyboardDialog.processEvent(event, windowID))
                 continue;
             if (event.type == SDL_EVENT_KEY_DOWN && event.key.windowID == windowID && !event.key.repeat &&
@@ -291,6 +299,11 @@ namespace R2MEGA::Window
                 }
             }
             ImGui_ImplSDL3_ProcessEvent(&event);
+            if ((event.type == SDL_EVENT_WINDOW_MOVED || event.type == SDL_EVENT_WINDOW_RESIZED ||
+                 event.type == SDL_EVENT_WINDOW_RESTORED || event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN ||
+                 event.type == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED) &&
+                event.window.windowID == windowID)
+                snapDebugger = true;
             if (event.type == SDL_EVENT_WINDOW_RESIZED && event.window.windowID == windowID)
                 resized = true;
             if (event.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN && event.window.windowID == windowID)
@@ -345,6 +358,8 @@ namespace R2MEGA::Window
         }
         if (resized && !leftFullscreen)
             s.centerWindow();
+        if (snapDebugger)
+            s.debugger->snapToParent();
         return s.running;
     }
 
@@ -526,6 +541,26 @@ namespace R2MEGA::Window
                 ImGui::Separator();
                 if (ImGui::MenuItem("Configure Keyboard..."))
                     s.keyboardDialog.open();
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu("Debug"))
+            {
+                if (ImGui::MenuItem("Disassembler", nullptr, s.debugger->isOpen()))
+                {
+                    if (s.debugger->isOpen())
+                        s.debugger->close();
+                    else
+                    {
+                        try
+                        {
+                            s.debugger->open();
+                        }
+                        catch (const std::exception &error)
+                        {
+                            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Disassembler", error.what(), s.window);
+                        }
+                    }
+                }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("Hacks"))
@@ -715,5 +750,6 @@ namespace R2MEGA::Window
             throw std::runtime_error(SDL_GetError());
         if (requestedFullscreen != FullscreenMode::Off)
             s.setFullscreen(requestedFullscreen);
+        s.debugger->render();
     }
 }
