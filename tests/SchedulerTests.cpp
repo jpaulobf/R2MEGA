@@ -74,4 +74,22 @@ int main()
     scheduler.advance(3);
     require(scheduler.clock());
     require(target.events.substr(target.events.size() - 3) == "VFM");
+
+    // O overclock precisa partir da fase atual do YM2612 ao sair do clock padrão.
+    // Ao voltar a 100%, a fase fracionária anterior deixa de determinar as bordas.
+    scheduler.advance(4);
+    scheduler.setM68KClockPercent(137);
+    require(!scheduler.clock());
+    require(!scheduler.clock());
+    require(scheduler.clock());
+    scheduler.advance(4);
+    scheduler.setM68KClockPercent(100);
+    require(!scheduler.clock());
+    require(!scheduler.clock());
+    require(scheduler.clock());
+    require(target.events.substr(target.events.size() - 3) == "VFM");
+    scheduler.advance(5);
+    scheduler.setM68KClockPercent(137);
+    require(!scheduler.clock());
+    require(scheduler.clock());
 }

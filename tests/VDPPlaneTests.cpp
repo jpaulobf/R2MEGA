@@ -78,6 +78,60 @@ static void testH32DisplayBlanking()
     require(pixels[255] == 0xff00fc00 && pixels[VDP::width] == 0xff000000);
 }
 
+static void testTileWritesDuringLine()
+{
+    VDP vdp;
+    vdp.setRenderLayers({false, false, true, true});
+    setRegister(vdp, 1, 0x44);
+    setRegister(vdp, 3, 0x28);
+    setRegister(vdp, 4, 7);
+    setRegister(vdp, 11, 4);
+    writeCram(vdp, 1, 0x000e);
+    writeCram(vdp, 2, 0x00e0);
+    writeCram(vdp, 3, 0x0e00);
+    writeVram(vdp, 0xc002, 1);
+    writeVram(vdp, 0xa004, 1);
+    writeVram(vdp, 0xe002, 1);
+    writeVram(vdp, 32, 0x1111);
+    writeVram(vdp, 34, 0x1111);
+    writeVram(vdp, 38, 0x3333);
+    writeVram(vdp, 64, 0x2222);
+    writeVram(vdp, 66, 0x2222);
+    writeVram(vdp, 68, 0x3333);
+    writeVram(vdp, 70, 0x3333);
+
+    while (vdp.cycleInLine() < 800)
+        vdp.clock();
+    vdp.writeControl(0x6002);
+    vdp.writeControl(0x0003);
+    require(vdp.tryWriteData(2));
+    // A FIFO efetiva a escrita no ciclo 970, antes de desenhar o pixel 11.
+    while (vdp.cycleInLine() < 990)
+        vdp.clock();
+    writeVsram(vdp, 1, 1);
+    while (vdp.cycleInLine() < 1000)
+        vdp.clock();
+    writeVram(vdp, 70, 0x1111);
+    while (vdp.cycleInLine() < 1010)
+        vdp.clock();
+    setRegister(vdp, 4, 6);
+    while (vdp.cycleInLine() < 1020)
+        vdp.clock();
+    setRegister(vdp, 18, 1);
+    while (vdp.cycleInLine() < 1030)
+        vdp.clock();
+    setRegister(vdp, 18, 0);
+    while (vdp.cycleInLine() < 1040)
+        vdp.clock();
+
+    const auto &pixels = vdp.pixels();
+    require(pixels[8] == 0xfffc0000 && pixels[10] == 0xfffc0000);
+    require(pixels[11] == 0xff00fc00 && pixels[12] == 0xff00fc00);
+    require(pixels[13] == 0xff0000fc);
+    require(pixels[14] == 0xfffc0000 && pixels[15] == 0xff0000fc);
+    require(pixels[16] == 0xfffc0000 && pixels[17] == 0xff000000);
+}
+
 static void testColumnScrollWithHorizontalOffset()
 {
     VDP vdp;
@@ -598,6 +652,7 @@ static void testSparseTransparencyGradient()
 int main(int argc, char **argv)
 {
     testH32DisplayBlanking();
+    testTileWritesDuringLine();
     testColumnScrollWithHorizontalOffset();
     testInterlaceMode2();
     require(argc == 2);

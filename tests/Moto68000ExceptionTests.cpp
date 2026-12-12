@@ -226,6 +226,7 @@ int main()
     check(illegalCpu.lastException().serial == 0, "reset limpa o diagnóstico anterior");
 
     for (const auto [opcode, vector] : {std::pair{0x4e74u, 4u}, std::pair{0x7100u, 4u},
+                                        std::pair{0x1008u, 4u}, std::pair{0x1040u, 4u}, // MOVE.B com An.
                                         std::pair{0xa123u, 10u}, std::pair{0xf456u, 11u}})
     {
         Bus bus;
