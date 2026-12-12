@@ -9,10 +9,12 @@
 #include "Core/Cartridge/Cartridge.h"
 #include "Core/Board.h"
 #include <algorithm>
+#include <cstdio>
 #include <exception>
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <string_view>
 #include <utility>
@@ -81,6 +83,13 @@ namespace R2MEGA::Systems
             bool rewinding = false;
             bool running = false;
             bool manuallyPaused = false;
+            bool debugOpen = false;
+            bool debugPaused = false;
+            bool debugPauseRequested = false;
+            bool debugStepRequested = false;
+            bool skipBreakpoint = false;
+            std::set<std::uint32_t> breakpoints;
+            std::string debugMessage;
             bool paused = false;
             bool ditheringFilter = false;
             bool transparencyFilter = false;
@@ -91,6 +100,12 @@ namespace R2MEGA::Systems
             std::string lastError;
             Window::Window::VideoStatus::BusAccess lastBusAccess;
             Window::Window::VideoStatus::CpuException firstCpuException;
+            constexpr unsigned cyclesPerFrame = Core::VDP::masterCyclesPerLine * Core::VDP::linesPerFrame;
+            const auto resetDebugger = [&]()
+            {
+                debugPaused = debugPauseRequested = debugStepRequested = skipBreakpoint = false;
+                debugMessage.clear();
+            };
             const auto resetSession = [&]()
             {
                 lastError.clear();
@@ -98,6 +113,7 @@ namespace R2MEGA::Systems
                 firstCpuException = {};
                 running = static_cast<bool>(board);
                 manuallyPaused = false;
+                resetDebugger();
                 paused = false;
                 resetTiming = true;
                 rewind.clear();
@@ -131,6 +147,26 @@ namespace R2MEGA::Systems
                 lastBusAccess.byte = pins.upperDataStrobe != pins.lowerDataStrobe;
                 lastBusAccess.dataValid = pins.dataValid;
             };
+            const auto clockBoard = [&]()
+            {
+                try
+                {
+                    if (board->clock())
+                    {
+                        rememberBusAccess();
+                        rememberCpuException();
+                    }
+                }
+                catch (const std::exception &error)
+                {
+                    rememberBusAccess();
+                    rememberCpuException();
+                    running = false;
+                    lastError = error.what();
+                    return false;
+                }
+                return true;
+            };
             Window::Window::InputCallbacks inputCallbacks;
             inputCallbacks.event = [&input](const SDL_Event &event, bool enabled)
             { input.handleEvent(event, enabled); };
@@ -143,11 +179,14 @@ namespace R2MEGA::Systems
             Window::Window::EmulationCallbacks emulationCallbacks;
             emulationCallbacks.togglePause = [&]()
             {
-                if (running)
+                if (running && !debugPaused)
+                {
+                    debugPauseRequested = false;
                     manuallyPaused = !manuallyPaused;
+                }
             };
-            emulationCallbacks.isPaused = [&manuallyPaused]()
-            { return manuallyPaused; };
+            emulationCallbacks.isPaused = [&]()
+            { return manuallyPaused || debugPaused; };
             emulationCallbacks.fps = [&frameCounter]()
             { return frameCounter.fps(); };
             emulationCallbacks.hasRom = [&board]()
@@ -162,6 +201,7 @@ namespace R2MEGA::Systems
             emulationCallbacks.unload = [&]()
             {
                 board.reset();
+                breakpoints.clear();
                 input.setGameSupportsSixButtons(false);
                 resetSession();
             };
@@ -208,12 +248,15 @@ namespace R2MEGA::Systems
                     next->setAudioSettings(audioSettings);
                     next->setRenderLayers(renderLayers);
                     next->setSpriteUnlimited(unlimitedSpritesEnabled);
-                    next->beginTransparencyCapture();
+                    if (transparencyFilter)
+                        next->beginTransparencyCapture();
                     board = std::move(next);
                     consoleRegion = board->consoleRegion();
                     const bool wasManuallyPaused = manuallyPaused;
+                    const bool wasDebugPaused = debugPaused;
                     resetSession();
                     manuallyPaused = wasManuallyPaused;
+                    debugPaused = wasDebugPaused;
                     std::cout << "Loaded state from slot " << slot << '\n';
                 }
                 catch (const std::exception &error)
@@ -231,8 +274,17 @@ namespace R2MEGA::Systems
             };
             emulationCallbacks.setDitheringFilter = [&ditheringFilter](bool enabled)
             { ditheringFilter = enabled; };
-            emulationCallbacks.setTransparencyFilter = [&transparencyFilter](bool enabled)
-            { transparencyFilter = enabled; };
+            emulationCallbacks.setTransparencyFilter = [&](bool enabled)
+            {
+                if (board)
+                {
+                    if (enabled)
+                        board->beginTransparencyCapture();
+                    else
+                        board->endTransparencyCapture();
+                }
+                transparencyFilter = enabled;
+            };
             emulationCallbacks.setRenderLayers = [&](const Common::RenderLayers &layers)
             {
                 renderLayers = layers;
@@ -268,12 +320,65 @@ namespace R2MEGA::Systems
                 next->setAudioSettings(audioSettings);
                 next->setRenderLayers(renderLayers);
                 next->setSpriteUnlimited(unlimitedSpritesEnabled);
-                next->beginTransparencyCapture();
+                if (transparencyFilter)
+                    next->beginTransparencyCapture();
                 board = std::move(next);
+                breakpoints.clear();
                 input.setGameSupportsSixButtons(supportsSixButtons);
                 resetSession();
                 return name;
             };
+            Window::DebugCallbacks debugCallbacks;
+            debugCallbacks.setOpen = [&](bool open)
+            {
+                debugOpen = open;
+                if (!open)
+                    resetDebugger();
+            };
+            debugCallbacks.view = [&]()
+            {
+                Window::DebugView view;
+                if (!board)
+                    return view;
+                const auto &cpu = board->m68k();
+                view.available = true;
+                view.running = running;
+                view.paused = manuallyPaused || debugPaused;
+                view.pausePending = debugPauseRequested;
+                view.halted = cpu.halted();
+                view.stopped = cpu.stopped();
+                view.cpu = cpu.state();
+                view.usp = cpu.userStackPointer();
+                view.ssp = cpu.supervisorStackPointer();
+                view.message = running ? debugMessage : lastError;
+                view.breakpoints.assign(breakpoints.begin(), breakpoints.end());
+                return view;
+            };
+            debugCallbacks.read = [&](std::uint32_t address)
+            { return board ? board->peekM68KInstructionWord(address) : std::nullopt; };
+            debugCallbacks.pause = [&](bool value)
+            {
+                if (!board || !running)
+                    return;
+                debugMessage.clear();
+                if (value)
+                    debugPauseRequested = true;
+                else
+                {
+                    debugPaused = debugPauseRequested = manuallyPaused = false;
+                    const auto &cpu = board->m68k();
+                    skipBreakpoint = cpu.atInstructionBoundary() && breakpoints.count(cpu.state().pc & 0xffffff);
+                }
+            };
+            debugCallbacks.step = [&]()
+            { debugStepRequested = running && (manuallyPaused || debugPaused); };
+            debugCallbacks.toggleBreakpoint = [&](std::uint32_t address)
+            {
+                if (!breakpoints.erase(address))
+                    breakpoints.insert(address);
+            };
+            debugCallbacks.clearBreakpoints = [&]()
+            { breakpoints.clear(); };
             Window::Window window(openRom, [&board, &ditheringFilter, &transparencyFilter]() -> const std::uint32_t *
                                   {
                 if (!board)
@@ -282,7 +387,7 @@ namespace R2MEGA::Systems
                 if (transparencyFilter)
                     return vdp.transparencyPixels(ditheringFilter).data();
                 return (ditheringFilter ? vdp.filteredPixels() : vdp.pixels()).data(); }, [&running]()
-                                  { return running; }, [&board, &manuallyPaused, &lastError, &lastBusAccess, &firstCpuException]()
+                                  { return running; }, [&]()
                                   {
                 Window::Window::VideoStatus status;
                 status.frame = board->vdp().frame();
@@ -292,11 +397,11 @@ namespace R2MEGA::Systems
                 status.line = board->vdp().line();
                 status.width = board->vdp().visibleWidth();
                 status.displayEnabled = (board->vdp().registerValue(1) & 0x40) != 0;
-                status.paused = manuallyPaused;
+                status.paused = manuallyPaused || debugPaused;
                 status.busAccess = lastBusAccess;
                 status.exception = firstCpuException;
                 status.error = lastError;
-                return status; }, std::move(inputCallbacks), std::move(emulationCallbacks));
+                return status; }, std::move(inputCallbacks), std::move(emulationCallbacks), std::move(debugCallbacks));
             window.open();
             Audio audio;
             std::vector<float> audioSamples;
@@ -309,7 +414,6 @@ namespace R2MEGA::Systems
                 std::cerr << "R2MEGA: áudio indisponível: " << SDL_GetError() << '\n';
             if (!input.initialize())
                 std::cerr << "R2MEGA: gamepads indisponíveis: " << SDL_GetError() << '\n';
-            constexpr unsigned cyclesPerFrame = Core::VDP::masterCyclesPerLine * Core::VDP::linesPerFrame;
             constexpr unsigned fastFramesPerPresent = 4;
             FramePacer pacer(Core::Scheduler::MasterClock, cyclesPerFrame);
             bool wasFastForward = false;
@@ -317,7 +421,7 @@ namespace R2MEGA::Systems
             Common::RewindSettings rewindSettings;
             while (window.processEvents())
             {
-                const bool nextPaused = running && (manuallyPaused || window.isMenuOpen());
+                const bool nextPaused = running && (manuallyPaused || debugPaused || window.isMenuOpen());
                 if (nextPaused != paused)
                 {
                     const auto now = Clock::now();
@@ -339,7 +443,7 @@ namespace R2MEGA::Systems
                 }
                 const auto buttons = input.update(window.acceptsInput());
                 const bool emulating = running && !paused;
-                const bool nextRewinding = emulating && rewindSettings.enabled && input.rewindPressed();
+                const bool nextRewinding = emulating && !debugPauseRequested && rewindSettings.enabled && input.rewindPressed();
                 if (nextRewinding != rewinding)
                 {
                     rewinding = nextRewinding;
@@ -369,6 +473,35 @@ namespace R2MEGA::Systems
                     resetTiming = false;
                 }
                 wasFastForward = fastForward;
+                if (std::exchange(debugStepRequested, false) && running && (manuallyPaused || debugPaused))
+                {
+                    const auto &cpu = board->m68k();
+                    const auto instructions = cpu.state().instructions;
+                    // A entrada de uma exceção também ocupa ciclos sem aposentar uma instrução.
+                    bool inProgress = !cpu.atInstructionBoundary() && cpu.resetComplete();
+                    bool completed = false;
+                    board->setVideoOutputEnabled(true);
+                    for (unsigned cycle = 0; cycle < cyclesPerFrame && !cpu.halted(); ++cycle)
+                    {
+                        if (!clockBoard())
+                            break;
+                        if (!cpu.atInstructionBoundary())
+                            inProgress |= cpu.resetComplete();
+                        else if (inProgress || cpu.state().instructions != instructions)
+                        {
+                            completed = true;
+                            break;
+                        }
+                    }
+                    skipBreakpoint = false;
+                    debugMessage.clear();
+                    if (running && !completed && !cpu.halted())
+                        debugMessage = cpu.stopped() ? "No interrupt reached the CPU during this step."
+                                                     : "Instruction did not finish within one video frame.";
+                    board->takeAudio(audioSamples);
+                    if (!audio.clear())
+                        disableAudio();
+                }
                 const unsigned framesPerIteration = fastForward ? 1 : FramePacer::maxFramesPerPresent;
                 const auto displayLead = vsync ? window.refreshPeriod() / 2 : 0;
                 // Absorve variações do VSync no primeiro quadro. Quadros de recuperação precisam estar vencidos.
@@ -383,6 +516,7 @@ namespace R2MEGA::Systems
                             lastBusAccess = {};
                             firstCpuException = {};
                             rememberCpuException();
+                            skipBreakpoint = false;
                         }
                         continue;
                     }
@@ -391,36 +525,53 @@ namespace R2MEGA::Systems
                     // Com rewind, os quadros pulados na apresentação também fornecem pixels ao histórico.
                     board->setVideoOutputEnabled(rewindSettings.enabled || !fastForward || fastFrames + 1 == fastFramesPerPresent);
                     const auto previousFrame = board->vdp().frame();
+                    const bool checkDebugger = debugOpen && (debugPauseRequested || !breakpoints.empty());
+                    const auto &cpu = board->m68k();
                     for (unsigned cycle = 0; cycle < cyclesPerFrame; ++cycle)
                     {
-                        try
+                        if (checkDebugger && (cpu.atInstructionBoundary() || cpu.halted()))
                         {
-                            if (board->clock())
+                            const auto pc = cpu.state().pc & 0xffffff;
+                            const bool hit = !skipBreakpoint && !cpu.stopped() && !cpu.halted() && breakpoints.count(pc);
+                            if (debugPauseRequested || hit)
                             {
-                                rememberBusAccess();
-                                rememberCpuException();
+                                debugPaused = true;
+                                debugPauseRequested = false;
+                                debugMessage.clear();
+                                if (hit)
+                                {
+                                    char message[32];
+                                    std::snprintf(message, sizeof message, "Breakpoint at $%06X", pc);
+                                    debugMessage = message;
+                                }
+                                break;
                             }
                         }
-                        catch (const std::exception &error)
+                        const auto cpuCycles = skipBreakpoint ? cpu.state().cycles : 0;
+                        if (!clockBoard())
                         {
-                            rememberBusAccess();
-                            rememberCpuException();
-                            running = false;
-                            lastError = error.what();
                             if (!audio.clear())
                                 disableAudio();
                             break;
                         }
+                        if (skipBreakpoint && cpu.state().cycles != cpuCycles)
+                            skipBreakpoint = false;
                     }
                     if (board->vdp().frame() != previousFrame)
                         frameCounter.record(Clock::now());
                     board->takeAudio(audioSamples);
+                    if (debugPaused)
+                    {
+                        if (!audio.clear())
+                            disableAudio();
+                        break;
+                    }
                     if (running && !fastForward &&
                         !audio.submit(audioSamples.data(), audioSamples.size(), Core::Board::AudioChannels))
                         disableAudio();
                 }
                 // Entre quadros acelerados, atualiza os comandos para detectar a soltura de Tab ou R2.
-                if (running && fastForward && ++fastFrames < fastFramesPerPresent)
+                if (running && !debugPaused && fastForward && ++fastFrames < fastFramesPerPresent)
                     continue;
                 fastFrames = 0;
                 window.render();
