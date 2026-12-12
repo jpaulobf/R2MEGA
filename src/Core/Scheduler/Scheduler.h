@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <numeric>
 
 namespace R2MEGA::Core
 {
@@ -44,12 +46,59 @@ namespace R2MEGA::Core
 
         static constexpr unsigned normalClockPercent = 100;
         static constexpr unsigned m68kPhasePeriod = M68KDivider * normalClockPercent;
+        static constexpr unsigned fixedClockPeriod = M68KDivider * Z80Divider;
+        static_assert(std::gcd(M68KDivider, Z80Divider) == 1 && fixedClockPeriod <= 256);
+
+        struct FixedTick
+        {
+            std::uint8_t nextPhase;
+            bool ym2612, z80;
+        };
+        // Os divisores 7 e 15 coincidem a cada 105 ciclos mestres.
+        inline static constexpr auto fixedTicks = []
+        {
+            std::array<FixedTick, fixedClockPeriod> ticks{};
+            for (unsigned phase = 0; phase < fixedClockPeriod; ++phase)
+            {
+                const auto cycle = phase + 1;
+                ticks[phase] = {static_cast<std::uint8_t>(cycle % fixedClockPeriod),
+                                cycle % M68KDivider == 0, cycle % Z80Divider == 0};
+            }
+            return ticks;
+        }();
+
+        // A placa usa seu tipo concreto para despachar os ciclos sem chamadas virtuais.
+        template <typename Target>
+        bool clockTarget(Target &target)
+        {
+            ++masterCycles_;
+            const auto tick = fixedTicks[fixedPhase_];
+            fixedPhase_ = tick.nextPhase;
+
+            // No clock padrão, o 68000 e o YM2612 usam a mesma borda.
+            bool m68k = tick.ym2612;
+            if (m68kClockPercent_ != normalClockPercent)
+            {
+                m68kPhase_ += m68kClockPercent_;
+                m68k = m68kPhase_ >= m68kPhasePeriod;
+                if (m68k)
+                    m68kPhase_ -= m68kPhasePeriod;
+            }
+
+            target.clockVDP();
+            if (tick.ym2612)
+                target.clockYM2612();
+            if (m68k)
+                target.clockM68K();
+            if (tick.z80)
+                target.clockZ80();
+            return m68k;
+        }
 
         SchedulerTarget &target_;
         std::uint64_t masterCycles_ = 0;
-        unsigned m68kPhase_ = 0;
+        unsigned m68kPhase_ = 0; // Fase fracionária usada com overclock.
         unsigned m68kClockPercent_ = normalClockPercent;
-        unsigned ym2612Phase_ = 0;
-        unsigned z80Phase_ = 0;
+        unsigned fixedPhase_ = 0;
     };
 }
