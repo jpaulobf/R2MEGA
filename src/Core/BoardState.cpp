@@ -228,6 +228,12 @@ namespace R2MEGA::Core
             return;
 
         ar(smoothDithering);
+        if (ar.reading() && !transparency_)
+        {
+            // O histórico pode conter a imagem filtrada de antes de desligar o filtro.
+            ar.skip(width * height * sizeof(Pixels::value_type));
+            return;
+        }
         ar(transparency_->output);
         if (ar.reading())
             transparency_->outputPosition = {frame_, line_, cycleInLine_, visibleWidth(), smoothDithering};
