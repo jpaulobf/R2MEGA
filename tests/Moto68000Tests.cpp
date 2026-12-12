@@ -1,4 +1,5 @@
 #include "Core/CPU/Moto68000/Moto68000.h"
+#include "Core/CPU/Moto68000/Disassembler.h"
 #include "Core/Bus/M68KBus.h"
 #include <array>
 #include <cstdint>
@@ -50,8 +51,32 @@ static void tick(Moto68000 &cpu, Bus &bus, unsigned count)
     }
 }
 
+static void testDisassembler()
+{
+    const auto decode = [](std::uint32_t start, std::vector<std::uint16_t> words)
+    {
+        return disassemble68000(start, [&](std::uint32_t address) -> std::optional<std::uint16_t>
+                                {
+            const auto offset = ((address - start) & 0xffffff) / 2;
+            return offset < words.size() ? std::optional<std::uint16_t>(words[offset]) : std::nullopt; });
+    };
+    const auto move = decode(0x100, {0x23fc, 0x1234, 0x5678, 0x00ff, 0x0000});
+    require(move.next == 0x10a && move.words == "23FC 1234 5678 00FF 0000" &&
+            move.text == "MOVE.L #$12345678,$00FF0000.L");
+    const auto movem = decode(0x200, {0x48e7, 0x8002});
+    require(movem.next == 0x204 && movem.text == "MOVEM.L D0/A6,-(A7)");
+    const auto branch = decode(0xfffffe, {0x6600, 0xfffe});
+    require(branch.next == 2 && branch.text == "BNE.W $FFFFFE");
+    const auto indexed = decode(0x200, {0x41fb, 0x98fc});
+    require(indexed.next == 0x204 && indexed.text == "LEA -4(PC,A1.L),A0");
+    require(decode(0x200, {0x4e74, 0x0000}).next == 0x202); // RTD é do 68010.
+    require(decode(0x200, {0x4e72}).text == "<unreadable instruction>");
+    require(decode(0x200, {}).text == "<unmapped>");
+}
+
 int main()
 {
+    testDisassembler();
     Bus bus;
     Moto68000 cpu(bus);
     tick(cpu, bus, 8);

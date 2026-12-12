@@ -82,6 +82,16 @@ namespace
         require(audio.empty(), "Rewind must clear PCM from the discarded future.");
         runFrame();
         require(board.saveState() == future, "Continuing after rewind must replay deterministically.");
+
+        history.clear();
+        history.capture(board, true, true);
+        runFrame();
+        board.endTransparencyCapture();
+        history.beginRewind();
+        require(history.step(board), "Rewind must restore frames captured before disabling transparency.");
+        require(board.saveState() == future, "Skipping filtered pixels must preserve the restored machine state.");
+        require(&board.vdp().transparencyPixels() == &board.vdp().pixels(),
+                "Restoring a filtered frame must leave transparency disabled.");
     }
 }
 

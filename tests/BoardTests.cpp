@@ -109,7 +109,17 @@ static void testVdpPortMirrors()
     board->writeWord(0xd00004, 0); // Leitura da VRAM a partir de zero.
     board->writeWord(0xd00006, 0);
     require(board->readWord(0xc80102) == 0x1234);
-    require(board->readWord(0xd80108) == board->readWord(0xc00008));
+    for (unsigned cycle = 0; cycle < VDP::masterCyclesPerLine; ++cycle)
+        board->clock();
+    const auto counter = board->vdp().readHvCounter();
+    for (unsigned offset = 8; offset <= 0x0e; offset += 2)
+    {
+        std::uint16_t word = 0;
+        require(board->tryReadWord(0xc00000 + offset, word) && word == counter);
+        require(board->readWord(0xd80100 + offset) == counter);
+        require(board->readByte(0xc80000 + offset) == std::uint8_t(counter >> 8));
+        require(board->readByte(0xc80001 + offset) == std::uint8_t(counter));
+    }
 }
 
 static void testRealtecMapper(const std::filesystem::path &directory)
