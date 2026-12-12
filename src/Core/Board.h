@@ -15,6 +15,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace R2MEGA::Core
@@ -50,6 +51,8 @@ namespace R2MEGA::Core
         void restoreRewindState(const std::vector<std::uint8_t> &data);
 
         const Moto68000 &m68k() const { return cpu_; }
+        // Inspeciona código sem acionar periféricos ou transferências do barramento.
+        std::optional<std::uint16_t> peekM68KInstructionWord(std::uint32_t address) const;
         const VDP &vdp() const { return vdp_; }
         const Z80 &z80() const { return z80_; }
         const SN76489 &psg() const { return sn76489_; }
@@ -58,6 +61,7 @@ namespace R2MEGA::Core
         void setRenderLayers(const Common::RenderLayers &layers) { vdp_.setRenderLayers(layers); }
         void setSpriteUnlimited(bool enabled) { vdp_.setSpriteUnlimited(enabled); }
         void beginTransparencyCapture() { vdp_.beginTransparencyCapture(); }
+        void endTransparencyCapture() { vdp_.endTransparencyCapture(); }
 
         // Entrega e consome o PCM estéreo intercalado produzido desde a última chamada.
         void takeAudio(std::vector<float> &samples);

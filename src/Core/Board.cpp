@@ -260,6 +260,30 @@ namespace R2MEGA::Core
         // Nove escritas seriais formam A15-A23, começando pelo bit menos significativo.
         z80Bank_ = std::uint16_t((z80Bank_ >> 1) | ((value & 1) << 8));
     }
+    std::optional<std::uint16_t> Board::peekM68KInstructionWord(std::uint32_t address) const
+    {
+        address &= 0xffffff;
+        if (address & 1)
+            return std::nullopt;
+        if (cpu_.atInstructionBoundary())
+        {
+            const auto &state = cpu_.state();
+            const auto offset = (address - state.pc) & 0xffffff;
+            if (offset <= 2)
+                return state.prefetch[offset / 2];
+        }
+        if (address <= Cartridge::windowEnd)
+            return cartridge_.readWord(address);
+        if (address >= 0xe00000)
+            return (std::uint16_t(workRam_.read(address & 0xffff)) << 8) | workRam_.read((address + 1) & 0xffff);
+        if (address >= 0xa00000 && address <= 0xa03fff && !z80BusUnavailable(address))
+        {
+            const auto value = audioRam_.read(address & 0x1fff);
+            return (std::uint16_t(value) << 8) | value;
+        }
+        return std::nullopt;
+    }
+
     std::uint8_t Board::readByte(std::uint32_t address)
     {
         address = decodeVdpAddress(address);
@@ -290,7 +314,7 @@ namespace R2MEGA::Core
             const auto status = vdp_.readStatus();
             return (address & 1) ? std::uint8_t(status) : std::uint8_t(status >> 8);
         }
-        if (address == 0xc00008 || address == 0xc00009)
+        if (address >= 0xc00008 && address <= 0xc0000f)
         {
             const auto counter = vdp_.readHvCounter();
             return (address & 1) ? std::uint8_t(counter) : std::uint8_t(counter >> 8);
@@ -323,7 +347,7 @@ namespace R2MEGA::Core
         }
         if (address == 0xc00004 || address == 0xc00006)
             return vdp_.readStatus();
-        if (address == 0xc00008)
+        if (address >= 0xc00008 && address <= 0xc0000e)
             return vdp_.readHvCounter();
         if (address == 0xc00000 || address == 0xc00002)
             return vdp_.readData();
