@@ -24,6 +24,13 @@ namespace R2MEGA::Core
 
         bool reading() const { return output_ == nullptr; }
 
+        void skip(std::size_t size)
+        {
+            if (!reading() || size > inputSize_ - position_)
+                throw std::runtime_error("Cannot skip bytes in save state.");
+            position_ += size;
+        }
+
         void finish() const
         {
             if (position_ != inputSize_)
