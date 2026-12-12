@@ -54,20 +54,32 @@ jobs:
           New-Item -ItemType Directory -Path release_pkg | Out-Null
           Copy-Item -LiteralPath build/R2MEGA.exe, LICENSE, README.md -Destination release_pkg/
           Copy-Item -LiteralPath third_party/ymfm/LICENSE -Destination release_pkg/LICENSE-ymfm
-          # Inclui apenas os DLLs do MinGW usados pelo executável.
-          $imports = & objdump -p build/R2MEGA.exe
-          if ($LASTEXITCODE -ne 0) { throw 'Falha ao inspecionar dependências do executável.' }
+          # Uma DLL do MinGW também pode depender de outra, como libwinpthread-1.dll.
           $compilerDir = Split-Path -Parent (Get-Command g++).Source
-          foreach ($runtime in @('libstdc++-6.dll', 'libgcc_s_seh-1.dll', 'libwinpthread-1.dll')) {
-            if (-not ($imports -match "DLL Name:\s+$([regex]::Escape($runtime))")) { continue }
-            $runtimePath = & g++ "-print-file-name=$runtime"
-            if (-not (Test-Path -LiteralPath $runtimePath -PathType Leaf)) {
-              $runtimePath = Join-Path $compilerDir $runtime
+          $runtimes = @('libstdc++-6.dll', 'libgcc_s_seh-1.dll', 'libwinpthread-1.dll')
+          $pending = [System.Collections.Generic.Queue[string]]::new()
+          $pending.Enqueue('release_pkg/R2MEGA.exe')
+
+          while ($pending.Count -gt 0) {
+            $binary = $pending.Dequeue()
+            $imports = & objdump -p $binary
+            if ($LASTEXITCODE -ne 0) { throw "Falha ao inspecionar dependências de $binary." }
+
+            foreach ($runtime in $runtimes) {
+              if (-not ($imports -match "DLL Name:\s+$([regex]::Escape($runtime))\s*$")) { continue }
+              $destination = Join-Path release_pkg $runtime
+              if (Test-Path -LiteralPath $destination -PathType Leaf) { continue }
+
+              $runtimePath = & g++ "-print-file-name=$runtime"
+              if (-not (Test-Path -LiteralPath $runtimePath -PathType Leaf)) {
+                $runtimePath = Join-Path $compilerDir $runtime
+              }
+              if (-not (Test-Path -LiteralPath $runtimePath -PathType Leaf)) {
+                throw "Runtime do MinGW exigido por ${binary} e não encontrado: $runtime"
+              }
+              Copy-Item -LiteralPath $runtimePath -Destination $destination
+              $pending.Enqueue($destination)
             }
-            if (-not (Test-Path -LiteralPath $runtimePath -PathType Leaf)) {
-              throw "Runtime do MinGW não encontrado: $runtime"
-            }
-            Copy-Item -LiteralPath $runtimePath -Destination release_pkg/
           }
 
       - name: Criar ZIP
