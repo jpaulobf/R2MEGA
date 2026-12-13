@@ -38,6 +38,7 @@ namespace R2MEGA::Window
         bool isOpen() const;
         void open();
         void close();
+        void setParent(SDL_Window *parent);
         void snapToParent();
         bool processEvent(const SDL_Event &event);
         void render();

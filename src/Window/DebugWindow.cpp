@@ -100,6 +100,11 @@ namespace R2MEGA::Window
             s.callbacks.setOpen(false);
     }
 
+    void DebugWindow::setParent(SDL_Window *parent)
+    {
+        impl_->parent = parent;
+    }
+
     void DebugWindow::snapToParent()
     {
         auto &s = *impl_;
