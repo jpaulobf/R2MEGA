@@ -2,6 +2,14 @@
 
 Todas as mudanças notáveis do R2MEGA são documentadas aqui.
 
+## v0.5.4 — Emulação em duas threads e seleção de renderizador
+
+- A emulação pode avançar em uma segunda thread enquanto a janela apresenta o quadro anterior. O núcleo mantém a ordem dos ciclos e a renderização dot a dot. Com o disassembler aberto, a execução segue sequencial.
+- Em um teste sem limitador com **Sonic the Hedgehog** e renderização por software, a taxa passou de 61,80 para 72,07 FPS (+16,6%) ao apresentar todos os quadros. Com Direct3D 11, as duas versões ficaram em 60 FPS ao apresentar todos os quadros.
+- `Display > Render` permite alternar durante o jogo entre `Software`, `DirectX` (Direct3D 11), `OpenGL` e `Vulkan`. A escolha fica salva para a próxima abertura.
+- Se um renderizador falhar ao iniciar, o R2MEGA volta para `Software` e desativa a opção que falhou até a próxima sessão.
+- Corrigida a imagem congelada ao trocar de DirectX para Software no Windows. A janela é recriada e a partida continua do mesmo ponto.
+
 ## v0.5.1 — Compatibilidade, Shadow/Highlight e disassembler
 
 - Adicionado o modo **Shadow/Highlight** do VDP. As prioridades dos planos e as cores especiais dos sprites agora escurecem ou clareiam a imagem conforme o efeito usado pelo jogo, inclusive com o filtro de transparência ativo.
