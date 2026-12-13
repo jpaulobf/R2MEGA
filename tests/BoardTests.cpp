@@ -21,6 +21,71 @@ static void requireAt(bool value, int line)
 }
 #define require(value) requireAt((value), __LINE__)
 
+static void testAdvanceToM68KEdge(const std::filesystem::path &rom)
+{
+    auto single = std::make_unique<Board>();
+    single->insertCartridge(Cartridge::load(rom));
+    auto grouped = single->restoredState(single->saveState());
+    std::vector<float> singleAudio, groupedAudio;
+    const auto compare = [&](unsigned cycles)
+    {
+        while (cycles != 0)
+        {
+            unsigned budget = std::min(cycles, 1u + unsigned(single->masterCycles() % 113));
+            const auto originalBudget = budget;
+            bool singleEdge = false;
+            unsigned used = 0;
+            do
+            {
+                singleEdge = single->clock();
+                ++used;
+            } while (!singleEdge && used < originalBudget);
+            require(grouped->advanceToM68KEdge(budget) == singleEdge);
+            require(originalBudget - budget == used);
+            require(single->masterCycles() == grouped->masterCycles());
+            cycles -= used;
+        }
+        single->takeAudio(singleAudio);
+        grouped->takeAudio(groupedAudio);
+        require(singleAudio == groupedAudio);
+        require(single->saveState() == grouped->saveState());
+    };
+
+    for (auto *board : {single.get(), grouped.get()})
+    {
+        board->writeWord(0xc00004, 0x8154); // Exibição e DMA habilitados em H32.
+        board->writeWord(0xc00004, 0x8f02);
+        board->writeWord(0xc00004, 0xc000); // Escrita na CRAM via FIFO.
+        board->writeWord(0xc00006, 0);
+        require(board->tryWriteWord(0xc00000, 0x000e));
+    }
+    compare(913); // Atravessa H-INT, a FIFO e o início do raster em H32.
+
+    for (auto *board : {single.get(), grouped.get()})
+    {
+        board->writeWord(0xc00004, 0x8c01); // Muda para H40 no meio da linha.
+        board->writeWord(0xc00004, 0x9301);
+        board->writeWord(0xc00004, 0x9400);
+        board->writeWord(0xc00004, 0x9523);
+        board->writeWord(0xc00004, 0x9600);
+        board->writeWord(0xc00004, 0x9700);
+        board->writeWord(0xc00004, 0xc000);
+        board->writeWord(0xc00006, 0x0080); // DMA pelo barramento para a CRAM.
+        require(board->vdp().dmaBlocksM68K());
+    }
+    compare(VDP::masterCyclesPerLine * VDP::linesPerFrame);
+    require(grouped->vdp().cramWord(0) == 0x00e0);
+    require(grouped->vdp().frame() == 1);
+
+    grouped = single->restoredState(single->saveState());
+    for (auto *board : {single.get(), grouped.get()})
+        board->setM68KClockPercent(137);
+    compare(VDP::masterCyclesPerLine);
+    for (auto *board : {single.get(), grouped.get()})
+        board->setM68KClockPercent(100);
+    compare(VDP::masterCyclesPerLine);
+}
+
 static void testPendingVdpInterrupts(const std::filesystem::path &directory)
 {
     std::vector<std::uint8_t> rom(0x100);
@@ -615,6 +680,7 @@ int main(int argc, char **argv)
         file.write(reinterpret_cast<const char *>(dmaRom.data()), dmaRom.size());
         require(bool(file));
     }
+    testAdvanceToM68KEdge(dmaPath);
     auto dmaBoardStorage = std::make_unique<Board>();
     Board &dmaBoard = *dmaBoardStorage;
     dmaBoard.insertCartridge(Cartridge::load(dmaPath));

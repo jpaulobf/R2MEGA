@@ -78,6 +78,9 @@ namespace R2MEGA::Core
         // Avança um ciclo mestre e indica a borda do 68000.
         using Z80Bus::clock;
         bool clock();
+        // Consome ciclos até a próxima borda do 68000, ou até esgotar o orçamento.
+        // Retorna true se atingiu a borda, mesmo quando o DMA suspende a CPU.
+        bool advanceToM68KEdge(unsigned &remaining);
         std::uint64_t masterCycles() const { return scheduler_.masterCycles(); }
         void setM68KClockPercent(unsigned percent) { scheduler_.setM68KClockPercent(percent); }
 

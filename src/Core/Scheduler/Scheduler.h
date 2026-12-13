@@ -67,6 +67,28 @@ namespace R2MEGA::Core
             return ticks;
         }();
 
+        struct FixedEdge
+        {
+            std::uint8_t cycles;
+            FixedTick tick;
+        };
+        inline static constexpr auto fixedEdges = []
+        {
+            std::array<FixedEdge, fixedClockPeriod> edges{};
+            for (unsigned phase = 0; phase < fixedClockPeriod; ++phase)
+            {
+                unsigned cycles = 1;
+                auto tick = fixedTicks[phase];
+                while (!tick.ym2612 && !tick.z80)
+                {
+                    ++cycles;
+                    tick = fixedTicks[tick.nextPhase];
+                }
+                edges[phase] = {static_cast<std::uint8_t>(cycles), tick};
+            }
+            return edges;
+        }();
+
         // A placa usa seu tipo concreto para despachar os ciclos sem chamadas virtuais.
         template <typename Target>
         bool clockTarget(Target &target)
@@ -86,13 +108,19 @@ namespace R2MEGA::Core
             }
 
             target.clockVDP();
+            clockChips(target, tick, m68k);
+            return m68k;
+        }
+
+        template <typename Target>
+        static void clockChips(Target &target, FixedTick tick, bool m68k)
+        {
             if (tick.ym2612)
                 target.clockYM2612();
             if (m68k)
                 target.clockM68K();
             if (tick.z80)
                 target.clockZ80();
-            return m68k;
         }
 
         SchedulerTarget &target_;

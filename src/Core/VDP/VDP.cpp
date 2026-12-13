@@ -81,8 +81,54 @@ namespace R2MEGA::Core
 
     void VDP::clock()
     {
-        if ((fifoCount_ != 0 || dmaActive_) && externalAccessSlot())
+        if (hasPendingTransfer() && externalAccessSlot())
             clockAccessSlot();
+        clockRaster();
+    }
+
+    void VDP::advanceRaster(unsigned cycles)
+    {
+        // A tabela guarda quantos ciclos sem eventos precedem o próximo evento.
+        constexpr auto makeDistances = [](bool visible, bool firstVBlank, bool h40)
+        {
+            std::array<std::uint8_t, masterCyclesPerLine> result{};
+            unsigned distance = 0;
+            for (unsigned cycle = masterCyclesPerLine; cycle-- != 0;)
+            {
+                const bool dot = visible && cycle >= activeStart && atRasterDot(cycle - activeStart, h40);
+                const bool event = dot || cycle == activeStart - 1 ||
+                                   ((visible || firstVBlank) && cycle == horizontalInterruptCycle) ||
+                                   (firstVBlank && cycle == verticalInterruptCycle) ||
+                                   cycle == masterCyclesPerLine - 1;
+                distance = event ? 0 : std::min(distance + 1, 255u);
+                result[cycle] = static_cast<std::uint8_t>(distance);
+            }
+            return result;
+        };
+        static constexpr auto h32Distances = makeDistances(true, false, false);
+        static constexpr auto h40Distances = makeDistances(true, false, true);
+        static constexpr auto firstVBlankDistances = makeDistances(false, true, false);
+        static constexpr auto vblankDistances = makeDistances(false, false, false);
+
+        while (cycles != 0)
+        {
+            const auto &distances = line_ < visibleLines
+                                        ? ((registers_[12] & 1) ? h40Distances : h32Distances)
+                                        : (line_ == visibleLines ? firstVBlankDistances : vblankDistances);
+            const unsigned skip = distances[cycleInLine_];
+            if (skip >= cycles)
+            {
+                cycleInLine_ += cycles;
+                return;
+            }
+            cycleInLine_ += skip;
+            cycles -= skip + 1;
+            clockRaster();
+        }
+    }
+
+    void VDP::clockRaster()
+    {
         if (line_ == visibleLines && cycleInLine_ == verticalInterruptCycle)
         {
             verticalInterruptPending_ = true;
@@ -101,7 +147,6 @@ namespace R2MEGA::Core
             else
                 --horizontalInterruptCounter_;
         }
-        constexpr unsigned activeStart = 860;
         static_assert(masterCyclesPerLine - activeStart == width * h40MasterCyclesPerDot);
         static_assert(masterCyclesPerLine - activeStart == h32Width * masterCyclesPerDot);
         if (cycleInLine_ == activeStart - 1)
@@ -117,9 +162,7 @@ namespace R2MEGA::Core
                 prepareSpriteLine(line_);
             }
             const bool h40 = (registers_[12] & 1) != 0;
-            const bool atDot = h40 ? offset % h40MasterCyclesPerDot == 0
-                                   : offset % masterCyclesPerDot == 0;
-            if (atDot)
+            if (atRasterDot(offset, h40))
             {
                 bool showDisplay = displayEnabled();
                 if (!h40)

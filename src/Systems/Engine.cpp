@@ -205,11 +205,11 @@ namespace R2MEGA::Systems
                 lastBusAccess.byte = pins.upperDataStrobe != pins.lowerDataStrobe;
                 lastBusAccess.dataValid = pins.dataValid;
             };
-            const auto clockBoard = [&]()
+            const auto clockBoard = [&](const auto &advance)
             {
                 try
                 {
-                    if (board->clock())
+                    if (advance())
                     {
                         rememberBusAccess();
                         rememberCpuException();
@@ -225,6 +225,8 @@ namespace R2MEGA::Systems
                 }
                 return true;
             };
+            const auto clockSingleCycle = [&]
+            { return board->clock(); };
             Window::Window::InputCallbacks inputCallbacks;
             inputCallbacks.event = [&input](const SDL_Event &event, bool enabled)
             { input.handleEvent(event, enabled); };
@@ -545,7 +547,7 @@ namespace R2MEGA::Systems
                     board->setVideoOutputEnabled(true);
                     for (unsigned cycle = 0; cycle < cyclesPerFrame && !cpu.halted(); ++cycle)
                     {
-                        if (!clockBoard())
+                        if (!clockBoard(clockSingleCycle))
                             break;
                         if (!cpu.atInstructionBoundary())
                             inProgress |= cpu.resetComplete();
@@ -593,7 +595,7 @@ namespace R2MEGA::Systems
                         const auto previousFrame = board->vdp().frame();
                         const bool checkDebugger = debugOpen && (debugPauseRequested || !breakpoints.empty());
                         const auto &cpu = board->m68k();
-                        for (unsigned cycle = 0; cycle < cyclesPerFrame; ++cycle)
+                        for (unsigned remaining = cyclesPerFrame; remaining != 0;)
                         {
                             if (checkDebugger && (cpu.atInstructionBoundary() || cpu.halted()))
                             {
@@ -614,7 +616,14 @@ namespace R2MEGA::Systems
                                 }
                             }
                             const auto cpuCycles = skipBreakpoint ? cpu.state().cycles : 0;
-                            if (!clockBoard())
+                            const auto advance = [&]
+                            {
+                                if (!checkDebugger && !skipBreakpoint)
+                                    return board->advanceToM68KEdge(remaining);
+                                --remaining;
+                                return board->clock();
+                            };
+                            if (!clockBoard(advance))
                             {
                                 clearFrameAudio = true;
                                 break;

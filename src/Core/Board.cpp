@@ -141,6 +141,33 @@ namespace R2MEGA::Core
     }
 
     bool Board::clock() { return scheduler_.clockTarget(*this); }
+
+    bool Board::advanceToM68KEdge(unsigned &remaining)
+    {
+        while (remaining != 0)
+        {
+            const auto edge = Scheduler::fixedEdges[scheduler_.fixedPhase_];
+            // Uma transferência do VDP pode acessar o barramento no meio do intervalo.
+            if (scheduler_.m68kClockPercent_ != Scheduler::normalClockPercent ||
+                vdp_.hasPendingTransfer() || remaining < edge.cycles)
+            {
+                --remaining;
+                if (clock())
+                    return true;
+                continue;
+            }
+
+            remaining -= edge.cycles;
+            scheduler_.masterCycles_ += edge.cycles;
+            scheduler_.fixedPhase_ = edge.tick.nextPhase;
+            vdp_.advanceRaster(edge.cycles);
+            Scheduler::clockChips(*this, edge.tick, edge.tick.ym2612);
+            if (edge.tick.ym2612)
+                return true;
+        }
+        return false;
+    }
+
     void Board::setM68KInterruptLevel(unsigned level)
     {
         if (level > 7)
