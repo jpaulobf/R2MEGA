@@ -14,6 +14,7 @@
 #include <iostream>
 #include <iterator>
 #include <stdexcept>
+#include <string_view>
 
 namespace
 {
@@ -83,6 +84,8 @@ namespace
         require(states == std::vector<bool>{true} && debugContext && debugContext != mainContext &&
                     ImGui::GetCurrentContext() == mainContext,
                 "Disassembler must open with its own ImGui context");
+        window.render([]
+                      { require(false, "Presentation must keep the emulated state available to the disassembler"); });
 
         int count = 0;
         SDL_Window **windows = SDL_GetWindows(&count);
@@ -218,6 +221,64 @@ namespace
         ImGui::ActivateItemByID(ImHashStr("Japan (NTSC-J)", 0, submenu->ID));
         window.render();
         require(region == ConsoleRegion::Japan, "Console Region menu did not select Japan");
+    }
+
+    void testRendererMenu()
+    {
+        using namespace R2MEGA::Window;
+        const auto previous = std::filesystem::current_path();
+        const auto fixtures = previous / "window-test-fixtures" / "renderer";
+        std::filesystem::create_directories(fixtures);
+        std::filesystem::current_path(fixtures);
+        try
+        {
+            Window window;
+            window.open();
+            const auto openRenderMenu = [&]
+            {
+                activateMenu(window, "Render", "Display");
+                auto *submenu = ImGui::FindWindowByName("###Menu_01");
+                require(submenu && submenu->Active, "Render submenu did not open");
+                return submenu;
+            };
+            const auto activateRenderer = [&](ImGuiWindow *menu, const char *label)
+            {
+                ImGui::ActivateItemByID(menu->GetID(label));
+                window.render();
+                require(window.processEvents(), "The renderer selection must keep the window open");
+            };
+            activateRenderer(openRenderMenu(), "Software");
+            std::ifstream config("resources/renderer.ini");
+            std::string renderer;
+            std::getline(config, renderer);
+            require(renderer == "software", "The chosen renderer must be saved");
+            config.close();
+
+            const RenderBackend *unavailable = nullptr;
+            for (int i = 0; i < SDL_GetNumRenderDrivers() && !unavailable; ++i)
+                for (std::size_t j = 1; j < renderBackends.size(); ++j)
+                    if (std::string_view(SDL_GetRenderDriver(i)) == renderBackends[j].driver)
+                        unavailable = &renderBackends[j];
+            // O driver de vídeo dummy não consegue abrir um renderizador acelerado.
+            if (unavailable)
+            {
+                activateRenderer(openRenderMenu(), unavailable->label);
+                int count = 0;
+                const std::unique_ptr<SDL_Window *, decltype(&SDL_free)> windows(SDL_GetWindows(&count), SDL_free);
+                require(windows && count == 1, "The renderer fallback must keep the original window");
+                const auto *selected = SDL_GetRendererName(SDL_GetRenderer(windows.get()[0]));
+                require(selected && std::string_view(selected) == "software", "An unavailable renderer must fall back to Software");
+                auto *menu = openRenderMenu();
+                activateRenderer(menu, unavailable->label);
+                require(menu->Active && window.isMenuOpen(), "An unavailable renderer must stay disabled this session");
+            }
+        }
+        catch (...)
+        {
+            std::filesystem::current_path(previous);
+            throw;
+        }
+        std::filesystem::current_path(previous);
     }
 
     void testDisplayFilterMenu(const char *item, std::function<void(bool)> EmulationCallbacks::*callback)
@@ -932,6 +993,11 @@ namespace
         require(videoAt(0, 0) == leftColor && videoAt(511, 447) == rightColor &&
                     videoAt(255, 64) == leftColor && videoAt(256, 64) == rightColor,
                 "H32 video must fill the area below the menu with clear pixel edges");
+        window.render([&]
+                      { pixels.front() = padding; });
+        require(pixels.front() == padding && videoAt(0, 0) == leftColor,
+                "The next emulated frame may write pixels after the current frame has been uploaded");
+        pixels.front() = leftColor;
         activateMenu(window, "Bilinear Filter", "Display");
         window.render();
         const auto blended = videoAt(255, 64);
@@ -1246,6 +1312,7 @@ int main()
         testUnlimitedSpritesMenu();
         testCpuOverclockMenu();
         testConsoleRegionMenu();
+        testRendererMenu();
         testDisplayFilterMenu("Smooth Dithering", &EmulationCallbacks::setDitheringFilter);
         testDisplayFilterMenu("Enable Transparency", &EmulationCallbacks::setTransparencyFilter);
         testRenderLayerMenu();
