@@ -39,7 +39,7 @@ jobs:
 
       - name: Configurar CMake
         run: |
-          cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DR2MEGA_BUILD_GUI=ON -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
+          cmake -S . -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON -DR2MEGA_BUILD_GUI=ON -DR2MEGA_WINDOWS_GUI_SUBSYSTEM=ON -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++
 
       - name: Compilar aplicativo e testes
         run: |
