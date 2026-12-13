@@ -9,14 +9,19 @@
 #include "Core/Cartridge/Cartridge.h"
 #include "Core/Board.h"
 #include <algorithm>
+#include <array>
+#include <condition_variable>
 #include <cstdio>
 #include <exception>
+#include <future>
 #include <iomanip>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -24,6 +29,59 @@ namespace R2MEGA::Systems
 {
     namespace
     {
+        class EmulationWorker
+        {
+        public:
+            EmulationWorker() : thread_([this]
+                                        { run(); }) {}
+
+            ~EmulationWorker()
+            {
+                {
+                    std::lock_guard lock(mutex_);
+                    stopping_ = true;
+                }
+                ready_.notify_one();
+                thread_.join();
+            }
+
+            // A thread principal recolhe o resultado antes de despachar outro lote.
+            std::future<void> submit(std::packaged_task<void()> job)
+            {
+                auto result = job.get_future();
+                {
+                    std::lock_guard lock(mutex_);
+                    job_ = std::move(job);
+                }
+                ready_.notify_one();
+                return result;
+            }
+
+        private:
+            void run()
+            {
+                for (;;)
+                {
+                    std::packaged_task<void()> job;
+                    {
+                        std::unique_lock lock(mutex_);
+                        ready_.wait(lock, [this]
+                                    { return stopping_ || job_.valid(); });
+                        if (!job_.valid())
+                            return;
+                        job = std::move(job_);
+                    }
+                    job();
+                }
+            }
+
+            std::mutex mutex_;
+            std::condition_variable ready_;
+            std::packaged_task<void()> job_;
+            bool stopping_ = false;
+            std::thread thread_;
+        };
+
         const char *consoleRegionName(Core::ConsoleRegion region)
         {
             return region == Core::ConsoleRegion::Japan ? "Japan (NTSC-J)" : "USA (NTSC-U)";
@@ -404,7 +462,7 @@ namespace R2MEGA::Systems
                 return status; }, std::move(inputCallbacks), std::move(emulationCallbacks), std::move(debugCallbacks));
             window.open();
             Audio audio;
-            std::vector<float> audioSamples;
+            std::array<std::vector<float>, FramePacer::maxFramesPerPresent> frameAudio;
             const auto disableAudio = [&audio]()
             {
                 std::cerr << "R2MEGA: saída de áudio desativada: " << SDL_GetError() << '\n';
@@ -418,7 +476,9 @@ namespace R2MEGA::Systems
             FramePacer pacer(Core::Scheduler::MasterClock, cyclesPerFrame);
             bool wasFastForward = false;
             unsigned fastFrames = 0;
+            bool fastPresentationPending = false;
             Common::RewindSettings rewindSettings;
+            EmulationWorker worker;
             while (window.processEvents())
             {
                 const bool nextPaused = running && (manuallyPaused || debugPaused || window.isMenuOpen());
@@ -464,10 +524,12 @@ namespace R2MEGA::Systems
                                          input.fastForwardPressed();
                 const bool vsync = window.synchronizeVSync(fastForward);
                 const auto now = SDL_GetTicksNS();
-                if (resetTiming || fastForward != wasFastForward)
+                const bool timingReset = resetTiming || fastForward != wasFastForward;
+                if (timingReset)
                 {
                     pacer.reset(now);
                     fastFrames = 0;
+                    fastPresentationPending = false;
                     if (!audio.clear())
                         disableAudio();
                     resetTiming = false;
@@ -498,83 +560,141 @@ namespace R2MEGA::Systems
                     if (running && !completed && !cpu.halted())
                         debugMessage = cpu.stopped() ? "No interrupt reached the CPU during this step."
                                                      : "Instruction did not finish within one video frame.";
-                    board->takeAudio(audioSamples);
+                    board->takeAudio(frameAudio.front());
                     if (!audio.clear())
                         disableAudio();
                 }
                 const unsigned framesPerIteration = fastForward ? 1 : FramePacer::maxFramesPerPresent;
                 const auto displayLead = vsync ? window.refreshPeriod() / 2 : 0;
-                // Absorve variações do VSync no primeiro quadro. Quadros de recuperação precisam estar vencidos.
-                for (unsigned frame = 0; emulating && running && frame < framesPerIteration &&
-                                         (fastForward || pacer.takeFrame(now, frame == 0 ? displayLead : 0));
-                     ++frame)
+                unsigned audioFrames = 0;
+                bool clearFrameAudio = false;
+                const auto advanceFrames = [&]
                 {
-                    if (rewinding)
+                    // Absorve variações do VSync no primeiro quadro. Quadros de recuperação precisam estar vencidos.
+                    for (unsigned frame = 0; emulating && running && frame < framesPerIteration &&
+                                             (fastForward || pacer.takeFrame(now, frame == 0 ? displayLead : 0));
+                         ++frame)
                     {
-                        if (rewind.step(*board))
+                        if (rewinding)
                         {
-                            lastBusAccess = {};
-                            firstCpuException = {};
-                            rememberCpuException();
-                            skipBreakpoint = false;
-                        }
-                        continue;
-                    }
-                    if (rewindSettings.enabled)
-                        rewind.capture(*board, transparencyFilter, ditheringFilter);
-                    // Com rewind, os quadros pulados na apresentação também fornecem pixels ao histórico.
-                    board->setVideoOutputEnabled(rewindSettings.enabled || !fastForward || fastFrames + 1 == fastFramesPerPresent);
-                    const auto previousFrame = board->vdp().frame();
-                    const bool checkDebugger = debugOpen && (debugPauseRequested || !breakpoints.empty());
-                    const auto &cpu = board->m68k();
-                    for (unsigned cycle = 0; cycle < cyclesPerFrame; ++cycle)
-                    {
-                        if (checkDebugger && (cpu.atInstructionBoundary() || cpu.halted()))
-                        {
-                            const auto pc = cpu.state().pc & 0xffffff;
-                            const bool hit = !skipBreakpoint && !cpu.stopped() && !cpu.halted() && breakpoints.count(pc);
-                            if (debugPauseRequested || hit)
+                            if (rewind.step(*board))
                             {
-                                debugPaused = true;
-                                debugPauseRequested = false;
-                                debugMessage.clear();
-                                if (hit)
+                                lastBusAccess = {};
+                                firstCpuException = {};
+                                rememberCpuException();
+                                skipBreakpoint = false;
+                            }
+                            continue;
+                        }
+                        if (rewindSettings.enabled)
+                            rewind.capture(*board, transparencyFilter, ditheringFilter);
+                        // Com rewind, os quadros pulados na apresentação também fornecem pixels ao histórico.
+                        board->setVideoOutputEnabled(rewindSettings.enabled || !fastForward || fastFrames + 1 == fastFramesPerPresent);
+                        const auto previousFrame = board->vdp().frame();
+                        const bool checkDebugger = debugOpen && (debugPauseRequested || !breakpoints.empty());
+                        const auto &cpu = board->m68k();
+                        for (unsigned cycle = 0; cycle < cyclesPerFrame; ++cycle)
+                        {
+                            if (checkDebugger && (cpu.atInstructionBoundary() || cpu.halted()))
+                            {
+                                const auto pc = cpu.state().pc & 0xffffff;
+                                const bool hit = !skipBreakpoint && !cpu.stopped() && !cpu.halted() && breakpoints.count(pc);
+                                if (debugPauseRequested || hit)
                                 {
-                                    char message[32];
-                                    std::snprintf(message, sizeof message, "Breakpoint at $%06X", pc);
-                                    debugMessage = message;
+                                    debugPaused = true;
+                                    debugPauseRequested = false;
+                                    debugMessage.clear();
+                                    if (hit)
+                                    {
+                                        char message[32];
+                                        std::snprintf(message, sizeof message, "Breakpoint at $%06X", pc);
+                                        debugMessage = message;
+                                    }
+                                    break;
                                 }
+                            }
+                            const auto cpuCycles = skipBreakpoint ? cpu.state().cycles : 0;
+                            if (!clockBoard())
+                            {
+                                clearFrameAudio = true;
                                 break;
                             }
+                            if (skipBreakpoint && cpu.state().cycles != cpuCycles)
+                                skipBreakpoint = false;
                         }
-                        const auto cpuCycles = skipBreakpoint ? cpu.state().cycles : 0;
-                        if (!clockBoard())
+                        if (board->vdp().frame() != previousFrame)
+                            frameCounter.record(Clock::now());
+                        board->takeAudio(frameAudio[audioFrames]);
+                        if (debugPaused)
                         {
-                            if (!audio.clear())
-                                disableAudio();
+                            clearFrameAudio = true;
                             break;
                         }
-                        if (skipBreakpoint && cpu.state().cycles != cpuCycles)
-                            skipBreakpoint = false;
+                        if (running && !fastForward)
+                            ++audioFrames;
                     }
-                    if (board->vdp().frame() != previousFrame)
-                        frameCounter.record(Clock::now());
-                    board->takeAudio(audioSamples);
-                    if (debugPaused)
+                };
+                const bool canOverlap = emulating && !rewinding && !debugOpen && !timingReset;
+                // A janela copia o quadro concluído antes de o worker voltar a avançar a placa.
+                const bool presentWhileEmulating = canOverlap && (!fastForward || fastPresentationPending);
+                bool advanced = true;
+                if (presentWhileEmulating)
+                {
+                    fastPresentationPending = false;
+                    std::future<void> result;
+                    const auto startNextFrame = [&]
                     {
-                        if (!audio.clear())
-                            disableAudio();
-                        break;
+                        // A interface pode abrir um menu, trocar a ROM ou restaurar um estado.
+                        if (!resetTiming && !window.isMenuOpen())
+                            result = worker.submit(std::packaged_task<void()>(advanceFrames));
+                    };
+                    try
+                    {
+                        window.render(startNextFrame);
                     }
-                    if (running && !fastForward &&
-                        !audio.submit(audioSamples.data(), audioSamples.size(), Core::Board::AudioChannels))
+                    catch (...)
+                    {
+                        // A tarefa referencia dados desta iteração e precisa terminar antes de sair.
+                        if (result.valid())
+                            result.wait();
+                        throw;
+                    }
+                    advanced = result.valid();
+                    if (advanced)
+                        result.get();
+                }
+                else if (canOverlap)
+                    worker.submit(std::packaged_task<void()>(advanceFrames)).get();
+                else
+                    advanceFrames();
+
+                if (clearFrameAudio)
+                {
+                    if (!audio.clear())
                         disableAudio();
                 }
+                else
+                    for (unsigned frame = 0; frame < audioFrames; ++frame)
+                    {
+                        const auto &samples = frameAudio[frame];
+                        if (!audio.submit(samples.data(), samples.size(), Core::Board::AudioChannels))
+                            disableAudio();
+                    }
                 // Entre quadros acelerados, atualiza os comandos para detectar a soltura de Tab ou R2.
-                if (running && !debugPaused && fastForward && ++fastFrames < fastFramesPerPresent)
-                    continue;
+                if (running && !debugPaused && fastForward)
+                {
+                    if (!advanced || ++fastFrames < fastFramesPerPresent)
+                        continue;
+                    if (canOverlap)
+                    {
+                        fastFrames = 0;
+                        fastPresentationPending = true;
+                        continue;
+                    }
+                }
                 fastFrames = 0;
-                window.render();
+                if (!presentWhileEmulating)
+                    window.render();
                 if (!vsync && !fastForward)
                 {
                     const auto afterRender = SDL_GetTicksNS();
