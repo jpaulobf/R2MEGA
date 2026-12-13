@@ -122,7 +122,9 @@ namespace R2MEGA::Window
         bool synchronizeVSync(bool fastForward);
         // Intervalo nominal entre atualizações do monitor, em nanossegundos.
         std::uint64_t refreshPeriod() const;
-        void render();
+        // Após copiar o vídeo e consultar o estado da emulação, permite sobrepor a apresentação.
+        // O callback não é chamado quando o debugger precisa consultar a placa.
+        void render(const std::function<void()> &afterVideoUpload = {});
 
     private:
         struct Impl;

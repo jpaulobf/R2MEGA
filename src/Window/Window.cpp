@@ -11,12 +11,39 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <fstream>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace R2MEGA::Window
 {
+    namespace
+    {
+        constexpr char rendererConfigPath[] = "resources/renderer.ini";
+
+        std::optional<std::size_t> rendererIndex(std::string_view driver)
+        {
+            for (std::size_t i = 0; i < renderBackends.size(); ++i)
+                if (driver == renderBackends[i].driver)
+                    return i;
+            return std::nullopt;
+        }
+
+        void saveRenderer(const char *driver)
+        {
+            const std::string preference = std::string(driver) + '\n';
+            const auto temporary = std::string(rendererConfigPath) + ".tmp-" + std::to_string(SDL_GetPerformanceCounter());
+            if (SDL_CreateDirectory("resources") &&
+                SDL_SaveFile(temporary.c_str(), preference.data(), preference.size()) &&
+                SDL_RenamePath(temporary.c_str(), rendererConfigPath))
+                return;
+            std::fprintf(stderr, "R2MEGA: Não foi possível gravar o renderizador: %s\n", SDL_GetError());
+            SDL_RemovePath(temporary.c_str());
+        }
+    }
+
     struct Window::Impl
     {
         static constexpr char applicationTitle[] = "R2MEGA v." R2_APP_VERSION;
@@ -30,8 +57,10 @@ namespace R2MEGA::Window
         float displayedWindowScale = 3;
         FullscreenController fullscreen;
         DisplaySettings displaySettings;
+        std::optional<std::size_t> pendingRenderer;
         std::vector<std::uint32_t> scanlinePixels;
         bool sdlReady = false, contextReady = false, platformReady = false, rendererReady = false;
+        bool windowUsedDxgiFlip = false;
         bool running = true;
         bool aboutOpen = false;
         bool debugVisible = false;
@@ -199,19 +228,104 @@ namespace R2MEGA::Window
                 title = std::move(next);
         }
 
-        ~Impl()
+        bool replaceWindowForSoftware()
         {
-            debugger.reset();
+            // Uma HWND usada pelo flip model do DXGI pode continuar exibindo o último
+            // quadro acelerado mesmo depois de o Software começar a desenhar via GDI.
+            const auto flags = SDL_GetWindowFlags(window);
+            const auto mode = fullscreen.mode();
+            if (mode != FullscreenMode::Off)
+                setFullscreen(FullscreenMode::Off);
+            if (flags & SDL_WINDOW_MAXIMIZED)
+            {
+                SDL_RestoreWindow(window);
+                SDL_SyncWindow(window);
+            }
+
+            int width = 960, height = 720, x = 0, y = 0;
+            SDL_GetWindowSize(window, &width, &height);
+            const bool havePosition = SDL_GetWindowPosition(window, &x, &y);
+            auto *replacement = SDL_CreateWindow(title.c_str(), width, height,
+                                                 SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
+            if (!replacement)
+                return false;
+            if (havePosition)
+                SDL_SetWindowPosition(replacement, x, y);
+            if (debugger)
+                debugger->setParent(replacement);
+            SDL_DestroyWindow(window);
+            window = replacement;
+            windowUsedDxgiFlip = false;
+            SDL_ShowWindow(window);
+            if (flags & SDL_WINDOW_MAXIMIZED)
+                SDL_MaximizeWindow(window);
+            if (mode != FullscreenMode::Off)
+                setFullscreen(mode);
+            if (flags & SDL_WINDOW_MINIMIZED)
+                SDL_MinimizeWindow(window);
+            focused = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+            minimized = (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0;
+            return true;
+        }
+
+        bool createRenderer(const char *driver)
+        {
+            if (driver && std::string_view(driver) == softwareRenderer.driver && windowUsedDxgiFlip &&
+                !replaceWindowForSoftware())
+                return false;
+            renderer = SDL_CreateRenderer(window, driver);
+            if (!renderer)
+                return false;
+            const auto *selected = SDL_GetRendererName(renderer);
+            const std::string_view name = selected ? selected : "";
+            windowUsedDxgiFlip |= name == "direct3d11" || name == "direct3d12";
+            platformReady = ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
+            if (!platformReady)
+                return SDL_SetError("Unable to initialize the ImGui SDL3 backend.");
+            rendererReady = ImGui_ImplSDLRenderer3_Init(renderer);
+            if (!rendererReady)
+                return SDL_SetError("Unable to initialize the ImGui renderer backend.");
+            displaySettings.activeRenderer = rendererIndex(name);
+            return true;
+        }
+
+        void destroyRenderer()
+        {
             if (rendererReady)
                 ImGui_ImplSDLRenderer3_Shutdown();
             if (platformReady)
                 ImGui_ImplSDL3_Shutdown();
-            if (contextReady)
-                ImGui::DestroyContext();
+            rendererReady = platformReady = false;
             if (videoTexture)
                 SDL_DestroyTexture(videoTexture);
+            videoTexture = nullptr;
+            textureWidth = 0;
             if (renderer)
                 SDL_DestroyRenderer(renderer);
+            renderer = nullptr;
+            vsyncActive = false;
+        }
+
+        void fallbackToSoftware(std::string_view requested)
+        {
+            const std::string error = SDL_GetError();
+            destroyRenderer();
+            if (requested == softwareRenderer.driver)
+                throw std::runtime_error(error);
+            if (const auto failed = rendererIndex(requested))
+                displaySettings.availableRenderers[*failed] = false;
+            if (!createRenderer(softwareRenderer.driver))
+                throw std::runtime_error(SDL_GetError());
+            displaySettings.rendererNotice = "Renderer unavailable. Using Software.";
+            std::fprintf(stderr, "R2MEGA: renderizador indisponível (%s). Usando Software.\n", error.c_str());
+        }
+
+        ~Impl()
+        {
+            debugger.reset();
+            destroyRenderer();
+            if (contextReady)
+                ImGui::DestroyContext();
             if (window)
                 SDL_DestroyWindow(window);
             if (sdlReady)
@@ -244,10 +358,6 @@ namespace R2MEGA::Window
         s.updateRefreshPeriod();
         s.updateTitle();
         s.focused = (SDL_GetWindowFlags(s.window) & SDL_WINDOW_INPUT_FOCUS) != 0;
-        s.renderer = SDL_CreateRenderer(s.window, nullptr);
-        if (!s.renderer)
-            throw std::runtime_error(SDL_GetError());
-        synchronizeVSync(false);
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
         s.contextReady = true;
@@ -259,12 +369,25 @@ namespace R2MEGA::Window
         const float scale = std::max(1.0f, SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay()));
         ImGui::GetStyle().ScaleAllSizes(scale);
         ImGui::GetStyle().FontScaleDpi = scale;
-        if (!ImGui_ImplSDL3_InitForSDLRenderer(s.window, s.renderer))
-            throw std::runtime_error("Unable to initialize the ImGui SDL3 backend.");
-        s.platformReady = true;
-        if (!ImGui_ImplSDLRenderer3_Init(s.renderer))
-            throw std::runtime_error("Unable to initialize the ImGui renderer backend.");
-        s.rendererReady = true;
+        for (int i = 0; i < SDL_GetNumRenderDrivers(); ++i)
+            if (const auto index = rendererIndex(SDL_GetRenderDriver(i)))
+                s.displaySettings.availableRenderers[*index] = true;
+
+        std::ifstream config(rendererConfigPath);
+        std::string savedRenderer;
+        std::getline(config, savedRenderer);
+        if (!savedRenderer.empty() && savedRenderer.back() == '\r')
+            savedRenderer.pop_back();
+        const auto *hint = SDL_GetHint(SDL_HINT_RENDER_DRIVER);
+        const std::string overrideRenderer = hint ? hint : "";
+        const auto *preferred = overrideRenderer.empty() && rendererIndex(savedRenderer) ? savedRenderer.c_str() : nullptr;
+        if (!s.createRenderer(preferred))
+        {
+            s.fallbackToSoftware(preferred ? savedRenderer : overrideRenderer);
+            if (preferred)
+                saveRenderer(softwareRenderer.driver);
+        }
+        synchronizeVSync(false);
         s.debugger = std::make_unique<DebugWindow>(s.window, s.debugCallbacks);
     }
 
@@ -358,6 +481,22 @@ namespace R2MEGA::Window
         }
         if (resized && !leftFullscreen)
             s.centerWindow();
+        if (const auto requested = std::exchange(s.pendingRenderer, std::nullopt); s.running && requested)
+        {
+            const auto *driver = renderBackends[*requested].driver;
+            s.displaySettings.rendererNotice.clear();
+            if (s.displaySettings.activeRenderer != requested)
+            {
+                s.destroyRenderer();
+                if (!s.createRenderer(driver))
+                    s.fallbackToSoftware(driver);
+                s.updateRefreshPeriod();
+                synchronizeVSync(false);
+                snapDebugger = true;
+            }
+            if (s.displaySettings.activeRenderer)
+                saveRenderer(renderBackends[*s.displaySettings.activeRenderer].driver);
+        }
         if (snapDebugger)
             s.debugger->snapToParent();
         return s.running;
@@ -416,7 +555,7 @@ namespace R2MEGA::Window
         return impl_->refreshPeriod;
     }
 
-    void Window::render()
+    void Window::render(const std::function<void()> &afterVideoUpload)
     {
         auto &s = *impl_;
         if (!s.rendererReady)
@@ -484,6 +623,8 @@ namespace R2MEGA::Window
                                                           s.emulationCallbacks.setRenderLayers);
             if (displaySelection.windowScale)
                 s.requestWindowScale(displaySelection.windowScale);
+            if (displaySelection.renderer)
+                s.pendingRenderer = displaySelection.renderer;
             requestedFullscreen = displaySelection.fullscreen;
             if (ImGui::BeginMenu("Audio", s.emulationCallbacks.audioSettings && s.emulationCallbacks.setAudioSettings))
             {
@@ -732,24 +873,26 @@ namespace R2MEGA::Window
         if (!fullscreen)
             s.displayedWindowScale = scale;
         if (pixels)
-        {
             s.uploadVideo(pixels, videoWidth);
-            if (outputWidth > 0 && availableHeight > 0)
-            {
-                const SDL_FRect destination = fullscreenMode == FullscreenMode::Stretched
-                                                  ? SDL_FRect{0, 0, static_cast<float>(outputWidth), availableHeight}
-                                                  : SDL_FRect{std::floor((outputWidth - videoWidth * scale) * 0.5f),
-                                                              menuHeight + std::floor((availableHeight - videoHeight * scale) * 0.5f),
-                                                              videoWidth * scale, videoHeight * scale};
-                if (!SDL_RenderTexture(s.renderer, s.videoTexture, nullptr, &destination))
-                    throw std::runtime_error(SDL_GetError());
-            }
+        const bool debuggerOpen = s.debugger->isOpen();
+        if (pixels && afterVideoUpload && !debuggerOpen)
+            afterVideoUpload();
+        if (pixels && outputWidth > 0 && availableHeight > 0)
+        {
+            const SDL_FRect destination = fullscreenMode == FullscreenMode::Stretched
+                                              ? SDL_FRect{0, 0, static_cast<float>(outputWidth), availableHeight}
+                                              : SDL_FRect{std::floor((outputWidth - videoWidth * scale) * 0.5f),
+                                                          menuHeight + std::floor((availableHeight - videoHeight * scale) * 0.5f),
+                                                          videoWidth * scale, videoHeight * scale};
+            if (!SDL_RenderTexture(s.renderer, s.videoTexture, nullptr, &destination))
+                throw std::runtime_error(SDL_GetError());
         }
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), s.renderer);
         if (!SDL_RenderPresent(s.renderer))
             throw std::runtime_error(SDL_GetError());
         if (requestedFullscreen != FullscreenMode::Off)
             s.setFullscreen(requestedFullscreen);
-        s.debugger->render();
+        if (debuggerOpen)
+            s.debugger->render();
     }
 }
