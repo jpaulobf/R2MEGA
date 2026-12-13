@@ -8,6 +8,7 @@
 /.vs/
 /.vscode/
 /resources/config.ini
+/resources/renderer.ini
 
 # Games, saves and boot ROMs
 *.gen
