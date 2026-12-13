@@ -2,8 +2,11 @@
 
 #include "Common/RenderLayers.h"
 #include "Window/FullscreenController.h"
+#include <array>
 #include <cstdint>
 #include <functional>
+#include <optional>
+#include <string>
 
 namespace R2MEGA::Core
 {
@@ -12,6 +15,17 @@ namespace R2MEGA::Core
 
 namespace R2MEGA::Window
 {
+    struct RenderBackend
+    {
+        const char *label;
+        const char *driver;
+    };
+
+    inline constexpr RenderBackend softwareRenderer{"Software", "software"};
+    inline constexpr std::array renderBackends{
+        softwareRenderer, RenderBackend{"DirectX", "direct3d11"},
+        RenderBackend{"OpenGL", "opengl"}, RenderBackend{"Vulkan", "vulkan"}};
+
     struct DisplaySettings
     {
         bool vsyncEnabled = true;
@@ -22,12 +36,16 @@ namespace R2MEGA::Window
         bool scanlinesEnabled = false;
         unsigned scanlineLevel = 5;
         Common::RenderLayers renderLayers;
+        std::optional<std::size_t> activeRenderer;
+        std::array<bool, renderBackends.size()> availableRenderers{};
+        std::string rendererNotice;
     };
 
     struct DisplayMenuSelection
     {
         unsigned windowScale = 0;
         FullscreenMode fullscreen = FullscreenMode::Off;
+        std::optional<std::size_t> renderer;
     };
 
     DisplayMenuSelection drawDisplayMenu(SDL_Window *window, DisplaySettings &settings, FullscreenController &fullscreen,

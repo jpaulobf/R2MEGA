@@ -53,6 +53,16 @@ namespace R2MEGA::Window
         }
         ImGui::Separator();
         ImGui::MenuItem("VSync", nullptr, &settings.vsyncEnabled);
+        if (ImGui::BeginMenu("Render"))
+        {
+            for (std::size_t i = 0; i < renderBackends.size(); ++i)
+                if (ImGui::MenuItem(renderBackends[i].label, nullptr, settings.activeRenderer == i,
+                                    settings.availableRenderers[i]))
+                    selection.renderer = i;
+            if (!settings.rendererNotice.empty())
+                ImGui::TextDisabled("%s", settings.rendererNotice.c_str());
+            ImGui::EndMenu();
+        }
         ImGui::Separator();
         ImGui::MenuItem("Integer Scaling", nullptr, &settings.integerScaling);
         ImGui::Separator();
