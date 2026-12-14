@@ -144,6 +144,7 @@ namespace R2MEGA::Core
 
     bool Board::advanceToM68KEdge(unsigned &remaining)
     {
+        static_assert(Scheduler::M68KDivider <= VDP::maxRasterBatch);
         while (remaining != 0)
         {
             const auto edge = Scheduler::fixedEdges[scheduler_.fixedPhase_];

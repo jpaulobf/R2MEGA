@@ -77,9 +77,12 @@ namespace R2MEGA::Core
             Complete,
             Fault
         };
+        template <bool wordRead = false>
         TransferResult transfer(std::uint32_t address, bool byte, bool write,
                                 std::uint16_t value, unsigned functionCode,
                                 bool clockAddressError = false);
+        TransferResult readWordCycle(std::uint32_t address, unsigned functionCode,
+                                     bool clockAddressError = false);
         void beginException(unsigned vector, std::uint32_t savedPc, bool longFrame,
                             bool instructionContext = false);
         void beginFault(unsigned vector, std::uint32_t address, bool write,

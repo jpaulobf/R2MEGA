@@ -88,14 +88,16 @@ namespace R2MEGA::Core
     private:
         friend class Board;
         static constexpr unsigned activeStart = 860;
+        static constexpr unsigned maxRasterBatch = h40MasterCyclesPerDot - 1;
         static constexpr bool atRasterDot(unsigned offset, bool h40)
         {
             return h40 ? offset % h40MasterCyclesPerDot == 0 : offset % masterCyclesPerDot == 0;
         }
         bool hasPendingTransfer() const { return fifoCount_ != 0 || dmaActive_; }
-        // Usado pela placa quando a FIFO está vazia e não há DMA ativo.
+        // Consome até maxRasterBatch ciclos sem FIFO nem DMA ativos.
         void advanceRaster(unsigned cycles);
         void clockRaster();
+        void clockDot(unsigned offset, bool h40);
         void archiveState(StateArchive &ar, unsigned version);
         void archiveRewindTransparency(StateArchive &ar, bool enabled, bool smoothDithering);
 

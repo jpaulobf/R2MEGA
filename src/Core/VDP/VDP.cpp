@@ -88,6 +88,8 @@ namespace R2MEGA::Core
 
     void VDP::advanceRaster(unsigned cycles)
     {
+        static_assert(horizontalInterruptCycle < activeStart && verticalInterruptCycle < activeStart);
+        static_assert(h40MasterCyclesPerDot <= masterCyclesPerDot);
         // A tabela guarda quantos ciclos sem eventos precedem o próximo evento.
         constexpr auto makeDistances = [](bool visible, bool firstVBlank, bool h40)
         {
@@ -112,9 +114,10 @@ namespace R2MEGA::Core
 
         while (cycles != 0)
         {
-            const auto &distances = line_ < visibleLines
-                                        ? ((registers_[12] & 1) ? h40Distances : h32Distances)
-                                        : (line_ == visibleLines ? firstVBlankDistances : vblankDistances);
+            const bool visible = line_ < visibleLines;
+            const bool h40 = (registers_[12] & 1) != 0;
+            const auto &distances = visible ? (h40 ? h40Distances : h32Distances)
+                                            : (line_ == visibleLines ? firstVBlankDistances : vblankDistances);
             const unsigned skip = distances[cycleInLine_];
             if (skip >= cycles)
             {
@@ -123,7 +126,16 @@ namespace R2MEGA::Core
             }
             cycleInLine_ += skip;
             cycles -= skip + 1;
-            clockRaster();
+            // Entre o primeiro dot e o fim da linha visível, a tabela só agenda dots.
+            if (visible && cycleInLine_ > activeStart && cycleInLine_ < masterCyclesPerLine - 1)
+            {
+                clockDot(cycleInLine_ - activeStart, h40);
+                // O lote termina antes do próximo dot ou da transição de linha.
+                cycleInLine_ += cycles + 1;
+                return;
+            }
+            else
+                clockRaster();
         }
     }
 
@@ -163,36 +175,7 @@ namespace R2MEGA::Core
             }
             const bool h40 = (registers_[12] & 1) != 0;
             if (atRasterDot(offset, h40))
-            {
-                bool showDisplay = displayEnabled();
-                if (!h40)
-                {
-                    // Aproximação em H32: o bit de exibição chega à saída 16 pixels depois.
-                    const bool delayed = (displayHistory_ & 0x8000) != 0;
-                    displayHistory_ = std::uint16_t((displayHistory_ << 1) | showDisplay);
-                    showDisplay = delayed;
-                }
-                if (videoOutputEnabled_)
-                {
-                    const auto x = h40 ? offset / h40MasterCyclesPerDot : offset / masterCyclesPerDot;
-                    auto &samples = dithering_->samples[line_];
-                    auto &visibleSprites = dithering_->visibleSprites[line_];
-                    auto *transparencyRow = transparency_ ? &transparency_->samples[line_] : nullptr;
-                    if (x == 0)
-                    {
-                        samples.fill({});
-                        visibleSprites.reset();
-                        if (transparencyRow)
-                            transparencyRow->fill({});
-                    }
-                    const auto sample = renderSample(x, line_, showDisplay,
-                                                     transparencyRow ? &(*transparencyRow)[x] : nullptr);
-                    samples[x] = sample.background;
-                    visibleSprites[x] = sample.spriteColor != 0;
-                    pixels_[line_ * width + x] = sample.spriteColor ? sample.spriteColor
-                                                                    : sample.background.color | 0xff000000u;
-                }
-            }
+                clockDot(offset, h40);
         }
         if (++cycleInLine_ != masterCyclesPerLine)
             return;
@@ -210,6 +193,37 @@ namespace R2MEGA::Core
         line_ = 0;
         ++frame_;
         horizontalInterruptCounter_ = registers_[10];
+    }
+
+    void VDP::clockDot(unsigned offset, bool h40)
+    {
+        bool showDisplay = displayEnabled();
+        if (!h40)
+        {
+            // Aproximação em H32: o bit de exibição chega à saída 16 pixels depois.
+            const bool delayed = (displayHistory_ & 0x8000) != 0;
+            displayHistory_ = std::uint16_t((displayHistory_ << 1) | showDisplay);
+            showDisplay = delayed;
+        }
+        if (!videoOutputEnabled_)
+            return;
+
+        const auto x = h40 ? offset / h40MasterCyclesPerDot : offset / masterCyclesPerDot;
+        auto &samples = dithering_->samples[line_];
+        auto &visibleSprites = dithering_->visibleSprites[line_];
+        auto *transparencyRow = transparency_ ? &transparency_->samples[line_] : nullptr;
+        if (x == 0)
+        {
+            samples.fill({});
+            visibleSprites.reset();
+            if (transparencyRow)
+                transparencyRow->fill({});
+        }
+        const auto sample = renderSample(x, line_, showDisplay, transparencyRow ? &(*transparencyRow)[x] : nullptr);
+        samples[x] = sample.background;
+        visibleSprites[x] = sample.spriteColor != 0;
+        pixels_[line_ * width + x] = sample.spriteColor ? sample.spriteColor
+                                                        : sample.background.color | 0xff000000u;
     }
 
     std::uint16_t VDP::readStatus()

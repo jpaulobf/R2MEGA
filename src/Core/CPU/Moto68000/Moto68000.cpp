@@ -278,10 +278,16 @@ namespace R2MEGA::Core
         driveInterruptLevel(level);
     }
 
+    template <bool wordRead>
     Moto68000::TransferResult Moto68000::transfer(std::uint32_t address, bool byte,
                                                   bool write, std::uint16_t value, unsigned functionCode,
                                                   bool clockAddressError)
     {
+        if constexpr (wordRead)
+        {
+            byte = false;
+            write = false;
+        }
         const auto busAddress = address & 0x00ffffff;
         if (!byte && (busAddress & 1))
         {
@@ -366,6 +372,13 @@ namespace R2MEGA::Core
         bus_.observe(pins_);
         busPhase_ = 0;
         return TransferResult::Complete;
+    }
+
+    Moto68000::TransferResult Moto68000::readWordCycle(std::uint32_t address, unsigned functionCode,
+                                                       bool clockAddressError)
+    {
+        // A pré-busca conhece as duas vias e a direção antes de iniciar a transferência.
+        return transfer<true>(address, false, false, 0, functionCode, clockAddressError);
     }
 
     void Moto68000::beginException(unsigned vector, std::uint32_t savedPc,
@@ -596,7 +609,7 @@ namespace R2MEGA::Core
         const unsigned read = exceptionStage_ - writes;
         const std::uint32_t address = read < 2 ? exceptionVector_ * 4 + read * 2
                                                : exceptionTarget_ + (read - 2) * 2;
-        const auto result = transfer(address, false, false, 0, read < 2 ? 5 : 6);
+        const auto result = readWordCycle(address, read < 2 ? 5 : 6);
         if (result != TransferResult::Complete)
             return;
         if (read == 0)
@@ -686,7 +699,7 @@ namespace R2MEGA::Core
                                           : returnPc_ + (returnStage_ - 3) * 2;
         const unsigned functionCode = returnStage_ < 3 ? (returnCcrOnly_ && !(state_.sr & 0x2000) ? 1u : 5u)
                                                        : (state_.sr & 0x2000 ? 6 : 2);
-        if (transfer(address, false, false, 0, functionCode, returnStage_ == 3) != TransferResult::Complete)
+        if (readWordCycle(address, functionCode, returnStage_ == 3) != TransferResult::Complete)
             return;
         switch (returnStage_)
         {
@@ -732,7 +745,7 @@ namespace R2MEGA::Core
         const unsigned dataCode = state_.sr & 0x2000 ? 5 : 1;
         if (controlExtensionPending_)
         {
-            if (transfer(state_.pc + 4, false, false, 0, programCode) == TransferResult::Complete)
+            if (readWordCycle(state_.pc + 4, programCode) == TransferResult::Complete)
             {
                 controlTarget_ |= pendingWord_;
                 controlExtensionPending_ = false;
@@ -756,8 +769,7 @@ namespace R2MEGA::Core
         const bool pushReturn = jsr || controlOp_ == ControlOp::Bsr;
         if (controlOp_ == ControlOp::Rts && controlStage_ < 2)
         {
-            const auto result = transfer(state_.address[7] + controlStage_ * 2,
-                                         false, false, 0, dataCode);
+            const auto result = readWordCycle(state_.address[7] + controlStage_ * 2, dataCode);
             if (result == TransferResult::Complete)
             {
                 if (controlStage_ == 0)
@@ -782,7 +794,7 @@ namespace R2MEGA::Core
 
         const unsigned read = jsr ? unsigned(controlStage_ != 0)
                                   : controlStage_ - (controlOp_ == ControlOp::Jmp ? 0u : 2u);
-        const auto result = transfer(controlTarget_ + read * 2, false, false, 0, programCode, true);
+        const auto result = readWordCycle(controlTarget_ + read * 2, programCode, true);
         if (result != TransferResult::Complete)
             return;
         state_.prefetch[read] = pendingWord_;
@@ -827,8 +839,7 @@ namespace R2MEGA::Core
         {
             if (controlExtensions_)
             {
-                if (transfer(state_.pc + 2 + controlExtensions_ * 2,
-                             false, false, 0, programCode) == TransferResult::Complete)
+                if (readWordCycle(state_.pc + 2 + controlExtensions_ * 2, programCode) == TransferResult::Complete)
                 {
                     controlNextOpcode_ = pendingWord_;
                     controlIdle_ = mode == 6 || (mode == 7 && reg == 3) ? 2 : 0;
@@ -844,8 +855,7 @@ namespace R2MEGA::Core
             ++controlStage_;
         if (controlStage_ == 1 || controlStage_ == 4)
         {
-            if (transfer(state_.pc + 4 + controlExtensions_ * 2,
-                         false, false, 0, programCode) == TransferResult::Complete)
+            if (readWordCycle(state_.pc + 4 + controlExtensions_ * 2, programCode) == TransferResult::Complete)
             {
                 controlNextFollowing_ = pendingWord_;
                 if (controlStage_++ == 4)
@@ -877,7 +887,7 @@ namespace R2MEGA::Core
             const bool trap = controlOp_ == ControlOp::TrapOverflow && (state_.sr & 2);
             // A pré-busca de TRAPV tomado já usa o espaço de programa supervisor.
             const unsigned programCode = trap || (state_.sr & 0x2000) ? 6 : 2;
-            if (transfer(state_.pc + 4, false, false, 0, programCode) != TransferResult::Complete)
+            if (readWordCycle(state_.pc + 4, programCode) != TransferResult::Complete)
                 return;
             if (trap)
             {
@@ -931,7 +941,7 @@ namespace R2MEGA::Core
         // Cada leitura do programa desloca uma posição da fila de extensões e pré-busca.
         const auto fetchProgram = [&]() -> bool
         {
-            if (transfer(state_.pc + move.streamIndex * 2, false, false, 0, programCode) != TransferResult::Complete)
+            if (readWordCycle(state_.pc + move.streamIndex * 2, programCode) != TransferResult::Complete)
                 return false;
             const unsigned index = move.streamIndex++;
             if (index <= move.sourceExtensions)
@@ -1147,8 +1157,7 @@ namespace R2MEGA::Core
                 }
                 if (op.fetchesLeft)
                 {
-                    if (transfer(state_.pc + op.streamIndex * 2, false, false, 0,
-                                 programCode) == TransferResult::Complete)
+                    if (readWordCycle(state_.pc + op.streamIndex * 2, programCode) == TransferResult::Complete)
                     {
                         const unsigned index = op.streamIndex++;
                         if (index <= op.extensions)
@@ -1226,8 +1235,7 @@ namespace R2MEGA::Core
                 return;
 
             case TestClearCompare::Phase::Prefetch:
-                if (transfer(state_.pc + (op.extensions + 2) * 2, false, false,
-                             0, programCode) != TransferResult::Complete)
+                if (readWordCycle(state_.pc + (op.extensions + 2) * 2, programCode) != TransferResult::Complete)
                     return;
                 op.nextFollowing = pendingWord_;
                 if (clear && op.mode != 0)
@@ -1391,8 +1399,7 @@ namespace R2MEGA::Core
                 }
                 if (op.fetchesLeft)
                 {
-                    if (transfer(state_.pc + op.streamIndex * 2, false, false, 0,
-                                 programCode) == TransferResult::Complete)
+                    if (readWordCycle(state_.pc + op.streamIndex * 2, programCode) == TransferResult::Complete)
                     {
                         const unsigned index = op.streamIndex++;
                         if (index <= op.extensions)
@@ -1469,8 +1476,7 @@ namespace R2MEGA::Core
                 return;
 
             case Arithmetic::Phase::Prefetch:
-                if (transfer(state_.pc + (op.extensions + 2) * 2, false, false,
-                             0, programCode) != TransferResult::Complete)
+                if (readWordCycle(state_.pc + (op.extensions + 2) * 2, programCode) != TransferResult::Complete)
                     return;
                 op.nextFollowing = pendingWord_;
                 if (op.memoryDestination && op.mode != 0 && !op.compareOnly)
@@ -1645,8 +1651,7 @@ namespace R2MEGA::Core
             case MultiplyDivide::Phase::Extensions:
                 if (op.fetchesLeft)
                 {
-                    if (transfer(state_.pc + op.streamIndex * 2, false, false, 0,
-                                 programCode) == TransferResult::Complete)
+                    if (readWordCycle(state_.pc + op.streamIndex * 2, programCode) == TransferResult::Complete)
                     {
                         const unsigned index = op.streamIndex++;
                         if (index <= op.extensions)
@@ -1689,10 +1694,9 @@ namespace R2MEGA::Core
                             state_.address[op.reg] += 2;
                         op.addressReady = true;
                     }
-                    if (transfer(op.address, false, false, 0,
-                                 op.mode == 7 && (op.reg == 2 || op.reg == 3)
-                                     ? programCode
-                                     : dataCode) != TransferResult::Complete)
+                    if (readWordCycle(op.address, op.mode == 7 && (op.reg == 2 || op.reg == 3)
+                                                      ? programCode
+                                                      : dataCode) != TransferResult::Complete)
                         return;
                     op.source = pendingWord_;
                 }
@@ -1727,8 +1731,7 @@ namespace R2MEGA::Core
                 bus_.observe(pins_);
                 return;
             case MultiplyDivide::Phase::Prefetch:
-                if (transfer(state_.pc + (op.extensions + 2) * 2, false,
-                             false, 0, programCode) != TransferResult::Complete)
+                if (readWordCycle(state_.pc + (op.extensions + 2) * 2, programCode) != TransferResult::Complete)
                     return;
                 op.nextFollowing = pendingWord_;
                 if (op.divide)
@@ -1893,7 +1896,7 @@ namespace R2MEGA::Core
             }
 
             case ExtendedArithmetic::Phase::Prefetch:
-                if (transfer(state_.pc + 4, false, false, 0, programCode) != TransferResult::Complete)
+                if (readWordCycle(state_.pc + 4, programCode) != TransferResult::Complete)
                     return;
                 op.nextFollowing = pendingWord_;
                 if (op.memory && !op.compareMemory)
@@ -1940,7 +1943,7 @@ namespace R2MEGA::Core
         switch (op.phase)
         {
         case StatusImmediate::Phase::FirstFetch:
-            if (transfer(state_.pc + 4, false, false, 0, programCode) == TransferResult::Complete)
+            if (readWordCycle(state_.pc + 4, programCode) == TransferResult::Complete)
                 op.phase = StatusImmediate::Phase::Idle;
             return;
 
@@ -1962,7 +1965,7 @@ namespace R2MEGA::Core
             return;
 
         case StatusImmediate::Phase::OpcodeFetch:
-            if (transfer(state_.pc + 4, false, false, 0, programCode) == TransferResult::Complete)
+            if (readWordCycle(state_.pc + 4, programCode) == TransferResult::Complete)
             {
                 op.nextOpcode = pendingWord_;
                 op.phase = StatusImmediate::Phase::FollowingFetch;
@@ -1970,7 +1973,7 @@ namespace R2MEGA::Core
             return;
 
         case StatusImmediate::Phase::FollowingFetch:
-            if (transfer(state_.pc + 6, false, false, 0, programCode) == TransferResult::Complete)
+            if (readWordCycle(state_.pc + 6, programCode) == TransferResult::Complete)
             {
                 op.nextFollowing = pendingWord_;
                 state_.prefetch = {op.nextOpcode, op.nextFollowing};
@@ -2029,8 +2032,7 @@ namespace R2MEGA::Core
                 }
                 if (op.fetchesLeft)
                 {
-                    if (transfer(state_.pc + op.streamIndex * 2, false, false,
-                                 0, programCode) == TransferResult::Complete)
+                    if (readWordCycle(state_.pc + op.streamIndex * 2, programCode) == TransferResult::Complete)
                     {
                         const unsigned index = op.streamIndex++;
                         if (index <= op.extensions)
@@ -2075,8 +2077,7 @@ namespace R2MEGA::Core
                 return;
 
             case BitOperation::Phase::Prefetch:
-                if (transfer(state_.pc + (op.extensions + 2) * 2, false,
-                             false, 0, programCode) != TransferResult::Complete)
+                if (readWordCycle(state_.pc + (op.extensions + 2) * 2, programCode) != TransferResult::Complete)
                     return;
                 op.nextFollowing = pendingWord_;
                 if (op.finalIdle)
@@ -2115,7 +2116,7 @@ namespace R2MEGA::Core
         else
         {
             const unsigned programCode = state_.sr & 0x2000 ? 6 : 2;
-            if (transfer(state_.pc + 4, false, false, 0, programCode) != TransferResult::Complete)
+            if (readWordCycle(state_.pc + 4, programCode) != TransferResult::Complete)
                 return;
             if (exchange)
             {
@@ -2175,7 +2176,7 @@ namespace R2MEGA::Core
         {
             if (op.phase == ShiftRotate::Phase::Prefetch)
             {
-                if (transfer(state_.pc + 4, false, false, 0, programCode) == TransferResult::Complete)
+                if (readWordCycle(state_.pc + 4, programCode) == TransferResult::Complete)
                     op.phase = ShiftRotate::Phase::Idle;
                 return;
             }
@@ -2227,8 +2228,7 @@ namespace R2MEGA::Core
             case ShiftRotate::Phase::Extensions:
                 if (op.fetchesLeft)
                 {
-                    if (transfer(state_.pc + op.streamIndex * 2, false, false,
-                                 0, programCode) == TransferResult::Complete)
+                    if (readWordCycle(state_.pc + op.streamIndex * 2, programCode) == TransferResult::Complete)
                     {
                         const unsigned index = op.streamIndex++;
                         if (index <= op.extensions)
@@ -2254,7 +2254,7 @@ namespace R2MEGA::Core
                         state_.address[op.reg] += 2;
                     op.addressReady = true;
                 }
-                if (transfer(op.address, false, false, 0, dataCode, true) == TransferResult::Complete)
+                if (readWordCycle(op.address, dataCode, true) == TransferResult::Complete)
                 {
                     const ShiftResult result = shifted(pendingWord_, 16,
                                                        kind, left, 1, state_.sr);
@@ -2265,8 +2265,7 @@ namespace R2MEGA::Core
                 return;
 
             case ShiftRotate::Phase::Prefetch:
-                if (transfer(state_.pc + (op.extensions + 2) * 2,
-                             false, false, 0, programCode) == TransferResult::Complete)
+                if (readWordCycle(state_.pc + (op.extensions + 2) * 2, programCode) == TransferResult::Complete)
                 {
                     op.nextFollowing = pendingWord_;
                     op.phase = ShiftRotate::Phase::Write;
@@ -2289,7 +2288,7 @@ namespace R2MEGA::Core
         switch (op.phase)
         {
         case Movep::Phase::NextOpcode:
-            if (transfer(state_.pc + 4, false, false, 0, programCode) == TransferResult::Complete)
+            if (readWordCycle(state_.pc + 4, programCode) == TransferResult::Complete)
             {
                 op.nextOpcode = pendingWord_;
                 op.phase = Movep::Phase::Bytes;
@@ -2312,7 +2311,7 @@ namespace R2MEGA::Core
         }
 
         case Movep::Phase::FollowingFetch:
-            if (transfer(state_.pc + 6, false, false, 0, programCode) == TransferResult::Complete)
+            if (readWordCycle(state_.pc + 6, programCode) == TransferResult::Complete)
             {
                 if (!op.write)
                     state_.data[op.dataReg] = op.longSize ? op.value : (state_.data[op.dataReg] & 0xffff0000u) | op.value;
@@ -2340,8 +2339,7 @@ namespace R2MEGA::Core
         case Movem::Phase::Extensions:
             if (op.extensionReads < op.extensions)
             {
-                if (transfer(state_.pc + 4 + op.extensionReads * 2, false, false,
-                             0, programCode) == TransferResult::Complete)
+                if (readWordCycle(state_.pc + 4 + op.extensionReads * 2, programCode) == TransferResult::Complete)
                     op.extension[op.extensionReads++] = pendingWord_;
                 return;
             }
@@ -2362,8 +2360,7 @@ namespace R2MEGA::Core
             [[fallthrough]];
 
         case Movem::Phase::NextOpcode:
-            if (transfer(state_.pc + 4 + op.extensions * 2, false, false,
-                         0, programCode) == TransferResult::Complete)
+            if (readWordCycle(state_.pc + 4 + op.extensions * 2, programCode) == TransferResult::Complete)
             {
                 op.nextOpcode = pendingWord_;
                 op.phase = !op.write ? Movem::Phase::Read
@@ -2379,12 +2376,11 @@ namespace R2MEGA::Core
             if (op.registerIndex == 16)
             {
                 op.phase = Movem::Phase::TrailingRead;
-                if (transfer(op.address, false, false, 0, operandCode, true) == TransferResult::Complete)
+                if (readWordCycle(op.address, operandCode, true) == TransferResult::Complete)
                     op.phase = Movem::Phase::FollowingFetch;
                 return;
             }
-            if (transfer(op.address + op.word * 2, false, false,
-                         0, operandCode, true) != TransferResult::Complete)
+            if (readWordCycle(op.address + op.word * 2, operandCode, true) != TransferResult::Complete)
                 return;
             if (op.size == 4 && op.word == 0)
             {
@@ -2449,13 +2445,12 @@ namespace R2MEGA::Core
         }
 
         case Movem::Phase::TrailingRead:
-            if (transfer(op.address, false, false, 0, operandCode, true) == TransferResult::Complete)
+            if (readWordCycle(op.address, operandCode, true) == TransferResult::Complete)
                 op.phase = Movem::Phase::FollowingFetch;
             return;
 
         case Movem::Phase::FollowingFetch:
-            if (transfer(state_.pc + 6 + op.extensions * 2, false, false,
-                         0, programCode) == TransferResult::Complete)
+            if (readWordCycle(state_.pc + 6 + op.extensions * 2, programCode) == TransferResult::Complete)
             {
                 state_.prefetch = {op.nextOpcode, pendingWord_};
                 state_.pc += 4 + op.extensions * 2;
@@ -2499,8 +2494,7 @@ namespace R2MEGA::Core
                 }
                 if (op.fetchesLeft)
                 {
-                    if (transfer(state_.pc + op.streamIndex * 2, false, false,
-                                 0, programCode) == TransferResult::Complete)
+                    if (readWordCycle(state_.pc + op.streamIndex * 2, programCode) == TransferResult::Complete)
                     {
                         const unsigned index = op.streamIndex++;
                         if (index <= op.extensions)
@@ -2543,12 +2537,7 @@ namespace R2MEGA::Core
                                                    op.extension[1], state_.pc + 2);
                     op.addressReady = true;
                 }
-                if (transfer(op.address, false, false, 0,
-                             !op.fromSr && op.mode == 7 &&
-                                     (op.reg == 2 || op.reg == 3)
-                                 ? programCode
-                                 : dataCode,
-                             op.toSr) == TransferResult::Complete)
+                if (readWordCycle(op.address, !op.fromSr && op.mode == 7 && (op.reg == 2 || op.reg == 3) ? programCode : dataCode, op.toSr) == TransferResult::Complete)
                 {
                     if (op.mode == 3)
                         state_.address[op.reg] += 2;
@@ -2578,8 +2567,7 @@ namespace R2MEGA::Core
                 continue;
 
             case StatusMove::Phase::FirstFetch:
-                if (transfer(state_.pc + (op.extensions + (op.fromSr ? 2 : 1)) * 2,
-                             false, false, 0, programCode) == TransferResult::Complete)
+                if (readWordCycle(state_.pc + (op.extensions + (op.fromSr ? 2 : 1)) * 2, programCode) == TransferResult::Complete)
                 {
                     if (op.fromSr)
                     {
@@ -2595,8 +2583,7 @@ namespace R2MEGA::Core
                 return;
 
             case StatusMove::Phase::FollowingFetch:
-                if (transfer(state_.pc + (op.extensions + 2) * 2,
-                             false, false, 0, programCode) == TransferResult::Complete)
+                if (readWordCycle(state_.pc + (op.extensions + 2) * 2, programCode) == TransferResult::Complete)
                 {
                     op.nextFollowing = pendingWord_;
                     finish();
@@ -2620,7 +2607,7 @@ namespace R2MEGA::Core
         {
             if (op.stage < 2)
             {
-                if (transfer(op.base + op.stage * 2, false, false, 0, dataCode, true) != TransferResult::Complete)
+                if (readWordCycle(op.base + op.stage * 2, dataCode, true) != TransferResult::Complete)
                     return;
                 op.value = op.stage == 0 ? std::uint32_t(pendingWord_) << 16 : op.value | pendingWord_;
                 if (++op.stage == 2)
@@ -2631,7 +2618,7 @@ namespace R2MEGA::Core
                 }
                 return;
             }
-            if (transfer(state_.pc + 4, false, false, 0, programCode) != TransferResult::Complete)
+            if (readWordCycle(state_.pc + 4, programCode) != TransferResult::Complete)
                 return;
             state_.prefetch = {state_.prefetch[1], pendingWord_};
             state_.pc += 2;
@@ -2640,7 +2627,7 @@ namespace R2MEGA::Core
         {
             if (op.stage == 0)
             {
-                if (transfer(state_.pc + 4, false, false, 0, programCode) == TransferResult::Complete)
+                if (readWordCycle(state_.pc + 4, programCode) == TransferResult::Complete)
                 {
                     op.nextOpcode = pendingWord_;
                     ++op.stage;
@@ -2658,7 +2645,7 @@ namespace R2MEGA::Core
                 }
                 return;
             }
-            if (transfer(state_.pc + 6, false, false, 0, programCode) != TransferResult::Complete)
+            if (readWordCycle(state_.pc + 6, programCode) != TransferResult::Complete)
                 return;
             state_.prefetch = {op.nextOpcode, pendingWord_};
             state_.pc += 4;
@@ -2704,7 +2691,7 @@ namespace R2MEGA::Core
             case Scc::Phase::Extensions:
                 if (op.streamIndex <= op.extensions + 1)
                 {
-                    if (transfer(state_.pc + op.streamIndex * 2, false, false, 0, programCode) == TransferResult::Complete)
+                    if (readWordCycle(state_.pc + op.streamIndex * 2, programCode) == TransferResult::Complete)
                     {
                         const unsigned index = op.streamIndex++;
                         if (index <= op.extensions)
@@ -2731,7 +2718,7 @@ namespace R2MEGA::Core
                 return;
 
             case Scc::Phase::Prefetch:
-                if (transfer(state_.pc + (op.extensions + 2) * 2, false, false, 0, programCode) != TransferResult::Complete)
+                if (readWordCycle(state_.pc + (op.extensions + 2) * 2, programCode) != TransferResult::Complete)
                     return;
                 op.nextFollowing = pendingWord_;
                 if (op.mode != 0)
@@ -3955,7 +3942,7 @@ namespace R2MEGA::Core
                                       : memoryOp_ == MemoryOp::Lea ? state_.pc + 4 + memoryStage_ * 2
                                                                    : state_.pc + 4;
         const unsigned programCode = state_.sr & 0x2000 ? 6 : 2;
-        if (transfer(address, false, false, 0, programCode) != TransferResult::Complete)
+        if (readWordCycle(address, programCode) != TransferResult::Complete)
             return;
 
         if (resetRead_ < 4)
