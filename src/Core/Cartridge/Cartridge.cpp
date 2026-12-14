@@ -212,6 +212,14 @@ namespace R2MEGA::Core
 
     std::uint16_t Cartridge::readWord(std::uint32_t address) const
     {
+        // Em uma ROM linear, ambas as vias de uma palavra alinhada usam o mesmo espelho.
+        if (!(address & 1) && !ssf2Mapper_ && !realtecMapper_ && !segaEeprom_ &&
+            !acclaimEepromSelected_ && (!saveRamEnabled_ || address + 1 < saveRamStart_))
+        {
+            const auto offset = address & romMask_;
+            if (offset + 1 < rom_.size())
+                return (std::uint16_t(rom_[offset]) << 8) | rom_[offset + 1];
+        }
         return (std::uint16_t(readByte(address)) << 8) | readByte(address + 1);
     }
 

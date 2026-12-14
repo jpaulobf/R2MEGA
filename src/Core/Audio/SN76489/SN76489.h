@@ -16,7 +16,7 @@ namespace R2MEGA::Core
         void write(std::uint8_t value);
         // Um tick de entrada a cada 15 ciclos mestres; o chip divide por 16.
         void clock();
-        std::int16_t sample() const;
+        std::int16_t sample() const { return output_; }
         void setAudioControls(const std::array<Common::AudioControl, 4> &controls);
         std::uint16_t registerValue(unsigned index) const { return registers_.at(index); }
         std::uint16_t noiseShiftRegister() const { return noiseShift_; }
@@ -26,6 +26,7 @@ namespace R2MEGA::Core
         void archiveState(StateArchive &ar);
 
         unsigned period(unsigned channel) const;
+        void updateOutput();
         std::array<std::uint16_t, 8> registers_{};
         std::array<bool, 4> volumeWritten_{};
         std::array<unsigned, 4> counters_{};
@@ -34,5 +35,6 @@ namespace R2MEGA::Core
         std::uint16_t noiseShift_ = 0x8000;
         unsigned divider_ = 0;
         unsigned latched_ = 3;
+        std::int16_t output_ = 0;
     };
 }

@@ -275,9 +275,7 @@ namespace R2MEGA::Core
     {
         if (level > 7)
             throw std::invalid_argument("Nível de interrupção do 68000 fora de 0..7");
-        if (level == 7 && interruptLevel_ != 7)
-            level7EdgePending_ = true;
-        interruptLevel_ = level;
+        driveInterruptLevel(level);
     }
 
     Moto68000::TransferResult Moto68000::transfer(std::uint32_t address, bool byte,

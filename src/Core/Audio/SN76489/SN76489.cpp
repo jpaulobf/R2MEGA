@@ -11,6 +11,7 @@ namespace R2MEGA::Core
         noiseShift_ = 0x8000;
         divider_ = 0;
         latched_ = 3;
+        output_ = 0;
     }
 
     void SN76489::write(std::uint8_t value)
@@ -22,12 +23,14 @@ namespace R2MEGA::Core
         {
             reg = value & 15;
             volumeWritten_[latched_ >> 1] = true;
+            updateOutput();
         }
         else if (latched_ == 6)
         {
             reg = value & 7;
             noiseShift_ = 0x8000;
             polarity_[3] = false;
+            updateOutput();
         }
         else if (value & 0x80)
             reg = (reg & 0x3f0) | (value & 15);
@@ -48,12 +51,14 @@ namespace R2MEGA::Core
         if (++divider_ != 16)
             return;
         divider_ = 0;
+        bool outputChanged = false;
         for (unsigned channel = 0; channel < 4; ++channel)
         {
             if (--counters_[channel] != 0)
                 continue;
             counters_[channel] = period(channel);
             polarity_[channel] = !polarity_[channel];
+            outputChanged = true;
             if (channel == 3 && polarity_[3])
             {
                 const unsigned outgoing = noiseShift_ & 1;
@@ -63,15 +68,18 @@ namespace R2MEGA::Core
                 noiseShift_ = std::uint16_t((noiseShift_ >> 1) | (feedback << 15));
             }
         }
+        if (outputChanged)
+            updateOutput();
     }
 
     void SN76489::setAudioControls(const std::array<Common::AudioControl, 4> &controls)
     {
         for (unsigned channel = 0; channel < controls.size(); ++channel)
             channelVolumes_[channel] = controls[channel].effectiveVolume();
+        updateOutput();
     }
 
-    std::int16_t SN76489::sample() const
+    void SN76489::updateOutput()
     {
         // Degraus de aproximadamente 2 dB; o ganho do mixer é aplicado por canal.
         static constexpr std::array<int, 16> levels{
@@ -85,6 +93,6 @@ namespace R2MEGA::Core
         }
         const int noiseLevel = volumeWritten_[3] ? levels[registers_[7]] : 0;
         mixed += ((noiseShift_ & 1) ? noiseLevel : -noiseLevel) * channelVolumes_[3];
-        return static_cast<std::int16_t>(mixed / 100);
+        output_ = static_cast<std::int16_t>(mixed / 100);
     }
 }

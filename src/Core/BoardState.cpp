@@ -176,9 +176,13 @@ namespace R2MEGA::Core
     void SN76489::archiveState(StateArchive &ar)
     {
         ar(registers_, volumeWritten_, counters_, polarity_, noiseShift_, divider_, latched_);
-        if (ar.reading() && (latched_ >= registers_.size() || divider_ >= 16 ||
-                             registers_[1] > 15 || registers_[3] > 15 || registers_[5] > 15 || registers_[7] > 15))
-            throw std::runtime_error("Invalid PSG save state.");
+        if (ar.reading())
+        {
+            if (latched_ >= registers_.size() || divider_ >= 16 ||
+                registers_[1] > 15 || registers_[3] > 15 || registers_[5] > 15 || registers_[7] > 15)
+                throw std::runtime_error("Invalid PSG save state.");
+            updateOutput();
+        }
     }
 
     void VDP::archiveState(StateArchive &ar, unsigned version)

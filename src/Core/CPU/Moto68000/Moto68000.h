@@ -61,6 +61,15 @@ namespace R2MEGA::Core
     private:
         friend class Board;
         void archiveState(StateArchive &ar);
+        void driveInterruptLevel(unsigned level)
+        {
+            if (level != interruptLevel_)
+            {
+                if (level == 7)
+                    level7EdgePending_ = true;
+                interruptLevel_ = level;
+            }
+        }
 
         enum class TransferResult
         {

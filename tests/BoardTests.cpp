@@ -286,6 +286,7 @@ static void testSaveState(const std::filesystem::path &directory, const std::fil
     const auto saved = board->saveState();
     auto restored = board->restoredState(saved);
     require(restored->consoleRegion() == ConsoleRegion::Japan && restored->readByte(0xa10001) == 0x20);
+    require(board->psg().sample() != 0 && restored->psg().sample() == board->psg().sample());
     require(restored->saveState() == saved);
     require(restored->vdp().filteredPixels() == board->vdp().filteredPixels());
     for (unsigned cycle = 0; cycle < 25000; ++cycle)

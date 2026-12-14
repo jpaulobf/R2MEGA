@@ -157,8 +157,14 @@ int main(int argc, char **argv)
         checkSegaHeader(cartridge);
         save(dir / "no-header.bin", image());
         check(!Cartridge::load(dir / "no-header.bin").header(), "missing Sega header is optional");
-        save(dir / "short-header.bin", Bytes(raw.begin(), raw.begin() + 0x1ff));
-        check(!Cartridge::load(dir / "short-header.bin").header(), "incomplete Sega header is optional");
+        Bytes shortRom(raw.begin(), raw.begin() + 0x1ff);
+        shortRom.back() = 0x5a;
+        save(dir / "short-header.bin", shortRom);
+        const auto shortCartridge = Cartridge::load(dir / "short-header.bin");
+        check(!shortCartridge.header(), "incomplete Sega header is optional");
+        check(shortCartridge.readWord(0x200) == 0x4e45, "aligned word in a mirrored ROM");
+        check(shortCartridge.readWord(0x1fe) == 0x5aff, "missing low byte of a ROM word");
+        check(shortCartridge.readWord(0x1ff) == 0xff4e, "unaligned ROM word crossing a mirror");
         for (bool deflated : {false, true})
             for (bool descriptor : {false, true})
             {

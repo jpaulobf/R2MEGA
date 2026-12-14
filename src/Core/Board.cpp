@@ -184,7 +184,7 @@ namespace R2MEGA::Core
     {
         const auto instructions = cpu_.state().instructions;
         const auto vdpLevel = vdp_.interruptLevel(instructions >= sampleHIntAfter_, instructions >= sampleVIntAfter_);
-        cpu_.setInterruptLevel(std::max(externalInterruptLevel_, vdpLevel));
+        cpu_.driveInterruptLevel(std::max(externalInterruptLevel_, vdpLevel));
     }
 
     bool Board::tryAcknowledgeInterrupt(unsigned level, M68KInterruptResponse &response)
