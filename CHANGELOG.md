@@ -2,6 +2,12 @@
 
 Todas as mudanças notáveis do R2MEGA são documentadas aqui.
 
+## Em desenvolvimento
+
+- O MC68000 agora registra a tentativa de busca em destino ímpar de BRA, Bcc e DBcc. O quadro de exceção preserva o PC da etapa correspondente e DBcc conserva o contador nessa falha.
+- MUL e DIV executam a indexação antes da pré-busca e sinalizam leituras desalinhadas no barramento, mantendo os ciclos totais.
+- Adicionados um benchmark opcional de emulação e apresentação e uma comparação por vetor das suítes externas do MC68000.
+
 ## v0.5.4 — Emulação em duas threads e seleção de renderizador
 
 - A emulação pode avançar em uma segunda thread enquanto a janela apresenta o quadro anterior. O núcleo mantém a ordem dos ciclos e a renderização dot a dot. Com o disassembler aberto, a execução segue sequencial.
