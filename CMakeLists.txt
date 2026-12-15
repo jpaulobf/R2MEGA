@@ -102,8 +102,24 @@ if(R2MEGA_BUILD_GUI)
 endif()
 include(CTest)
 if(BUILD_TESTING)
+    add_executable(core_benchmark EXCLUDE_FROM_ALL tests/CoreBenchmark.cpp)
+    target_link_libraries(core_benchmark PRIVATE R2MEGA_core)
+    if(R2MEGA_BUILD_GUI)
+        target_compile_definitions(core_benchmark PRIVATE BENCHMARK_PRESENTATION)
+        target_link_libraries(core_benchmark PRIVATE R2MEGA_application)
+    endif()
     add_executable(m68k_vector_runner tests/Moto68000VectorRunner.cpp)
     target_link_libraries(m68k_vector_runner PRIVATE R2MEGA_core)
+    set(R2MEGA_VECTOR_DIR "" CACHE PATH "Directory containing 680x0.zip and m68000.zip")
+    if(R2MEGA_VECTOR_DIR)
+        find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter)
+        add_test(NAME m68k_matrix COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/m68000_matrix.py"
+            --runner $<TARGET_FILE:m68k_vector_runner>
+            --680x0 "${R2MEGA_VECTOR_DIR}/680x0.zip" --mame "${R2MEGA_VECTOR_DIR}/m68000.zip"
+            --output "${CMAKE_CURRENT_BINARY_DIR}/m68000.csv"
+            --check-baseline "${CMAKE_CURRENT_SOURCE_DIR}/tests/m68000_baseline.json")
+    endif()
     add_executable(m68k_system_decimal_tests tests/Moto68000SystemDecimalTests.cpp)
     target_link_libraries(m68k_system_decimal_tests PRIVATE R2MEGA_core)
     add_test(NAME m68k_system_decimal_tests COMMAND m68k_system_decimal_tests)
