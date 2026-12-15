@@ -359,7 +359,7 @@ int main()
     aborted.words[0x120] = 0x6001; // Desvio para endereço ímpar.
     Moto68000 abortedCpu(aborted);
     prepare(abortedCpu);
-    run(abortedCpu, 2 + 50 + 4);
+    run(abortedCpu, 60 + 4);
     check(abortedCpu.state().pc == 0x702 && abortedCpu.state().sr == 0x2000,
           "instrução abortada por erro de endereço não gera trace");
 }

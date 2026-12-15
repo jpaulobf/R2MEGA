@@ -17,8 +17,18 @@ namespace
         std::vector<std::uint32_t> reads;
         std::vector<unsigned> readTicks;
         unsigned tick = 0;
+        unsigned waits = 0;
 
         void observe(const M68KPins &) override { ++tick; }
+        bool tryReadWord(std::uint32_t address, std::uint16_t &value) override
+        {
+            if (waits)
+            {
+                --waits;
+                return false;
+            }
+            return M68KBus::tryReadWord(address, value);
+        }
 
         void word(std::uint32_t address, std::uint16_t value)
         {
@@ -211,12 +221,25 @@ namespace
                 execute(cpu);
                 execute(cpu);
                 execute(cpu);
+                const bool indexed = mode.mode == 6 || (mode.mode == 7 && mode.reg == 3);
+                const auto first = bus.reads.size();
+                const unsigned start = bus.tick;
+                const unsigned waits = indexed ? 3 : 0;
+                bus.waits = waits;
                 const unsigned cycles = execute(cpu);
+                if (indexed)
+                {
+                    check(bus.reads.at(first) == 0x110 && bus.readTicks.at(first) == start + 4 + waits,
+                          "indexação antes da pré-busca com espera por DTACK");
+                    check(bus.reads.at(first + 1) == mode.sourceAddress &&
+                              bus.readTicks.at(first + 1) == start + 8 + waits,
+                          "leitura indexada após a pré-busca");
+                }
                 check(cpu.state().data[0] == (divide ? 0x00052492u : 21u),
                       std::string(divide ? "DIVU " : "MULU ") + mode.name + ": resultado");
                 if (mode.mode == 0)
                     registerCycles = cycles;
-                check(cycles == registerCycles + mode.extraCycles,
+                check(cycles == registerCycles + mode.extraCycles + waits,
                       std::string(divide ? "DIVU " : "MULU ") + mode.name +
                           ": ciclos (obtido " + std::to_string(cycles) + ")");
                 if (mode.mode == 3 || mode.mode == 4)
@@ -260,6 +283,19 @@ namespace
         execute(cpu);
         execute(cpu);
         const auto before = cpu.state().cycles;
+        for (unsigned phase = 0; phase < 4; ++phase)
+        {
+            cpu.clock();
+            const auto &pins = cpu.pins();
+            check(pins.addressError && !pins.addressStrobe && !pins.active &&
+                      pins.phase == phase && pins.address == 0x1200 && pins.functionCode == 5,
+                  "MULU desalinhado: tentativa de leitura sem AS");
+        }
+        for (unsigned idle = 0; idle < 8; ++idle)
+        {
+            cpu.clock();
+            check(!cpu.pins().active && !cpu.pins().addressError, "MULU: pausa antes do quadro");
+        }
         for (unsigned i = 0; i < 100 && cpu.state().pc != 0x300; ++i)
             cpu.clock();
         check(cpu.state().pc == 0x300 && cpu.state().cycles - before == 58,

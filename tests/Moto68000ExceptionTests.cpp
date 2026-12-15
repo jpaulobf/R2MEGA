@@ -184,19 +184,47 @@ int main()
               "LSL.W apresenta a leitura desalinhada durante quatro ciclos sem AS");
     }
 
-    Bus oddInstruction;
-    setup(oddInstruction, 0x0400, 0x3010);
-    oddInstruction.words[0x100] = 0x6001; // BRA para $103, endereço de instrução ímpar
-    oddInstruction.words[0x102] = 0x4e71;
-    Moto68000 instructionCpu(oddInstruction);
-    instructionCpu.reset();
-    run(instructionCpu, 40 + 2 + 50);
-    check(instructionCpu.state().pc == 0x200 && !instructionCpu.halted(),
-          "erro de endereço na busca de instrução");
-    check(oddInstruction.words.at(0xff8) == 0x6001 &&
-              oddInstruction.words.at(0xffc) == 0x0103 &&
-              oddInstruction.words.at(0xffe) == 0x16,
-          "quadro da busca de instrução");
+    for (unsigned sr : {0u, 0x2700u})
+        for (std::uint16_t opcode : {0x6001, 0x6600, 0x51cf, 0x50cf}) // BRA.B, BNE.W, DBF, DBT
+            for (unsigned count : {0xabcd0000u, 0xabcd0002u})
+            {
+                Bus bus;
+                setup(bus, 0, 0);
+                Moto68000 cpu(bus);
+                Moto68000::State initial;
+                initial.pc = 0x100;
+                initial.sr = sr;
+                initial.data[7] = count;
+                initial.prefetch = {opcode, 1};
+                cpu.restoreInstructionBoundary(initial, 0x1800, 0x1000);
+                if (opcode == 0x50cf)
+                {
+                    run(cpu, 12);
+                    check(cpu.state().pc == 0x104 && cpu.state().data[7] == count &&
+                              bus.writes.empty(),
+                          "DBT ignora destino ímpar");
+                    continue;
+                }
+                run(cpu, 60);
+                const unsigned fc = sr ? 6 : 2;
+                for (unsigned phase = 0; phase < 4; ++phase)
+                {
+                    const auto &pins = bus.trace.at(2 + phase);
+                    check(pins.addressError && !pins.addressStrobe && !pins.active &&
+                              pins.phase == phase && pins.functionCode == fc && pins.address == 0x102,
+                          "tentativa de busca de branch sem AS");
+                }
+                check(cpu.atInstructionBoundary() && cpu.state().pc == 0x200 &&
+                          cpu.state().data[7] == count,
+                      "branch abortado preserva contador");
+                check(bus.writes == std::vector<std::uint32_t>{0xffe, 0xffa, 0xffc, 0xff8, 0xff6, 0xff2, 0xff4},
+                      "ordem de escrita do quadro de branch");
+                check(bus.words.at(0xff2) == ((opcode & 0xffe0) | 0x10 | fc) &&
+                          bus.words.at(0xff4) == 0 && bus.words.at(0xff6) == 0x103 &&
+                          bus.words.at(0xff8) == opcode && bus.words.at(0xffa) == sr &&
+                          bus.words.at(0xffc) == 0 && bus.words.at(0xffe) == (opcode == 0x51cf ? 0x104 : 0x102),
+                      "quadro de erro de endereço de branch");
+            }
 
     Bus readFault;
     setup(readFault, 0x0400, 0x3010);
