@@ -439,7 +439,7 @@ namespace R2MEGA::Core
                                         controlOp_ == ControlOp::Jmp || controlOp_ == ControlOp::Rts);
         const bool accurateAddress = vector == 3 &&
                                      (moveFault || unlinkFault || shiftFault || statusMoveFault ||
-                                      returnFetchFault || controlFetchFault ||
+                                      returnFetchFault || controlFetchFault || branchActive_ ||
                                       memoryOp_ == MemoryOp::MultiplyDivide ||
                                       memoryOp_ == MemoryOp::Arithmetic ||
                                       memoryOp_ == MemoryOp::TestClearCompare ||
@@ -479,7 +479,10 @@ namespace R2MEGA::Core
             savedPc = exceptionVector_ * 4;
         else if (accurateAddress)
         {
-            if (controlFetchFault)
+            if (branchActive_)
+                // Bcc usa o PC após o opcode mesmo com deslocamento de 16 bits. DBcc consumiu a extensão.
+                savedPc += (faultIr & 0xf000) == 0x5000 ? 4 : 2;
+            else if (controlFetchFault)
                 savedPc = controlOp_ == ControlOp::Bsr   ? controlTarget_
                           : controlOp_ == ControlOp::Jsr ? controlReturn_
                                                          : state_.pc + 2;
@@ -1662,7 +1665,8 @@ namespace R2MEGA::Core
                     }
                     return;
                 }
-                op.phase = MultiplyDivide::Phase::AddressIdle;
+                // Estados antigos podem ter iniciado a pré-busca antes dos ciclos de indexação.
+                op.phase = op.idle ? MultiplyDivide::Phase::AddressIdle : MultiplyDivide::Phase::Read;
                 continue;
             case MultiplyDivide::Phase::AddressIdle:
                 if (op.idle)
@@ -1671,7 +1675,7 @@ namespace R2MEGA::Core
                     bus_.observe(pins_);
                     return;
                 }
-                op.phase = MultiplyDivide::Phase::Read;
+                op.phase = op.fetchesLeft ? MultiplyDivide::Phase::Extensions : MultiplyDivide::Phase::Read;
                 continue;
             case MultiplyDivide::Phase::Read:
             {
@@ -1694,9 +1698,8 @@ namespace R2MEGA::Core
                             state_.address[op.reg] += 2;
                         op.addressReady = true;
                     }
-                    if (readWordCycle(op.address, op.mode == 7 && (op.reg == 2 || op.reg == 3)
-                                                      ? programCode
-                                                      : dataCode) != TransferResult::Complete)
+                    const bool pcRelative = op.mode == 7 && (op.reg == 2 || op.reg == 3);
+                    if (readWordCycle(op.address, pcRelative ? programCode : dataCode, true) != TransferResult::Complete)
                         return;
                     op.source = pendingWord_;
                 }
@@ -3139,7 +3142,10 @@ namespace R2MEGA::Core
                 if (!satisfied)
                 {
                     count = std::uint16_t(count - 1);
-                    state_.data[reg] = (state_.data[reg] & 0xffff0000u) | count;
+                    // A primeira busca ocorre mesmo ao expirar. Um destino ímpar
+                    // impede a gravação do contador (PC + 2 é sempre par).
+                    if (!(state_.prefetch[1] & 1))
+                        state_.data[reg] = (state_.data[reg] & 0xffff0000u) | count;
                 }
                 branchTaken_ = !satisfied && count != 0xffff;
                 branchDbccExpired_ = !satisfied && !branchTaken_;
@@ -3273,6 +3279,8 @@ namespace R2MEGA::Core
                                   (op.mode == 7 && op.reg == 3)
                               ? 2
                               : 0;
+                if (op.idle)
+                    op.phase = MultiplyDivide::Phase::AddressIdle;
                 if (op.extensions)
                     op.extension[0] = state_.prefetch[1];
                 else
@@ -3942,7 +3950,7 @@ namespace R2MEGA::Core
                                       : memoryOp_ == MemoryOp::Lea ? state_.pc + 4 + memoryStage_ * 2
                                                                    : state_.pc + 4;
         const unsigned programCode = state_.sr & 0x2000 ? 6 : 2;
-        if (readWordCycle(address, programCode) != TransferResult::Complete)
+        if (readWordCycle(address, programCode, branchActive_) != TransferResult::Complete)
             return;
 
         if (resetRead_ < 4)
