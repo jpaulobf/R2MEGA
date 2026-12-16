@@ -1665,8 +1665,7 @@ namespace R2MEGA::Core
                     }
                     return;
                 }
-                // Estados antigos podem ter iniciado a pré-busca antes dos ciclos de indexação.
-                op.phase = op.idle ? MultiplyDivide::Phase::AddressIdle : MultiplyDivide::Phase::Read;
+                op.phase = MultiplyDivide::Phase::Read;
                 continue;
             case MultiplyDivide::Phase::AddressIdle:
                 if (op.idle)
