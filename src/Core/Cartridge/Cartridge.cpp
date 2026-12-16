@@ -67,13 +67,9 @@ namespace R2MEGA::Core
         {
             if (header->productCode.rfind("GM T-81406 ", 0) == 0)
                 result.eeprom_.emplace(EEPROM24Cxx::Model::C04);
-            else if (header->productCode.rfind("GM T-81576 ", 0) == 0)
+            else if (header->productCode.rfind("GM T-81576 ", 0) == 0 ||
+                     header->productCode.rfind("GM T-81476 ", 0) == 0)
                 result.eeprom_.emplace(EEPROM24Cxx::Model::C65);
-            else if (header->productCode.rfind("GM T-81476 ", 0) == 0)
-            {
-                result.eeprom_.emplace(EEPROM24Cxx::Model::C65);
-                result.eepromStateVersion_ = 3;
-            }
         }
         if (header && result.rom_.size() == saveRamBase)
         {
@@ -90,7 +86,6 @@ namespace R2MEGA::Core
             {
                 result.eeprom_.emplace(EEPROM24Cxx::Model::X24C01);
                 result.segaEeprom_ = true;
-                result.eepromStateVersion_ = 4;
             }
         }
         if (header && result.saveRam_.size() == 0 && result.rom_[0x1b0] == 'R' && result.rom_[0x1b1] == 'A' &&
