@@ -15,17 +15,343 @@ static void requireAt(bool condition, int line)
 }
 #define require(condition) requireAt((condition), __LINE__)
 
+static void testSpecialReads()
+{
+    auto storage = std::make_unique<VDP>();
+    auto &vdp = *storage;
+    vdp.writeControl(0x8104);
+    vdp.writeControl(0x8f02);
+    vdp.writeControl(0x4000);
+    vdp.writeControl(0x0010);
+    vdp.writeData(0x0123);
+    vdp.writeControl(0xc000);
+    vdp.writeControl(0);
+    vdp.writeData(0x0aaa);
+    vdp.writeControl(0x4000);
+    vdp.writeControl(0);
+    for (auto value : {0x9922, 0x3344, 0x5566, 0x7788})
+        require(vdp.tryWriteData(value));
+    for (unsigned i = 0; i < 160; ++i)
+        vdp.clock();
+
+    // A próxima entrada da FIFO ainda contém $9922.
+    vdp.writeControl(0x0050);
+    vdp.writeControl(0x0010);
+    require(vdp.readData() == 0x9923);
+    vdp.writeControl(0);
+    vdp.writeControl(0x0020);
+    require(vdp.readData() == 0x9baa);
+    vdp.writeControl(0x8f01);
+    vdp.writeControl(0);
+    vdp.writeControl(0x0030);
+    require(vdp.readData() == 0x9922);
+    require(vdp.readData() == 0x9999);
+    require(vdp.readData() == 0x9944);
+
+    vdp.writeControl(0x4000);
+    vdp.writeControl(0);
+    std::uint16_t data = 0x1234;
+    require(!vdp.tryReadData(data) && data == 0x1234 && vdp.dataAddress() == 0);
+}
+
+static void testReadSlots()
+{
+    auto storage = std::make_unique<VDP>();
+    auto &vdp = *storage;
+    const auto until = [&](unsigned cycle)
+    {
+        require(cycle < VDP::masterCyclesPerLine && vdp.cycleInLine() <= cycle);
+        while (vdp.cycleInLine() < cycle)
+            vdp.clock();
+    };
+    const auto command = [&](unsigned address, unsigned code)
+    {
+        vdp.writeControl((address & 0x3fff) | ((code & 3) << 14));
+        vdp.writeControl((address >> 14) | ((code & 0x3c) << 2));
+    };
+    std::uint16_t data = 0x5555;
+    vdp.writeControl(0x8144);
+    vdp.writeControl(0x8f02);
+    command(0, 1);
+    require(vdp.tryWriteData(0xabcd));
+    command(0, 0);
+    until(511); // Os slots 230 e 510 pertencem à escrita.
+    require(vdp.vramByte(0) == 0xab && !vdp.tryReadData(data) && data == 0x5555);
+    until(970);
+    require(!vdp.tryReadData(data) && vdp.dataAddress() == 0);
+    vdp.clock();
+    require(vdp.dataAddress() == 2); // A busca já incrementou, antes do consumo.
+    until(1451);
+    require(vdp.tryReadData(data) && data == 0xabcd && vdp.dataAddress() == 2);
+    require(!vdp.tryReadData(data) && data == 0xabcd);
+    until(1611);
+    command(1, 12); // Cancela a meia palavra e seleciona a via alta.
+    until(1770);
+    require(!vdp.tryReadData(data));
+    vdp.clock();
+    require(vdp.tryReadData(data) && data == 0xab && vdp.dataAddress() == 3);
+
+    vdp.reset();
+    vdp.writeControl(0x8144);
+    vdp.writeControl(0x8c81);
+    vdp.writeControl(0x8f02);
+    command(0, 3);
+    vdp.writeData(0x00ee);
+    command(0, 5);
+    vdp.writeData(0x0321);
+    command(0, 8);
+    until(352);
+    require(!vdp.tryReadData(data));
+    vdp.clock();
+    require(vdp.tryReadData(data) && data == 0x00ee);
+    command(0x50, 4);
+    until(820);
+    require(!vdp.tryReadData(data));
+    vdp.clock();
+    require(vdp.tryReadData(data) && data == 0x0321);
+    until(949); // Descarta uma palavra pronta com uma escrita de registrador.
+    vdp.writeControl(0x8f01);
+    require(!vdp.tryReadData(data));
+
+    vdp.reset();
+    vdp.writeControl(0x8114);
+    vdp.writeControl(0x8f01);
+    vdp.writeControl(0x9301);
+    vdp.writeControl(0x9780);
+    command(0, 0x21);
+    require(vdp.tryWriteData(0x1234));
+    require(vdp.vramByte(0) == 0);
+    until(11);
+    require(vdp.vramByte(0) == 0 && vdp.vramByte(1) == 0x34 && vdp.dmaRemaining() == 1);
+    until(31);
+    require(vdp.vramByte(0) == 0x12 && vdp.dmaActive());
+    until(51);
+    require(!vdp.dmaActive());
+    command(0, 0);
+    until(90);
+    require(!vdp.tryReadData(data));
+    vdp.clock();
+    require(vdp.tryReadData(data) && data == 0x1234);
+
+    // A primeira palavra de Fill entra na FIFO cheia só após a liberação de vagas.
+    vdp.reset();
+    vdp.writeControl(0x8114);
+    vdp.writeControl(0x8f02);
+    command(0, 1);
+    for (auto word : {0xabcd, 0x0444, 0x0666, 0x0888})
+        require(vdp.tryWriteData(word));
+    vdp.writeControl(0x9302);
+    vdp.writeControl(0x95ff);
+    vdp.writeControl(0x9780);
+    command(0, 0x23);
+    require(!vdp.tryWriteData(0x0aaa) && !vdp.dmaActive());
+    until(31);
+    require(vdp.tryWriteData(0x0aaa));
+    until(211);
+    require(!vdp.dmaActive() && vdp.registerValue(21) == 1 && vdp.registerValue(22) == 1);
+    require(vdp.cramWord(0) == 0x0aaa && vdp.cramWord(1) == 0x0444 && vdp.cramWord(2) == 0x0444);
+
+    // Uma nova palavra durante o Fill muda a via alta dos bytes restantes.
+    vdp.writeControl(0x9302);
+    command(0, 0x21);
+    require(vdp.tryWriteData(0x1234));
+    until(271);
+    require(vdp.dmaRemaining() == 1 && vdp.vramByte(3) == 0x12);
+    require(vdp.tryWriteData(0x5678));
+    until(331);
+    require(!vdp.dmaActive() && vdp.vramByte(7) == 0x56);
+
+    // A leitura aguarda os dois slots da cópia, sem consumir o slot de escrita.
+    vdp.writeControl(0x9301);
+    vdp.writeControl(0x9500);
+    vdp.writeControl(0x9600);
+    vdp.writeControl(0x97c0);
+    command(8, 0x31);
+    command(8, 12);
+    until(351);
+    require(vdp.dmaRemaining() == 1 && vdp.vramByte(9) == 0);
+    until(371);
+    require(!vdp.dmaActive() && !vdp.tryReadData(data));
+    until(391);
+    require(vdp.tryReadData(data) && (data & 0xff) == 0x34);
+}
+
+static void testWriteSlots(bool h40)
+{
+    auto storage = std::make_unique<VDP>();
+    auto &vdp = *storage;
+    const auto until = [&](unsigned cycle)
+    {
+        require(cycle < VDP::masterCyclesPerLine && vdp.cycleInLine() <= cycle);
+        while (vdp.cycleInLine() < cycle)
+            vdp.clock();
+    };
+    const unsigned first = h40 ? 352 : 230;
+    const unsigned second = h40 ? 820 : 510;
+    for (unsigned odd : {0u, 1u})
+    {
+        vdp.reset();
+        vdp.writeControl(0x8144);
+        vdp.writeControl(0x8c00 | h40);
+        vdp.writeControl(0x8f02);
+        vdp.writeControl(0x4000);
+        vdp.writeControl(0);
+        vdp.writeData(0x1234);
+        vdp.writeControl(0x4000 | odd);
+        vdp.writeControl(0);
+        require(vdp.tryWriteData(0xabcd));
+        require(vdp.dataAddress() == odd + 2);
+        until(first);
+        require(vdp.vramByte(0) == 0x12 && vdp.vramByte(1) == 0x34);
+        vdp.clock();
+        require(vdp.vramByte(odd ^ 1) == 0xcd && vdp.vramByte(odd) == (odd ? 0x34 : 0x12));
+        require(vdp.dataAddress() == odd + 2 && !(vdp.readStatus() & 0x300));
+        vdp.writeControl(0x8f04);
+        vdp.writeControl(0xc000);
+        vdp.writeControl(0);
+        require(vdp.tryWriteData(0x0eee));
+        until(second);
+        require(vdp.vramByte(odd) == (odd ? 0x34 : 0x12));
+        vdp.clock();
+        require(vdp.vramByte(odd) == 0xab && vdp.vramByte(odd ^ 1) == 0xcd);
+        require(vdp.cramWord(0) == 0 && vdp.dataAddress() == 4);
+        until(h40 ? 949 : 811);
+        require(vdp.cramWord(0) == 0x0eee && (vdp.readStatus() & 0x200));
+    }
+
+    // Em modo 128 KiB, A0 é ignorado e A16 participa da seleção física.
+    vdp.reset();
+    vdp.writeControl(0x8184);
+    vdp.writeControl(0x8c00 | h40);
+    vdp.writeControl(0x8f02);
+    vdp.writeControl(0x4401);
+    vdp.writeControl(4);
+    require(vdp.tryWriteData(0xabcd) && vdp.tryWriteData(0x1234));
+    until(11);
+    require(vdp.vramByte(0x8003) == 0xcd && vdp.vramByte(0x8002) == 0);
+    until(31);
+    require(vdp.vramByte(0x8002) == 0x34 && (vdp.readStatus() & 0x200));
+
+    vdp.reset();
+    vdp.setDmaReader([](std::uint32_t address)
+                     { return std::uint16_t(0xab10 + address); });
+    vdp.writeControl(0x8194);
+    vdp.writeControl(0x8c00 | h40);
+    vdp.writeControl(0x8f02);
+    vdp.writeControl(0x9302);
+    vdp.writeControl(0x9700);
+    vdp.writeControl(0x4000);
+    vdp.writeControl(0x0080);
+    until(11);
+    require(vdp.dmaRemaining() == 1 && vdp.vramByte(1) == 0);
+    until(31);
+    require(!vdp.dmaActive() && vdp.vramByte(1) == 0x10 && vdp.vramByte(0) == 0);
+    until(51);
+    require(vdp.vramByte(0) == 0x12 && (vdp.readStatus() & 0x200));
+}
+
+static void testRasterTiming(bool h40)
+{
+    auto storage = std::make_unique<VDP>();
+    auto &vdp = *storage;
+    vdp.writeControl(0x8164);
+    vdp.writeControl(h40 ? 0x8c81 : 0x8c00);
+    vdp.writeControl(0x8010);
+    const auto at = [&](unsigned cycle, unsigned h)
+    {
+        require(cycle < VDP::masterCyclesPerLine && vdp.cycleInLine() <= cycle);
+        while (vdp.cycleInLine() < cycle)
+            vdp.clock();
+        require((vdp.readHvCounter() & 0xff) == h);
+    };
+    at(0, h40 ? 0xad : 0x8c);
+    at(h40 ? 95 : 139, h40 ? 0xb2 : 0x92);
+    require(!(vdp.readStatus() & 4));
+    at(h40 ? 96 : 140, h40 ? 0xb3 : 0x93);
+    require(vdp.readStatus() & 4);
+    if (h40)
+    {
+        at(144, 0xb6);
+        at(151, 0xb6);
+        at(152, 0xe4);
+        at(159, 0xe4);
+        at(160, 0xe5);
+        at(176, 0xe6);
+        at(194, 0xe6);
+        at(195, 0xe7);
+        at(254, 0xe9);
+        at(255, 0xea);
+        at(273, 0xeb);
+        at(507, 0xf6);
+        at(508, 0xf7);
+    }
+    const unsigned zero = h40 ? 652 : 620;
+    at(zero - 1, 0xff);
+    at(zero, 0);
+    at(h40 ? 731 : 719, 4);
+    require(vdp.readStatus() & 4);
+    at(h40 ? 732 : 720, 5);
+    require(!(vdp.readStatus() & 4));
+    at(860, h40 ? 0x0d : 0x0c);
+    require(vdp.dot() == (h40 ? 100u : 86u));
+    const unsigned increment = h40 ? 3292 : 3280;
+    at(increment - 1, h40 ? 0xa4 : 0x84);
+    require(!vdp.interruptLevel());
+    at(increment, h40 ? 0xa5 : 0x85);
+    require(vdp.interruptLevel() == 4 && (vdp.readHvCounter() >> 8) == 1);
+    at(3419, h40 ? 0xac : 0x8b);
+    require(vdp.dot() == (h40 ? 419u : 341u));
+    while (vdp.line() != 223)
+        vdp.clock();
+    vdp.acknowledgeInterrupt(4);
+    at(increment - 1, h40 ? 0xa4 : 0x84);
+    require(!(vdp.readStatus() & 8));
+    vdp.clock();
+    require(vdp.line() == 223 && (vdp.readHvCounter() >> 8) == 224);
+    require((vdp.readStatus() & 8) && vdp.interruptLevel() == 4);
+    vdp.acknowledgeInterrupt(4);
+    while (vdp.line() != 224)
+        vdp.clock();
+    at(zero - 1, 0xff);
+    require(!vdp.interruptLevel() && !vdp.z80InterruptAsserted());
+    at(zero, 0);
+    require(vdp.interruptLevel() == 6 && vdp.z80InterruptAsserted());
+    require((vdp.readStatus() & 0x8c) == 0x8c);
+    vdp.acknowledgeInterrupt(6);
+    while (vdp.line() != 260)
+        vdp.clock();
+    at(increment - 1, h40 ? 0xa4 : 0x84);
+    require(vdp.readStatus() & 8);
+    vdp.clock();
+    require(!(vdp.readStatus() & 8) && (vdp.readHvCounter() >> 8) == 0xff);
+    while (vdp.line() != 261)
+        vdp.clock();
+    at(increment, h40 ? 0xa5 : 0x85);
+    require((vdp.readHvCounter() >> 8) == 0 && vdp.interruptLevel() == 4);
+}
+
 int main()
 {
+    testWriteSlots(false);
+    testWriteSlots(true);
+    testRasterTiming(false);
+    testRasterTiming(true);
+    testSpecialReads();
+    testReadSlots();
     VDP vdp;
     require(vdp.frame() == 0 && vdp.line() == 0 && vdp.dot() == 0);
-    require(vdp.readStatus() == 0x0200);
-    for (unsigned i = 0; i < 279; ++i)
+    require(vdp.readStatus() == 0x0208);
+    vdp.writeControl(0x8144);
+    for (unsigned i = 0; i < 139; ++i)
         vdp.clock();
-    require(vdp.dot() == 27 && vdp.readStatus() == 0x0200);
+    require(vdp.dot() == 13 && vdp.readStatus() == 0x0200);
     vdp.clock();
-    require(vdp.dot() == 28 && vdp.readStatus() == 0x0204);
-    for (unsigned i = 280; i < 860; ++i)
+    require(vdp.dot() == 14 && vdp.readStatus() == 0x0204);
+    vdp.writeControl(0x8104);
+    require(vdp.readStatus() == 0x020c && vdp.interruptLevel() == 0);
+    vdp.writeControl(0x8144);
+    require(vdp.readStatus() == 0x0204);
+    for (unsigned i = 140; i < 860; ++i)
         vdp.clock();
     require(vdp.dot() == 86 && vdp.readStatus() == 0x0200);
     for (unsigned i = 860; i < VDP::masterCyclesPerLine; ++i)
@@ -73,7 +399,7 @@ int main()
     vertical.acknowledgeInterrupt(6);
     require(vertical.interruptLevel() == 0);
     vertical.reset();
-    require(vertical.interruptLevel() == 0 && vertical.readStatus() == 0x0200);
+    require(vertical.interruptLevel() == 0 && vertical.readStatus() == 0x0208);
 
     VDP horizontal;
     horizontal.writeControl(0x8010); // IE1 habilita o pedido horizontal de nível 4.
@@ -102,7 +428,7 @@ int main()
     horizontal.acknowledgeInterrupt(4);
 
     horizontal.writeControl(0x8a00); // Um pedido por linha, enquanto o contador está ativo.
-    while (horizontal.line() != VDP::visibleLines)
+    while (horizontal.line() != VDP::visibleLines - 1)
         horizontal.clock();
     horizontal.acknowledgeInterrupt(4);
     while (horizontal.cycleInLine() < VDP::horizontalInterruptCycle)
@@ -111,7 +437,7 @@ int main()
     horizontal.clock();
     require(horizontal.interruptLevel() == 4); // A primeira linha do VBlank ainda gera H-INT.
     horizontal.acknowledgeInterrupt(4);
-    while (horizontal.line() == VDP::visibleLines)
+    while (horizontal.line() != VDP::visibleLines)
         horizontal.clock();
     while (horizontal.cycleInLine() <= VDP::horizontalInterruptCycle)
         horizontal.clock();
@@ -141,7 +467,7 @@ int main()
     require(counter->readHvCounter() == 0x000c); // Primeiro pixel ativo após a borda esquerda.
     while (counter->cycleInLine() != VDP::masterCyclesPerLine - 1)
         counter->clock();
-    require(counter->readHvCounter() == 0x008b);
+    require(counter->readHvCounter() == 0x018b);
     counter->clock();
     require(counter->readHvCounter() == 0x018c);
     while (counter->line() != 234)
@@ -168,7 +494,7 @@ int main()
     require(wideCounter->readHvCounter() == 0x00e4);
     while (wideCounter->cycleInLine() != 3419)
         wideCounter->clock();
-    require(wideCounter->readHvCounter() == 0x00ff);
+    require(wideCounter->readHvCounter() == 0x01ac);
 
     auto fifo = std::make_unique<VDP>();
     fifo->reset();
@@ -183,7 +509,10 @@ int main()
     require(fifo->vramByte(0) == 0); // A escrita aguarda o slot da VDP.
     fifo->writeControl(0xc000);      // Alterar o comando não muda entradas já aceitas.
     fifo->writeControl(0);
-    for (unsigned i = 0; i < 511; ++i)
+    for (unsigned i = 0; i < 231; ++i)
+        fifo->clock();
+    require((fifo->readStatus() & 0x0300) == 0x0100 && !fifo->tryWriteData(0xffff));
+    for (unsigned i = 231; i < 511; ++i)
         fifo->clock();
     require(fifo->vramByte(0) == 0x11 && fifo->vramByte(1) == 0x00);
     require((fifo->readStatus() & 0x0300) == 0);
@@ -224,7 +553,7 @@ int main()
     require(blankFifo->tryWriteData(0x000e));
     for (unsigned i = 0; i < 22; ++i)
         blankFifo->clock();
-    require(blankFifo->readStatus() == 0x0200 && blankFifo->cramWord(0) == 0x000e);
+    require(blankFifo->readStatus() == 0x0208 && blankFifo->cramWord(0) == 0x000e);
 
     auto h32Slots = std::make_unique<VDP>();
     h32Slots->writeControl(0x8144);
@@ -267,7 +596,8 @@ int main()
     for (unsigned i = 0; i < 231; ++i)
         contested->clock();
     require(contested->cramWord(0) == 0x000e);
-    require(contested->cramWord(1) == 0 && contested->dmaActive());
+    require(contested->cramWord(1) == 0 && !contested->dmaActive());
+    require((contested->readStatus() & 0x0302) == 0);
     for (unsigned i = 231; i < 511; ++i)
         contested->clock();
     require(contested->cramWord(1) == 0x00e0 && !contested->dmaActive());
@@ -385,7 +715,8 @@ int main()
     require(dma.dmaActive() && !dma.dmaBlocksM68K());
     for (unsigned i = 0; i < 200 && dma.dmaActive(); ++i)
         dma.clock();
-    require(!dma.dmaActive() && dma.vramByte(0x100) == 0x12 && dma.vramByte(0x102) == 0x12);
+    require(!dma.dmaActive() && dma.vramByte(0x100) == 0x12 && dma.vramByte(0x101) == 0x12);
+    require(dma.vramByte(0x102) == 0 && dma.vramByte(0x103) == 0x12);
 
     dma.setDmaReader([](std::uint32_t address)
                      { return std::uint16_t(0xa000 | address); });
@@ -400,7 +731,10 @@ int main()
     require(dma.dmaActive() && dma.dmaBlocksM68K());
     for (unsigned i = 0; i < 100 && dma.dmaActive(); ++i)
         dma.clock();
-    require(!dma.dmaActive() && dma.vramByte(0x200) == 0xa0 && dma.vramByte(0x201) == 4);
+    require(!dma.dmaActive() && (dma.readStatus() & 0x0302) == 0);
+    for (unsigned i = 0; i < 100 && !(dma.readStatus() & 0x0200); ++i)
+        dma.clock();
+    require(dma.vramByte(0x200) == 0xa0 && dma.vramByte(0x201) == 4);
     require(dma.vramByte(0x202) == 0xa0 && dma.vramByte(0x203) == 6);
     require(dma.registerValue(21) == 4 && dma.registerValue(22) == 0);
 

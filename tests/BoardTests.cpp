@@ -1,4 +1,5 @@
 #include "Core/Board.h"
+#include "Common/Hash.h"
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -43,6 +44,9 @@ static void testAdvanceToM68KEdge(const std::filesystem::path &rom)
             require(grouped->advanceToM68KEdge(budget) == singleEdge);
             require(originalBudget - budget == used);
             require(single->masterCycles() == grouped->masterCycles());
+            require(single->vdp().dmaRemaining() == grouped->vdp().dmaRemaining());
+            require(single->vdp().dataAddress() == grouped->vdp().dataAddress());
+            require(single->m68k().state().cycles == grouped->m68k().state().cycles);
             cycles -= used;
         }
         single->takeAudio(singleAudio);
@@ -58,12 +62,22 @@ static void testAdvanceToM68KEdge(const std::filesystem::path &rom)
         board->writeWord(0xc00004, 0xc000); // Escrita na CRAM via FIFO.
         board->writeWord(0xc00006, 0);
         require(board->tryWriteWord(0xc00000, 0x000e));
+        require(board->tryWriteWord(0xc00000, 0x0e00));
     }
-    compare(913); // Atravessa H-INT, a FIFO e o início do raster em H32.
+    compare(230);
+    require(grouped->vdp().cramWord(0) == 0);
+    compare(1);
+    require(grouped->vdp().cramWord(0) == 0x000e);
+    // O segundo acesso já enfileirado deve usar o novo modo na mesma linha.
+    for (auto *board : {single.get(), grouped.get()})
+        board->writeWord(0xc00004, 0x8c01);
+    compare(352 - 231);
+    require(grouped->vdp().cramWord(1) == 0);
+    compare(913 - 352);
+    require(grouped->vdp().cramWord(1) == 0x0e00);
 
     for (auto *board : {single.get(), grouped.get()})
     {
-        board->writeWord(0xc00004, 0x8c01); // Muda para H40 no meio da linha.
         board->writeWord(0xc00004, 0x9301);
         board->writeWord(0xc00004, 0x9400);
         board->writeWord(0xc00004, 0x9523);
@@ -84,6 +98,167 @@ static void testAdvanceToM68KEdge(const std::filesystem::path &rom)
     for (auto *board : {single.get(), grouped.get()})
         board->setM68KClockPercent(100);
     compare(VDP::masterCyclesPerLine);
+
+    for (unsigned h40 : {0u, 1u})
+    {
+        single->reset();
+        grouped->reset();
+        for (auto *board : {single.get(), grouped.get()})
+        {
+            board->writeWord(0xc00004, 0x8154);
+            board->writeWord(0xc00004, 0x8c00 | h40);
+            board->writeWord(0xc00004, 0x8f02);
+            board->writeWord(0xc00004, 0x9304);
+            board->writeWord(0xc00004, 0x9700);
+            board->writeWord(0xc00004, 0x4000);
+            board->writeWord(0xc00004, 0x0080);
+        }
+        // Quatro leituras do barramento antes do primeiro slot externo.
+        compare(100);
+        require(!single->vdp().dmaBlocksM68K());
+        for (auto *board : {single.get(), grouped.get()})
+        {
+            require((board->readWord(0xc00004) & 0x0302) == 0x0100);
+            board->writeWord(0xc00004, 0x8006);
+        }
+        const auto held = single->vdp().readHvCounter();
+        grouped = single->restoredState(single->saveState());
+        compare(800);
+        for (auto *board : {single.get(), grouped.get()})
+        {
+            require((board->readWord(0xc00004) & 0x0302) == 0);
+            board->writeWord(0xc00004, 0x8006);
+            board->writeWord(0xc00004, 0x8b08);
+        }
+        compare(VDP::masterCyclesPerLine);
+        for (auto *board : {single.get(), grouped.get()})
+        {
+            require((board->readWord(0xc00004) & 0x0302) == 0x0200);
+            require(board->readWord(0xc0000e) == held);
+            require(board->readByte(0xc00009) == std::uint8_t(held));
+            board->writeWord(0xc00004, 0x8004);
+            const auto live = board->readWord(0xc00008);
+            require(live != held);
+            board->writeWord(0xc00004, 0x8006);
+            require(board->readWord(0xc00008) == live);
+        }
+    }
+
+    // Restaura entre os slots de uma palavra ímpar e troca H32 por H40.
+    for (auto *board : {single.get(), grouped.get()})
+    {
+        board->reset();
+        board->writeWord(0xc00004, 0x8144);
+        board->writeWord(0xc00004, 0x8f02);
+        board->writeWord(0xc00004, 0x7fff);
+        board->writeWord(0xc00006, 3);
+        require(board->tryWriteWord(0xc00000, 0xabcd));
+    }
+    compare(231);
+    require(single->vdp().vramByte(0xfffe) == 0xcd && single->vdp().vramByte(0xffff) == 0);
+    require(single->vdp().dataAddress() == 1);
+    grouped = single->restoredState(single->saveState());
+    std::vector<std::uint8_t> rewind;
+    single->captureRewindState(rewind, false, false);
+    for (auto *board : {single.get(), grouped.get()})
+        board->writeWord(0xc00004, 0x8c81);
+    compare(122);
+    require(grouped->vdp().vramByte(0xffff) == 0xab);
+    single->restoreRewindState(rewind);
+    require(single->vdp().vramByte(0xfffe) == 0xcd && single->vdp().vramByte(0xffff) == 0);
+    single->writeWord(0xc00004, 0x8c81);
+    for (unsigned i = 0; i < 122; ++i)
+        single->clock();
+    require(single->saveState() == grouped->saveState());
+
+    // Sem saída H40, o lote pula dots de apresentação e preserva os
+    // eventos do raster. A restauração e a volta do vídeo mudam a tabela.
+    for (auto *board : {single.get(), grouped.get()})
+    {
+        board->reset();
+        board->writeWord(0xc00004, 0x8164);
+        board->writeWord(0xc00004, 0x8c81);
+        board->setVideoOutputEnabled(false);
+    }
+    compare(VDP::visibleLines * VDP::masterCyclesPerLine + 500);
+    grouped = single->restoredState(single->saveState());
+    compare((VDP::linesPerFrame - VDP::visibleLines) * VDP::masterCyclesPerLine + 800);
+    for (auto *board : {single.get(), grouped.get()})
+        board->setVideoOutputEnabled(true);
+    compare(VDP::masterCyclesPerLine * 2);
+
+    // A troca de largura entre as bordas H32 e H40 não deve perder nem
+    // duplicar um pedido de interrupção, inclusive ao restaurar o estado.
+    for (unsigned h40 : {0u, 1u})
+    {
+        for (auto *board : {single.get(), grouped.get()})
+        {
+            board->reset();
+            board->writeWord(0xc00004, 0x8164);
+            board->writeWord(0xc00004, 0x8010);
+            board->writeWord(0xc00004, 0x8c00 | h40);
+        }
+        compare(3284);
+        for (auto *board : {single.get(), grouped.get()})
+        {
+            require(board->vdp().interruptLevel() == (h40 ? 0u : 4u));
+            board->writeWord(0xc00004, 0x8c00 | (1 - h40));
+            require(board->vdp().interruptLevel() == 4 && (board->readWord(0xc00008) >> 8) == 1);
+            M68KInterruptResponse response;
+            require(board->tryAcknowledgeInterrupt(4, response));
+        }
+        grouped = single->restoredState(single->saveState());
+        compare(16);
+        require(grouped->vdp().interruptLevel() == 0);
+        compare(VDP::visibleLines * VDP::masterCyclesPerLine + 630 - 3300);
+        for (auto *board : {single.get(), grouped.get()})
+        {
+            require(board->vdp().z80InterruptAsserted() == bool(h40));
+            board->writeWord(0xc00004, 0x8c00 | h40);
+            require(board->vdp().z80InterruptAsserted() && board->vdp().interruptLevel() == 6);
+            require(board->readWord(0xc00004) & 0x80);
+            M68KInterruptResponse response;
+            require(board->tryAcknowledgeInterrupt(6, response));
+        }
+        grouped = single->restoredState(single->saveState());
+        compare(30);
+        require(grouped->vdp().interruptLevel() != 6 && grouped->vdp().z80InterruptAsserted());
+        require(!(grouped->readWord(0xc00004) & 0x80));
+    }
+
+    // Mantém a DMA pendente durante toda a exibição, VBlank e início do quadro seguinte.
+    for (unsigned h40 : {0u, 1u})
+    {
+        single->reset();
+        grouped->reset();
+        for (auto *board : {single.get(), grouped.get()})
+        {
+            board->writeWord(0xc00004, 0x8154);
+            board->writeWord(0xc00004, 0x8c00 | h40);
+            board->writeWord(0xc00004, 0x8f01);
+            board->writeWord(0xc00004, 0x9300);
+            board->writeWord(0xc00004, 0x9400); // Comprimento zero representa 65536 bytes.
+            board->writeWord(0xc00004, 0x9780);
+            board->writeWord(0xc00004, 0x4000);
+            board->writeWord(0xc00006, 0x0080);
+            board->writeWord(0xc00000, 0x5a00);
+            require(board->vdp().dmaActive());
+        }
+        const unsigned activeSlots = h40 ? 18 : 16;
+        const unsigned blankSlots = h40 ? 205 : 167;
+        const unsigned blankLines = VDP::linesPerFrame - VDP::visibleLines;
+        // Os dois primeiros slots iniciam o preenchimento.
+        const unsigned afterVisible = 65536 + 2 - activeSlots * VDP::visibleLines;
+        compare(VDP::visibleLines * VDP::masterCyclesPerLine - 3);
+        require(grouped->vdp().dmaRemaining() == afterVisible);
+        grouped = single->restoredState(single->saveState());
+        compare(blankLines * VDP::masterCyclesPerLine + 6);
+        // A linha de pré-renderização já usa os slots da exibição.
+        const unsigned afterBlank = afterVisible - blankSlots * (blankLines - 1) - activeSlots;
+        require(grouped->vdp().dmaRemaining() == afterBlank);
+        compare(VDP::masterCyclesPerLine);
+        require(grouped->vdp().dmaRemaining() == afterBlank - activeSlots);
+    }
 }
 
 static void testPendingVdpInterrupts(const std::filesystem::path &directory)
@@ -165,6 +340,9 @@ static void testVdpPortMirrors()
     require(board->tryWriteWord(0xc00000, 0xbcde));
     require(!board->tryWriteWord(0xd80000, 0xffff));
     require(board->readByte(0xd80004) & 1); // FIFO cheia.
+    for (unsigned i = 0; i < 51; ++i)
+        board->clock();
+    require(board->vdp().vramByte(2) == 0 && board->vdp().vramByte(3) == 0x56);
     for (unsigned i = 0; i < 512 && !(board->readWord(0xc80104) & 0x0200); ++i)
         board->clock();
     require(board->readWord(0xc80104) & 0x0200);
@@ -337,6 +515,17 @@ static void testSaveState(const std::filesystem::path &directory, const std::fil
     auto damaged = saved;
     damaged[damaged.size() / 2] ^= 1;
     require(rejects(*board, damaged));
+    // O checksum deve ser válido para que o teste alcance a verificação de versão.
+    for (unsigned version : {13u, 15u})
+    {
+        auto incompatible = saved;
+        incompatible[4] = static_cast<std::uint8_t>(version);
+        const auto size = incompatible.size() - sizeof(std::uint64_t);
+        const auto checksum = R2MEGA::Common::fnv1a64(incompatible.data(), size);
+        for (unsigned i = 0; i < sizeof(checksum); ++i)
+            incompatible[size + i] = static_cast<std::uint8_t>(checksum >> (8 * i));
+        require(rejects(*board, incompatible));
+    }
     const auto cycles = board->masterCycles();
     require(rejects(*board, {saved.begin(), saved.begin() + 10}));
     require(board->masterCycles() == cycles);
@@ -390,9 +579,9 @@ int main(int argc, char **argv)
     require(board.readWord(0xa10000) == 0x00a0);
     require(board.tryWriteWord(0xa11000, 0)); // Seleciona o modo ROM na inicialização de Lotus II.
     require(board.tryWriteByte(0xa11000, 0) && board.tryWriteByte(0xa11001, 0));
-    require(board.readWord(0xc00004) == 0x0200);
-    require(board.readWord(0xc00006) == 0x0200);
-    require(board.readByte(0xc00004) == 0x02 && board.readByte(0xc00005) == 0);
+    require(board.readWord(0xc00004) == 0x0208);
+    require(board.readWord(0xc00006) == 0x0208);
+    require(board.readByte(0xc00004) == 0x02 && board.readByte(0xc00005) == 8);
     {
         auto counterBoard = std::make_unique<Board>();
         require(counterBoard->readWord(0xc00008) == 0x008c);
@@ -702,7 +891,14 @@ int main(int argc, char **argv)
         if (dmaBoard.vdp().dmaActive())
             require(dmaBoard.m68k().state().cycles == cpuCycles);
     }
-    require(!dmaBoard.vdp().dmaActive());
+    require(!dmaBoard.vdp().dmaBlocksM68K() && dmaBoard.vdp().vramByte(0) == 0);
+    require(dmaBoard.vdp().vramByte(1) == 0x34 && dmaBoard.vdp().dmaRemaining() == 0);
+    const auto releasedCycles = dmaBoard.m68k().state().cycles;
+    for (unsigned i = 0; i < 10; ++i)
+        dmaBoard.clock();
+    require(dmaBoard.m68k().state().cycles > releasedCycles && dmaBoard.vdp().vramByte(0) == 0);
+    for (unsigned i = 0; i < 80 && !(dmaBoard.readWord(0xc00004) & 0x0200); ++i)
+        dmaBoard.clock();
     require(dmaBoard.vdp().vramByte(0) == 0x12 && dmaBoard.vdp().vramByte(1) == 0x34);
     require(dmaBoard.vdp().vramByte(2) == 0x56 && dmaBoard.vdp().vramByte(3) == 0x78);
     dmaBoard.writeWord(0xc00004, 0x4004); // Escrita na VRAM $0004.

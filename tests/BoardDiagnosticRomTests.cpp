@@ -82,6 +82,144 @@ namespace
         }
     }
 
+    void testPlaneFetch(const std::filesystem::path &directory)
+    {
+        const auto path = directory / "vdp-plane-fetch.md";
+        std::vector<std::uint8_t> rom(0x200);
+        putWord(rom, 0, 0x00ff);
+        putWord(rom, 2, 0xff00);
+        putWord(rom, 6, 0x100);
+        unsigned pc = 0x100;
+        // A escrita deve entrar na FIFO entre os slots 510 e 810.
+        for (; pc < 0x118; pc += 2)
+            putWord(rom, pc, 0x4e71);
+        for (auto word : {0x33fc, 0x2222, 0x00c0, 0x0000, // MOVE.W #$2222,$C00000
+                          0x60fe, 0x4e71})
+        {
+            putWord(rom, pc, word);
+            pc += 2;
+        }
+        {
+            std::ofstream file(path, std::ios::binary);
+            file.write(reinterpret_cast<const char *>(rom.data()), rom.size());
+            check(bool(file), "Falha ao gravar ROM de busca de planos");
+        }
+        for (bool h40 : {false, true})
+        {
+            auto board = std::make_unique<Board>();
+            board->insertCartridge(Cartridge::load(path));
+            for (auto word : {0x8144, h40 ? 0x8c81 : 0x8c00, 0x8230, 0x8407, 0x8f02, 0xc002, 0})
+                board->writeWord(0xc00004, word);
+            board->writeWord(0xc00000, 0x000e);
+            board->writeWord(0xc00000, 0x00e0);
+            board->writeWord(0xc00004, 0x4004);
+            board->writeWord(0xc00004, 3); // A em $C000, colunas 2 e 3.
+            board->writeWord(0xc00000, 1);
+            board->writeWord(0xc00000, 1);
+            board->writeWord(0xc00004, 0x4020);
+            board->writeWord(0xc00004, 0);
+            board->writeWord(0xc00000, 0x1111);
+            board->writeWord(0xc00004, 0x4020);
+            board->writeWord(0xc00004, 0);
+            const unsigned writeSlot = h40 ? 820 : 810;
+            while (board->masterCycles() < writeSlot)
+                board->clock();
+            check(board->vdp().vramByte(33) == 0x11, "A escrita da ROM chegou cedo demais");
+            board->clock();
+            check(board->vdp().vramByte(32) == 0x11 && board->vdp().vramByte(33) == 0x22,
+                  "A busca do primeiro padrão deve ver a palavra parcial");
+            // Entre padrões, muda o segundo nome e a palavra na VRAM.
+            while (board->masterCycles() < (h40 ? 836u : 850u))
+                board->clock();
+            board->writeWord(0xc00004, 0x4006);
+            board->writeWord(0xc00004, 3);
+            board->writeWord(0xc00000, 0);
+            board->writeWord(0xc00004, 0x4020);
+            board->writeWord(0xc00004, 0);
+            board->writeWord(0xc00000, 0x2222);
+            auto restored = board->restoredState(board->saveState());
+            std::vector<std::uint8_t> rewind;
+            board->captureRewindState(rewind, false, false);
+            board->clock();
+            board->restoreRewindState(rewind);
+            unsigned budget = 1200 - board->masterCycles();
+            while (budget)
+                restored->advanceToM68KEdge(budget);
+            while (board->masterCycles() < 1200)
+                board->clock();
+            check(board->saveState() == restored->saveState(), "Busca de plano divergiu após restauração");
+            const auto &pixels = board->vdp().pixels();
+            check(pixels[16] == 0xfffc0000 && pixels[18] == 0xff00fc00 && pixels[24] == 0xff00fc00,
+                  "A linha deve preservar os nomes e os padrões de cada slot");
+        }
+    }
+
+    void testVdpDataReads(const std::filesystem::path &directory)
+    {
+        const auto path = directory / "vdp-data-port.md";
+        std::vector<std::uint8_t> rom(0x200);
+        putWord(rom, 0, 0x00ff);
+        putWord(rom, 2, 0xff00);
+        putWord(rom, 6, 0x100);
+        unsigned pc = 0x100;
+        for (auto word : {0x1039, 0x00d8, 0x0002, // MOVE.B $D80002,D0
+                          0x1239, 0x00c8, 0x0101, // MOVE.B $C80101,D1
+                          0x3439, 0x00c0, 0x0000, // MOVE.W $C00000,D2
+                          0x4af9, 0x00c0, 0x0001, // TAS $C00001
+                          0x60fe, 0x4e71})
+        {
+            putWord(rom, pc, word);
+            pc += 2;
+        }
+        {
+            std::ofstream file(path, std::ios::binary);
+            file.write(reinterpret_cast<const char *>(rom.data()), rom.size());
+            check(bool(file), "Falha ao gravar ROM de leitura do VDP");
+        }
+        auto board = std::make_unique<Board>();
+        board->insertCartridge(Cartridge::load(path));
+        for (auto word : {0x8144, 0x8f02, 0x4000, 0})
+            board->writeWord(0xc00004, word);
+        for (auto word : {0xabcd, 0x1234, 0x5678, 0x9900})
+            board->writeWord(0xc00000, word);
+        board->writeWord(0xc00004, 0);
+        board->writeWord(0xc00006, 0);
+        check(board->readByte(0xc00000) == 0xab && board->readByte(0xd80003) == 0x34,
+              "Leitura síncrona das duas vias pelos espelhos da porta");
+        board->writeWord(0xc00004, 0);
+        board->writeWord(0xc00006, 0);
+        for (unsigned i = 0; i < 490; ++i)
+            board->clock();
+        check(board->m68k().pins().waiting && board->vdp().dataAddress() == 0,
+              "MOVE.B deve aguardar o segundo slot da VRAM");
+        auto restored = board->restoredState(board->saveState());
+        std::vector<std::uint8_t> rewind;
+        board->captureRewindState(rewind, false, false);
+        runUntil(*board, 4);
+        unsigned budget = static_cast<unsigned>(board->masterCycles() - restored->masterCycles());
+        while (budget)
+            restored->advanceToM68KEdge(budget);
+        check(board->saveState() == restored->saveState(), "Perda de estado entre bytes da VRAM");
+        const auto &data = board->m68k().state().data;
+        check(data[0] == 0xab && data[1] == 0x34 && data[2] == 0x5678,
+              "Cada acesso pelos espelhos deve consumir uma única palavra");
+        check((board->m68k().state().sr & 4) && board->vdp().vramByte(7) == 0 &&
+                  board->vdp().dataAddress() == 8,
+              "TAS deve ler sem gravar no VDP");
+        board->restoreRewindState(rewind);
+        runUntil(*board, 4);
+        check(board->saveState() == restored->saveState(), "Rewind com leitura pendente do VDP");
+
+        board->reset();
+        board->writeWord(0xc00004, 0x4000);
+        board->writeWord(0xc00006, 0);
+        for (unsigned i = 0; i < VDP::masterCyclesPerLine; ++i)
+            board->clock();
+        check(board->m68k().pins().waiting && !board->m68k().state().instructions &&
+                  board->vdp().line() == 1,
+              "Leitura inválida deve reter só o 68000");
+    }
+
     void testTasWriteback(const std::filesystem::path &directory)
     {
         const auto path = directory / "m68k-tas.md";
@@ -359,6 +497,8 @@ int main(int argc, char **argv)
         std::filesystem::create_directories(directory);
         testPsgAudio(directory);
         testPeriodicBusWait(directory);
+        testPlaneFetch(directory);
+        testVdpDataReads(directory);
         testTasWriteback(directory);
         testCartridgeReset(directory);
         const auto path = directory / "m68k-diagnostic.md";

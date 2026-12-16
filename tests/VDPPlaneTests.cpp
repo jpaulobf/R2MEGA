@@ -1,17 +1,23 @@
 #include "Core/VDP/VDP.h"
 
 #include <array>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <stdexcept>
 
 using R2MEGA::Core::VDP;
 
-static void require(bool condition)
+static void requireAt(bool condition, int line)
 {
     if (!condition)
+    {
+        std::fprintf(stderr, "Falha no teste dos planos da VDP na linha %d\n", line);
         throw std::runtime_error("Falha no teste dos planos da VDP");
+    }
 }
+#define require(condition) requireAt((condition), __LINE__)
 
 static void setRegister(VDP &vdp, unsigned index, unsigned value)
 {
@@ -78,6 +84,97 @@ static void testH32DisplayBlanking()
     require(pixels[255] == 0xff00fc00 && pixels[VDP::width] == 0xff000000);
 }
 
+static void testPlaneFetches(bool h40)
+{
+    auto storage = std::make_unique<VDP>();
+    auto &vdp = *storage;
+    const auto until = [&](unsigned target)
+    {
+        require(target < VDP::masterCyclesPerLine && target >= vdp.cycleInLine());
+        while (vdp.cycleInLine() < target)
+            vdp.clock();
+    };
+    const auto setup = [&]
+    {
+        vdp.reset();
+        setRegister(vdp, 1, 0x44);
+        setRegister(vdp, 12, h40);
+        setRegister(vdp, 2, 0x30);
+        setRegister(vdp, 3, 0x28);
+        setRegister(vdp, 4, 7);
+        setRegister(vdp, 13, 0x3c);
+        writeCram(vdp, 1, 0x000e);
+        writeCram(vdp, 2, 0x00e0);
+        writeCram(vdp, 3, 0x0e00);
+        for (unsigned i = 0; i < 4; i += 2)
+        {
+            writeVram(vdp, 32 + i, 0x1111);
+            writeVram(vdp, 36 + i, 0x2222);
+            writeVram(vdp, 64 + i, 0x3333);
+        }
+    };
+    constexpr auto red = 0xfffc0000u, green = 0xff00fc00u, blue = 0xff0000fcu, black = 0xff000000u;
+    const unsigned slot = h40 ? 16 : 20;
+    const unsigned firstA = h40 ? 668 : 640;
+    // Os dois nomes chegam juntos. Os dois padrões têm slots independentes.
+    for (unsigned base : {0xc000u, 0xe000u, 0xa000u})
+    {
+        setup();
+        if (base == 0xa000)
+            setRegister(vdp, 17, 0x80);
+        const unsigned names = firstA + (base == 0xe000 ? 4 * slot : 0);
+        until(names);
+        writeVram(vdp, base, 1);
+        writeVram(vdp, base + 2, 1);
+        until(names + 1);
+        writeVram(vdp, base, 2);
+        writeVram(vdp, base + 2, 2);
+        until(names + 2 * slot + 1);
+        writeVram(vdp, 32, 0x2222);
+        until(names + 3 * slot + 1);
+        writeVram(vdp, 32, 0x3333);
+        until(861);
+        require(vdp.pixels()[0] == red);
+        writeCram(vdp, 1, 0x0e00);
+        until(1020);
+        require(vdp.pixels()[1] == blue && vdp.pixels()[8] == green);
+    }
+
+    setup();
+    writeVram(vdp, 0xc000, 1);
+    until(h40 ? 449 : 380);
+    writeVram(vdp, 0xf000, 8);
+    vdp.clock();
+    writeVram(vdp, 0xf000, 0);
+    until(1020);
+    require(vdp.pixels()[0] == black && vdp.pixels()[8] == red);
+
+    setup();
+    setRegister(vdp, 11, 4);
+    writeVram(vdp, 0xc000, 1);
+    writeVram(vdp, 0xc004, 1);
+    writeVram(vdp, 0xa008, 2);
+    until(firstA);
+    writeVsram(vdp, 0, 1);
+    vdp.clock();
+    writeVsram(vdp, 0, 0);
+    until(firstA + 8 * slot + 1);
+    setRegister(vdp, 17, 0x80);
+    until(1200);
+    require(vdp.pixels()[0] == green && vdp.pixels()[16] == red && vdp.pixels()[32] == blue);
+
+    // Ao sair da Window, a borda parcial repete a segunda célula do primeiro par de A.
+    setup();
+    setRegister(vdp, 17, 1);
+    writeVram(vdp, 0xf000, 3);
+    writeVram(vdp, 0xa002, 2);
+    writeVram(vdp, 0xc004, 2);
+    writeVram(vdp, 0xc006, 1);
+    until(1120);
+    require(vdp.pixels()[15] == blue && vdp.pixels()[16] == red);
+    require(vdp.pixels()[18] == red && vdp.pixels()[19] == blue);
+}
+
 static void testTileWritesDuringLine()
 {
     VDP vdp;
@@ -91,7 +188,10 @@ static void testTileWritesDuringLine()
     writeCram(vdp, 3, 0x0e00);
     writeVram(vdp, 0xc002, 1);
     writeVram(vdp, 0xa004, 1);
-    writeVram(vdp, 0xe002, 1);
+    writeVram(vdp, 0xe002, 0x0101);
+    writeVram(vdp, 0x101 * 32, 0x3333);
+    writeVram(vdp, 0x101 * 32 + 2, 0x3333);
+    writeVram(vdp, 0x102 * 32, 0x1111);
     writeVram(vdp, 32, 0x1111);
     writeVram(vdp, 34, 0x1111);
     writeVram(vdp, 38, 0x3333);
@@ -105,7 +205,14 @@ static void testTileWritesDuringLine()
     vdp.writeControl(0x6002);
     vdp.writeControl(0x0003);
     require(vdp.tryWriteData(2));
-    // A FIFO efetiva a escrita no ciclo 970, antes de desenhar o pixel 11.
+    // A via baixa troca $0101 por $0102 no slot 810. A via alta só
+    // seleciona $0002 no slot 970, antes de desenhar o pixel 11.
+    require(vdp.vramByte(0xe002) == 1 && vdp.vramByte(0xe003) == 1);
+    while (vdp.cycleInLine() < 970)
+        vdp.clock();
+    require(vdp.vramByte(0xe002) == 1 && vdp.vramByte(0xe003) == 2);
+    vdp.clock();
+    require(vdp.vramByte(0xe002) == 0 && vdp.vramByte(0xe003) == 2);
     while (vdp.cycleInLine() < 990)
         vdp.clock();
     writeVsram(vdp, 1, 1);
@@ -125,11 +232,11 @@ static void testTileWritesDuringLine()
         vdp.clock();
 
     const auto &pixels = vdp.pixels();
-    require(pixels[8] == 0xfffc0000 && pixels[10] == 0xfffc0000);
-    require(pixels[11] == 0xff00fc00 && pixels[12] == 0xff00fc00);
-    require(pixels[13] == 0xff0000fc);
-    require(pixels[14] == 0xfffc0000 && pixels[15] == 0xff0000fc);
-    require(pixels[16] == 0xfffc0000 && pixels[17] == 0xff000000);
+    // B já buscou $0101 e o padrão azul antes do primeiro byte da FIFO.
+    for (unsigned x = 8; x < 16; ++x)
+        require(pixels[x] == 0xff0000fc);
+    // A mudança de Window após a busca do grupo seguinte também é tardia.
+    require(pixels[16] == 0xff000000 && pixels[17] == 0xff000000);
 }
 
 static void testColumnScrollWithHorizontalOffset()
@@ -205,7 +312,7 @@ static void testInterlaceMode2()
     require((vdp.readStatus() & 0x0010) == 0);
     while (vdp.line() != 128)
         vdp.clock();
-    require(vdp.readHvCounter() == 0x0100); // Bit 8 do contador ocupa o bit 0.
+    require(vdp.readHvCounter() == 0x01ad); // Bit 8 do contador ocupa o bit 0.
     clockFrame(vdp);
     require((vdp.readStatus() & 0x0010) != 0);
     require(vdp.pixels()[0] == 0xfffc0000);
@@ -307,6 +414,7 @@ static void testBackgroundDithering()
     writeVram(vdp, 292, 0x3033); // O pixel transparente em x=110 revela o fundo.
     writeVram(vdp, 0xb00c, 1);   // Janela quadriculada em x=48.
 
+    clockFrame(vdp); // A primeira avaliação da linha zero ocorre no fim do VBlank.
     clockFrame(vdp);
     constexpr auto first = 0xff240000u, second = 0xff6c00fcu;
     require(vdp.pixels()[1] == first && vdp.pixels()[2] == second);
@@ -445,6 +553,7 @@ static void testPairedBackgroundDithering()
     writeVram(vdp, 0xd004, 4);
     writeVram(vdp, 0xd006, 132); // Sprite em x=4.
     writeVram(vdp, 128, 0x3000);
+    clockFrame(vdp); // Prepara os sprites da linha zero.
     vdp.beginTransparencyCapture();
     clockFrame(vdp);
 
@@ -503,6 +612,7 @@ static void testCheckerboardTransparency()
     writeVram(vdp, 0xd008, 128);
     writeVram(vdp, 0xd00c, 0x8005);
     writeVram(vdp, 0xd00e, 129); // Sprite alto à frente de A.
+    clockFrame(vdp);             // Prepara os sprites da linha zero.
 
     clockFrame(vdp);
     constexpr auto red = 0xfffc0000u, green = 0xff00fc00u, blue = 0xff0000fcu;
@@ -652,6 +762,8 @@ static void testSparseTransparencyGradient()
 int main(int argc, char **argv)
 {
     testH32DisplayBlanking();
+    testPlaneFetches(false);
+    testPlaneFetches(true);
     testTileWritesDuringLine();
     testColumnScrollWithHorizontalOffset();
     testInterlaceMode2();
@@ -761,9 +873,9 @@ int main(int argc, char **argv)
     require(scroll.pixels()[8] == 0xfffc0000);
     require(scroll.pixels()[16] == 0xff00fc00);
 
-    while (scroll.cycleInLine() <= VDP::horizontalInterruptCycle)
+    while (scroll.cycleInLine() < 500)
         scroll.clock();
-    writeVsram(scroll, 1, 8); // Após o H-INT, ainda antes dos pixels visíveis.
+    writeVsram(scroll, 1, 8); // Após a captura da VSRAM, antes dos pixels visíveis.
     require(scroll.vsramWord(1) == 8);
     while (scroll.cycleInLine() < 1000)
         scroll.clock();

@@ -54,7 +54,7 @@ static void setSprite(VDP &vdp, unsigned index, unsigned x, unsigned y,
 static void clockFrame(VDP &vdp)
 {
     const auto next = vdp.frame() + 1;
-    while (vdp.frame() != next)
+    while (vdp.frame() != next || vdp.line() != VDP::visibleLines)
         vdp.clock();
 }
 
@@ -66,6 +66,9 @@ static std::uint32_t pixel(const VDP &vdp, unsigned x, unsigned y)
 static void setup(VDP &vdp)
 {
     vdp.reset();
+    // Monta a cena no VBlank, antes da avaliação dos sprites da linha zero.
+    while (vdp.line() != VDP::visibleLines)
+        vdp.clock();
     setRegister(vdp, 1, 0x44);
     setRegister(vdp, 2, 0x30);
     setRegister(vdp, 4, 7);
@@ -220,8 +223,187 @@ static void testUnlimitedSprites(bool h40)
     require((vdp.readStatus() & (overflow | collision)) == overflow);
 }
 
+static void testSpriteCache(bool h40)
+{
+    VDP vdp;
+    setup(vdp);
+    setRegister(vdp, 12, h40);
+    setSprite(vdp, 0, 128, 128, 0, 1, 1);
+    setSprite(vdp, 1, 136, 128, 0x0400, 1, 0);
+    // Mudar a base conserva Y, tamanho e elos. X e atributos vêm da nova tabela.
+    const unsigned base = h40 ? 0xd800 : 0xda00;
+    writeVram(vdp, base + 4, 2);
+    writeVram(vdp, base + 6, 144);
+    writeVram(vdp, base + 12, 3);
+    writeVram(vdp, base + 14, 152);
+    setRegister(vdp, 5, 0x6d);
+    clockFrame(vdp);
+    require(pixel(vdp, 16, 0) == 0xff00fc00);
+    require(pixel(vdp, 24, 0) == 0xff0000fc && pixel(vdp, 32, 0) == 0xfffcfc00);
+    // A16 diferente grava na VRAM física sem atingir a SAT.
+    setRegister(vdp, 5, 0xed);
+    writeVram(vdp, base, 32);
+    clockFrame(vdp);
+    require(vdp.vramByte(base + 1) == 32 && pixel(vdp, 16, 0) == 0xff00fc00);
+    vdp.writeControl(0x4000 | (base & 0x3fff));
+    vdp.writeControl(7);
+    require(vdp.tryWriteData(0));
+    clockFrame(vdp);
+    require(pixel(vdp, 16, 0) == 0xff000000);
+
+    // Uma escrita enfileirada só compara a base quando chega à VRAM.
+    setup(vdp);
+    setRegister(vdp, 12, h40);
+    setSprite(vdp, 0, 128, 128, 0, 2, 0);
+    vdp.writeControl(0x5000);
+    vdp.writeControl(3);
+    require(vdp.tryWriteData(0));
+    setRegister(vdp, 5, 0x70);
+    for (unsigned i = 0; i < 850; ++i)
+        vdp.clock();
+    setRegister(vdp, 5, 0x68);
+    clockFrame(vdp);
+    require(vdp.vramByte(0xd001) == 0 && pixel(vdp, 0, 0) == 0xff00fc00);
+
+    // Trocar a base entre os slots deixa Y=$0080 no cache e $0180 na VRAM.
+    writeVram(vdp, 0xd000, 0);
+    vdp.writeControl(0x5000);
+    vdp.writeControl(3);
+    require(vdp.tryWriteData(0x0180));
+    while (vdp.cycleInLine() < 11)
+        vdp.clock();
+    require(vdp.vramByte(0xd000) == 0 && vdp.vramByte(0xd001) == 0x80);
+    setRegister(vdp, 5, 0x70);
+    while (vdp.cycleInLine() < 31)
+        vdp.clock();
+    setRegister(vdp, 5, 0x68);
+    clockFrame(vdp);
+    require(vdp.vramByte(0xd000) == 1 && pixel(vdp, 0, 0) == 0xff00fc00);
+}
+
+static void testSpriteDma()
+{
+    for (unsigned mode : {0u, 0x80u, 0xc0u})
+    {
+        VDP vdp;
+        setup(vdp);
+        setSprite(vdp, 0, 128, 0, 0, 2, 0);
+        writeVram(vdp, 0x100, 128);
+        vdp.setDmaReader([](std::uint32_t)
+                         { return std::uint16_t(128); });
+        setRegister(vdp, 1, 0x14);
+        setRegister(vdp, 19, 1);
+        setRegister(vdp, 22, 1);
+        setRegister(vdp, 23, mode);
+        vdp.writeControl(mode == 0x80 ? 0x4ffe : 0x5000);
+        vdp.writeControl(mode == 0xc0 ? 0xc3 : 0x83);
+        if (mode == 0x80)
+            require(vdp.tryWriteData(0x8000));
+        for (unsigned i = 0; i < 200; ++i)
+            vdp.clock();
+        require(!vdp.dmaActive() && vdp.vramByte(0xd001) == 128);
+        setRegister(vdp, 1, 0x44);
+        clockFrame(vdp);
+        require(pixel(vdp, 0, 0) == 0xff00fc00);
+    }
+}
+
+static void testSpriteMasking(bool h40, bool unlimited)
+{
+    VDP vdp;
+    setup(vdp);
+    vdp.setSpriteUnlimited(unlimited);
+    setRegister(vdp, 12, h40);
+    const unsigned count = h40 ? 10 : 8;
+    // A linha zero esgota exatamente o orçamento, inclusive após o mascaramento.
+    for (unsigned i = 0; i < count; ++i)
+        setSprite(vdp, i, i == 1 ? 0 : 1, 121, 0x0c00, 1, i + 1);
+    setSprite(vdp, count, 0, 129, 0, 1, count + 1);
+    setSprite(vdp, count + 1, 0, 129, 0, 1, count + 2);
+    setSprite(vdp, count + 2, 128, 129, 0, 2, 0);
+    clockFrame(vdp);
+    require(pixel(vdp, 0, 1) == 0xff000000);
+    require(pixel(vdp, 0, 2) == 0xff00fc00);
+    require((vdp.readStatus() & 0x60) == 0);
+    // X não nulo fora da tela também habilita o mascaramento.
+    setSprite(vdp, count, 1, 129, 0, 1, count + 1);
+    clockFrame(vdp);
+    require(pixel(vdp, 0, 2) == 0xff000000);
+    setSprite(vdp, 0, 128, 128, 0, 2, 1);
+    setSprite(vdp, 1, 128, 128, 0, 2, 1);
+    clockFrame(vdp);
+    require((vdp.readStatus() & 0x60) == 0x60);
+}
+
+static void testSpritePipeline(bool h40)
+{
+    VDP vdp;
+    setup(vdp);
+    setRegister(vdp, 12, h40);
+    setSprite(vdp, 0, 128, 128, 0, 1, 1);
+    setSprite(vdp, 1, 136, 128, 0, 3, 0);
+    const auto until = [&](unsigned cycle)
+    {
+        require(vdp.cycleInLine() <= cycle && cycle < VDP::masterCyclesPerLine);
+        while (vdp.cycleInLine() < cycle)
+            vdp.clock();
+    };
+    const auto nextLine = [&]
+    {
+        do
+            vdp.clock();
+        while (vdp.cycleInLine());
+    };
+    while (vdp.line() != VDP::linesPerFrame - 1)
+        nextLine();
+    until(200);
+    // Já selecionado. A segunda leitura de Y muda a linha do padrão para 8.
+    writeVram(vdp, 0xd000, 120);
+    until(3100);
+    // Entre os dois últimos slots de atributos. Só o segundo X muda nesta linha.
+    writeVram(vdp, 0xd006, 160);
+    writeVram(vdp, 0xd00e, 144);
+    nextLine();
+    until(12);
+    // O primeiro padrão já foi lido, o segundo ainda pode mudar.
+    writeVram(vdp, 64, 0x1111);
+    writeVram(vdp, 96, 0x4444);
+    nextLine();
+    require(pixel(vdp, 0, 0) == 0xff00fc00);
+    require(pixel(vdp, 8, 0) == 0xff000000);
+    require(pixel(vdp, 16, 0) == 0xfffcfc00);
+    require(pixel(vdp, 32, 0) == 0xff000000);
+    nextLine();
+    require(pixel(vdp, 0, 1) == 0xff000000 && pixel(vdp, 16, 1) == 0xff0000fc);
+
+    setSprite(vdp, 0, 128, 128, 0, 1, 1);
+    setSprite(vdp, 1, 128, 128, 0, 2, 0);
+    nextLine();
+    until(h40 ? 16 : 30);
+    require(!(vdp.readStatus() & 0x20));
+    vdp.clock();
+    require(vdp.readStatus() & 0x20);
+    require(!(vdp.readStatus() & 0x20));
+
+    const unsigned limit = h40 ? 20 : 16;
+    for (unsigned i = 0; i <= limit; ++i)
+        setSprite(vdp, i, 128, 128, 0, 1, i == limit ? 0 : i + 1);
+    until(100);
+    require(!(vdp.readStatus() & 0x40));
+    until(400);
+    require(vdp.readStatus() & 0x40);
+}
+
 int main()
 {
+    testSpriteDma();
+    for (bool h40 : {false, true})
+    {
+        testSpritePipeline(h40);
+        testSpriteCache(h40);
+        testSpriteMasking(h40, false);
+        testSpriteMasking(h40, true);
+    }
     testShadowHighlight();
     testRenderLayers();
     testUnlimitedSprites(false);
