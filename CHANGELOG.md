@@ -4,6 +4,15 @@ Todas as mudanças notáveis do R2MEGA são documentadas aqui.
 
 ## Em desenvolvimento
 
+- O VDP busca os nomes e padrões dos planos A, B e Window em etapas separadas. A composição por pixel mantém as cores da CRAM ao vivo. O formato v14 preserva as buscas parciais durante save states e rewind.
+- A FIFO do VDP grava o byte baixo e o alto da VRAM em slots separados. O formato v14 preserva escritas parciais. O modo de 128 KiB permite escritas de um byte por slot na VRAM de 64 KiB pela CPU e pelo DMA de barramento.
+- O contador H usa tabelas próprias para H32 e H40, incluindo o divisor variável no sincronismo. O VDP atualiza V e H-INT antes dos últimos pixels da linha e sinaliza V-INT quando H volta a zero.
+- O VDP avalia a lista da próxima linha, busca X e atributos em slots separados e lê os padrões por tile no HBlank. Os ciclos internos ainda são aproximados. O formato v14 preserva as três fases durante save states e rewind.
+- O cache da SAT preserva Y, tamanho e elos nas mudanças de base. O mascaramento de sprites considera X e o orçamento de pixels da linha anterior em H32 e H40.
+- O VDP captura H/V na ativação do bit 1 de R0 e indica VBlank com a exibição desligada. O DMA libera o 68000 após enfileirar a última palavra. A FIFO continua gravando nos slots de vídeo.
+- A porta de dados do VDP usa pré-busca temporizada. O 68000 aguarda os slots de leitura, inclusive nos acessos por byte e pelos espelhos. Os save states v14 e o rewind preservam leituras em andamento. O emulador aceita somente o formato v14.
+- Corrigidas a leitura de VRAM de 8 bits, a seleção da VSRAM fora dos 40 endereços físicos, as vias de byte na cópia DMA e a interação do DMA Fill com a FIFO.
+- O scheduler agrupa clocks entre acessos da FIFO e da DMA do VDP em H32 e H40. A placa continua processando cada transferência no clock previsto e renderizando ponto a ponto.
 - O MC68000 agora registra a tentativa de busca em destino ímpar de BRA, Bcc e DBcc. O quadro de exceção preserva o PC da etapa correspondente e DBcc conserva o contador nessa falha.
 - MUL e DIV executam a indexação antes da pré-busca e sinalizam leituras desalinhadas no barramento, mantendo os ciclos totais.
 - Adicionados um benchmark opcional de emulação e apresentação e uma comparação por vetor das suítes externas do MC68000.
