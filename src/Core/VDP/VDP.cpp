@@ -5,6 +5,47 @@
 
 namespace R2MEGA::Core
 {
+    namespace
+    {
+        // Origem da linha interna: primeiro pixel da borda direita. Em H40,
+        // B6 e E4 duram um pixel cada (MD VDP Research, captura da linha 223).
+        // O EDCLK se alonga entre E6 e F6 (BlastEm, h40_hsync_cycles).
+        constexpr unsigned h40Period(unsigned h)
+        {
+            if (h == 0xb6 || h == 0xe4)
+                return 8;
+            if (h == 0xe6 || h == 0xf6)
+                return 19;
+            if (h > 0xe6 && h < 0xf6)
+                return (h - 0xe6) % 4 == 0 ? 18 : 20;
+            return 16;
+        }
+
+        constexpr auto makeHorizontalCounter(bool h40)
+        {
+            std::array<std::uint8_t, VDP::masterCyclesPerLine> result{};
+            unsigned h = h40 ? 0xad : 0x8c;
+            for (unsigned cycle = 0; cycle < result.size();)
+            {
+                const unsigned clocks = h40 ? h40Period(h) : 20;
+                for (unsigned i = 0; i < clocks; ++i)
+                    result[cycle++] = std::uint8_t(h);
+                if (h == (h40 ? 0xb6u : 0x93u))
+                    h = h40 ? 0xe4 : 0xe9;
+                else
+                    h = (h + 1) & 0xff;
+            }
+            return result;
+        }
+
+        constexpr auto h32Counter = makeHorizontalCounter(false);
+        constexpr auto h40Counter = makeHorizontalCounter(true);
+        static_assert(h32Counter[VDP::verticalInterruptCycle + 1] == 0 &&
+                      h40Counter[VDP::verticalInterruptCycleH40 + 1] == 0);
+        static_assert(h32Counter[VDP::horizontalInterruptCycle + 1] == 0x85 &&
+                      h40Counter[VDP::horizontalInterruptCycleH40 + 1] == 0xa5);
+    }
+
     static std::uint32_t averageRgb(std::uint32_t a, std::uint32_t b)
     {
         return (a & b & 0x00ffffffu) + (((a ^ b) & 0x00fefefeu) >> 1);
@@ -44,15 +85,18 @@ namespace R2MEGA::Core
         videoOutputEnabled_ = true;
         interlaceMode_ = 0;
         oddField_ = false;
+        verticalAdvanced_ = z80Interrupt_ = false;
         verticalInterruptPending_ = false;
         verticalInterruptFlag_ = false;
         horizontalInterruptPending_ = false;
         horizontalInterruptCounter_ = 0;
         registers_.fill(0);
+        selectRasterSchedule();
         displayHistory_ = 0;
+        latchedHv_ = 0;
         lineHorizontalScroll_.fill(0);
         lineVerticalScroll_.fill(0);
-        invalidateTileRows();
+        planes_ = {};
         updateWindowRange();
         vram_.clear();
         cram_.clear();
@@ -65,14 +109,18 @@ namespace R2MEGA::Core
         if (transparency_)
             beginTransparencyCapture();
         spriteLine_.fill({});
+        spriteCache_.fill(0);
+        sprites_ = {};
         spriteCollision_ = false;
         spriteOverflow_ = false;
         address_ = 0;
         code_ = 0;
         commandPending_ = false;
+        readStage_ = ReadStage::Idle;
+        readBuffer_ = readAddress_ = readCode_ = 0;
         dmaActive_ = false;
         dmaFillPending_ = false;
-        dmaRemaining_ = dmaSource_ = dmaSlots_ = dmaQueued_ = 0;
+        dmaRemaining_ = dmaSource_ = dmaSlots_ = 0;
         dmaCopyByte_ = 0;
         dmaFillValue_ = 0;
         fifo_.fill({});
@@ -81,84 +129,122 @@ namespace R2MEGA::Core
 
     void VDP::clock()
     {
-        if (hasPendingTransfer() && externalAccessSlot())
+        if (hasPendingTransfer() && cyclesUntilAccessSlot() == 0)
             clockAccessSlot();
         clockRaster();
     }
 
-    void VDP::advanceRaster(unsigned cycles)
+    void VDP::selectRasterSchedule()
     {
-        static_assert(horizontalInterruptCycle < activeStart && verticalInterruptCycle < activeStart);
+        static_assert(verticalScrollCycle < activeStart && verticalInterruptCycleH40 < activeStart);
         static_assert(h40MasterCyclesPerDot <= masterCyclesPerDot);
-        // A tabela guarda quantos ciclos sem eventos precedem o próximo evento.
-        constexpr auto makeDistances = [](bool visible, bool firstVBlank, bool h40)
+        // O bit alto marca um dot que pode ser processado diretamente.
+        // Os demais bits indicam quantos clocks o scheduler pode pular.
+        static_assert(maxRasterBatch < dotFlag);
+        constexpr auto makeDistances = [](bool visible, bool firstVBlank, bool h40, bool video = true)
         {
             std::array<std::uint8_t, masterCyclesPerLine> result{};
-            unsigned distance = 0;
+            unsigned distance = 0, flag = 0;
             for (unsigned cycle = masterCyclesPerLine; cycle-- != 0;)
             {
-                const bool dot = visible && cycle >= activeStart && atRasterDot(cycle - activeStart, h40);
+                const bool dot = visible && (cycle == activeStart ||
+                                             (video && cycle > activeStart && atRasterDot(cycle - activeStart, h40)));
                 const bool event = dot || cycle == activeStart - 1 ||
-                                   ((visible || firstVBlank) && cycle == horizontalInterruptCycle) ||
-                                   (firstVBlank && cycle == verticalInterruptCycle) ||
+                                   (visible && cycle == verticalScrollCycle) ||
+                                   cycle == (h40 ? horizontalInterruptCycleH40 : horizontalInterruptCycle) ||
+                                   (firstVBlank && cycle == (h40 ? verticalInterruptCycleH40 : verticalInterruptCycle)) ||
                                    cycle == masterCyclesPerLine - 1;
-                distance = event ? 0 : std::min(distance + 1, 255u);
-                result[cycle] = static_cast<std::uint8_t>(distance);
+                if (event)
+                {
+                    distance = 0;
+                    flag = dot && cycle > activeStart ? dotFlag : 0;
+                }
+                else
+                    distance = std::min(distance + 1, maxRasterBatch);
+                result[cycle] = static_cast<std::uint8_t>(distance | flag);
             }
             return result;
         };
         static constexpr auto h32Distances = makeDistances(true, false, false);
         static constexpr auto h40Distances = makeDistances(true, false, true);
-        static constexpr auto firstVBlankDistances = makeDistances(false, true, false);
-        static constexpr auto vblankDistances = makeDistances(false, false, false);
+        static constexpr auto firstVBlank32 = makeDistances(false, true, false);
+        static constexpr auto firstVBlank40 = makeDistances(false, true, true);
+        static constexpr auto vblank32 = makeDistances(false, false, false);
+        static constexpr auto vblank40 = makeDistances(false, false, true);
 
+        // Em H32, mesmo sem saída, os dots mantêm o atraso do bit de exibição.
+        static constexpr auto headless40 = makeDistances(true, false, true, false);
+        const bool h40 = (registers_[12] & 1) != 0;
+        if (line_ < visibleLines)
+            rasterSchedule_ = (!h40 ? h32Distances : videoOutputEnabled_ ? h40Distances
+                                                                         : headless40)
+                                  .data();
+        else if (line_ == visibleLines)
+            rasterSchedule_ = (h40 ? firstVBlank40 : firstVBlank32).data();
+        else
+            rasterSchedule_ = (h40 ? vblank40 : vblank32).data();
+    }
+
+    void VDP::advanceRaster(unsigned cycles)
+    {
         while (cycles != 0)
         {
-            const bool visible = line_ < visibleLines;
-            const bool h40 = (registers_[12] & 1) != 0;
-            const auto &distances = visible ? (h40 ? h40Distances : h32Distances)
-                                            : (line_ == visibleLines ? firstVBlankDistances : vblankDistances);
-            const unsigned skip = distances[cycleInLine_];
+            const unsigned info = rasterSchedule_[cycleInLine_];
+            const unsigned skip = info & (dotFlag - 1);
             if (skip >= cycles)
             {
                 cycleInLine_ += cycles;
                 return;
             }
-            cycleInLine_ += skip;
-            cycles -= skip + 1;
-            // Entre o primeiro dot e o fim da linha visível, a tabela só agenda dots.
-            if (visible && cycleInLine_ > activeStart && cycleInLine_ < masterCyclesPerLine - 1)
+            const unsigned event = cycleInLine_ + skip;
+            // Um lote não alcança dois dots. O restante do lote também termina
+            // antes da borda de linha, mesmo no último dot de H40.
+            if (info & dotFlag)
             {
-                clockDot(cycleInLine_ - activeStart, h40);
-                // O lote termina antes do próximo dot ou da transição de linha.
-                cycleInLine_ += cycles + 1;
+                cycleInLine_ += cycles;
+                clockDot(event - activeStart, (registers_[12] & 1) != 0);
                 return;
             }
-            else
-                clockRaster();
+            cycleInLine_ = event;
+            cycles -= skip + 1;
+            clockRaster();
         }
+    }
+
+    void VDP::advanceVerticalCounter()
+    {
+        verticalAdvanced_ = true;
+        if (line_ >= visibleLines)
+            horizontalInterruptCounter_ = registers_[10];
+        if (counterLine() > visibleLines)
+            return;
+        if (horizontalInterruptCounter_ == 0)
+        {
+            horizontalInterruptPending_ = true;
+            horizontalInterruptCounter_ = registers_[10];
+        }
+        else
+            --horizontalInterruptCounter_;
+    }
+
+    void VDP::triggerVerticalInterrupt()
+    {
+        z80Interrupt_ = true;
+        verticalInterruptPending_ = true;
+        verticalInterruptFlag_ = true;
     }
 
     void VDP::clockRaster()
     {
-        if (line_ == visibleLines && cycleInLine_ == verticalInterruptCycle)
-        {
-            verticalInterruptPending_ = true;
-            verticalInterruptFlag_ = true;
-        }
-        // O contador de H-INT ainda avança na primeira linha do VBlank.
-        if (line_ <= visibleLines && cycleInLine_ == horizontalInterruptCycle)
-        {
-            // A rotina de H-INT pode preparar a rolagem vertical da próxima linha.
+        const bool h40 = (registers_[12] & 1) != 0;
+        if (!verticalAdvanced_ && cycleInLine_ == (h40 ? horizontalInterruptCycleH40 : horizontalInterruptCycle))
+            advanceVerticalCounter();
+        if (line_ == visibleLines && !z80Interrupt_ &&
+            cycleInLine_ == (h40 ? verticalInterruptCycleH40 : verticalInterruptCycle))
+            triggerVerticalInterrupt();
+        // A captura da VSRAM ocorre na borda anterior à imagem, após o H-INT.
+        if (line_ < visibleLines && cycleInLine_ == verticalScrollCycle)
             lineVerticalScroll_ = {vsram_.read(0), vsram_.read(1)};
-            if (horizontalInterruptCounter_ == 0)
-            {
-                horizontalInterruptPending_ = true;
-                horizontalInterruptCounter_ = registers_[10];
-            }
-            else
-                --horizontalInterruptCounter_;
-        }
         static_assert(masterCyclesPerLine - activeStart == width * h40MasterCyclesPerDot);
         static_assert(masterCyclesPerLine - activeStart == h32Width * masterCyclesPerDot);
         if (cycleInLine_ == activeStart - 1)
@@ -168,19 +254,33 @@ namespace R2MEGA::Core
             const auto offset = cycleInLine_ - activeStart;
             if (offset == 0)
             {
-                latchHorizontalScroll(line_);
-                invalidateTileRows();
-                updateWindowRange();
-                prepareSpriteLine(line_);
+                if (!videoOutputEnabled_)
+                    advancePlanes(activeStart);
+                advanceSprites(activeStart);
             }
-            const bool h40 = (registers_[12] & 1) != 0;
             if (atRasterDot(offset, h40))
                 clockDot(offset, h40);
         }
         if (++cycleInLine_ != masterCyclesPerLine)
             return;
+        if (line_ < visibleLines || line_ == linesPerFrame - 1)
+        {
+            advanceSprites(masterCyclesPerLine);
+            auto &p = sprites_;
+            p.canMask = line_ < visibleLines && p.tiles >= visibleWidth() / 8;
+            p.masked = false;
+            p.rowCount = p.fetched;
+            p.scanned = p.link = p.count = p.fetched = 0;
+            p.index = p.column = p.tiles = 0;
+            spriteLine_.fill({});
+        }
+        planes_.next = planes_.stage = 0;
+        planes_.scrollReady = false;
         cycleInLine_ = 0;
+        verticalAdvanced_ = z80Interrupt_ = false;
         ++line_;
+        if (line_ == visibleLines || line_ == visibleLines + 1)
+            selectRasterSchedule();
         if (line_ == visibleLines)
         {
             // O modo é capturado no VBlank. O primeiro campo de um novo modo é par.
@@ -191,8 +291,8 @@ namespace R2MEGA::Core
         if (line_ != linesPerFrame)
             return;
         line_ = 0;
+        selectRasterSchedule();
         ++frame_;
-        horizontalInterruptCounter_ = registers_[10];
     }
 
     void VDP::clockDot(unsigned offset, bool h40)
@@ -209,6 +309,8 @@ namespace R2MEGA::Core
             return;
 
         const auto x = h40 ? offset / h40MasterCyclesPerDot : offset / masterCyclesPerDot;
+        if (planes_.next < 4 + 2 * (x >> 4))
+            advancePlanes(activeStart + offset + 1);
         auto &samples = dithering_->samples[line_];
         auto &visibleSprites = dithering_->visibleSprites[line_];
         auto *transparencyRow = transparency_ ? &transparency_->samples[line_] : nullptr;
@@ -219,7 +321,7 @@ namespace R2MEGA::Core
             if (transparencyRow)
                 transparencyRow->fill({});
         }
-        const auto sample = renderSample(x, line_, showDisplay, transparencyRow ? &(*transparencyRow)[x] : nullptr);
+        const auto sample = renderSample(x, showDisplay, transparencyRow ? &(*transparencyRow)[x] : nullptr);
         samples[x] = sample.background;
         visibleSprites[x] = sample.spriteColor != 0;
         pixels_[line_ * width + x] = sample.spriteColor ? sample.spriteColor
@@ -229,16 +331,19 @@ namespace R2MEGA::Core
     std::uint16_t VDP::readStatus()
     {
         commandPending_ = false;
+        advanceSprites(cycleInLine_);
         std::uint16_t status = fifoCount_ == 0 ? 0x0200 : fifoCount_ == fifo_.size() ? 0x0100
                                                                                      : 0;
         if (dmaActive_ || dmaFillPending_)
             status |= 0x0002;
-        if (line_ >= visibleLines)
+        const auto v = counterLine();
+        if (!displayEnabled() || (v >= visibleLines && v < linesPerFrame - 1))
             status |= 0x0008; // VBlank.
         if (oddField_)
             status |= 0x0010;
-        // Janela inicial H32; será ajustada junto ao contador HV e aos modos de vídeo.
-        if (cycleInLine_ >= 280 && cycleInLine_ < 860)
+        const bool h40 = (registers_[12] & 1) != 0;
+        const auto h = (h40 ? h40Counter : h32Counter)[cycleInLine_];
+        if (h >= (h40 ? 0xb3 : 0x93) || h < 5)
             status |= 0x0004; // HBlank.
         if (verticalInterruptFlag_)
             status |= 0x0080;
@@ -252,24 +357,39 @@ namespace R2MEGA::Core
         return status;
     }
 
+    std::uint32_t VDP::dot() const
+    {
+        if (!(registers_[12] & 1))
+            return cycleInLine_ / masterCyclesPerDot;
+        // Fora do sincronismo, EDCLK acumula 60 clocks extras por linha.
+        if (cycleInLine_ < 176)
+            return cycleInLine_ / h40MasterCyclesPerDot;
+        if (cycleInLine_ >= 508)
+            return (cycleInLine_ - 60) / h40MasterCyclesPerDot;
+        unsigned start = 176;
+        for (unsigned h = 0xe6;; ++h)
+        {
+            const unsigned period = h40Period(h);
+            if (cycleInLine_ < start + period)
+                return 22 + 2 * (h - 0xe6) + (cycleInLine_ >= start + period / 2);
+            start += period;
+        }
+    }
+
     std::uint16_t VDP::readHvCounter() const
     {
+        if (registers_[0] & 0x02)
+            return latchedHv_;
         // No NTSC de 224 linhas, V recua de $EA para $E5 no fim do quadro.
-        unsigned vertical = line_ <= 0xea ? line_ : 0xe5 + line_ - 0xeb;
+        const unsigned v = counterLine();
+        unsigned vertical = v <= 0xea ? v : 0xe5 + v - 0xeb;
         if (interlaceMode_ & 1)
         {
             vertical <<= interlaceMode2();
             vertical = (vertical & 0xfe) | ((vertical >> 8) & 1);
         }
         const bool h40 = (registers_[12] & 1) != 0;
-        const unsigned firstRange = h40 ? 0xb7 : 0x94;
-        const unsigned secondRange = h40 ? 0xe4 : 0xe9;
-        const unsigned ticksPerLine = firstRange + 0x100 - secondRange;
-        // Em H32, o início da borda direita (H=$8C) coincide com o início da linha interna.
-        constexpr unsigned h32RightBorder = 0x8c;
-        const unsigned phase = h40 ? 0 : h32RightBorder;
-        const unsigned tick = (cycleInLine_ * ticksPerLine / masterCyclesPerLine + phase) % ticksPerLine;
-        const unsigned horizontal = tick < firstRange ? tick : secondRange + tick - firstRange;
+        const unsigned horizontal = (h40 ? h40Counter : h32Counter)[cycleInLine_];
         return std::uint16_t((vertical << 8) | horizontal);
     }
 
@@ -290,70 +410,138 @@ namespace R2MEGA::Core
         lineHorizontalScroll_ = {vramWord(address), vramWord(address + 2)};
     }
 
-    void VDP::invalidateTileRows()
+    std::uint16_t VDP::vramWord(unsigned address) const
     {
-        planeRows_[0].column = planeRows_[1].column = windowRow_.column = TileRow::invalidColumn;
+        return std::uint16_t((unsigned(vram_.read(std::uint16_t(address))) << 8) |
+                             vram_.read(std::uint16_t(address + 1)));
     }
 
-    std::uint8_t VDP::TileRow::color(unsigned x) const
-    {
-        const unsigned shift = ((x & 7) * 4) ^ patternShiftMask;
-        const auto color = (pattern >> shift) & 15;
-        return color ? std::uint8_t(((attribute >> 9) & 0x30) | color) : 0;
-    }
-
-    VDP::TileRow VDP::fetchTileRow(unsigned column, unsigned entryAddress, unsigned y, unsigned tileShift) const
-    {
-        const auto attribute = vramWord(entryAddress);
-        const unsigned rowMask = (1u << tileShift) - 1;
-        const unsigned tileY = (y ^ ((attribute & 0x1000) ? rowMask : 0)) & rowMask;
-        const auto address = std::uint16_t((unsigned(attribute) << (tileShift + 2)) + tileY * 4);
-        const auto pattern = (std::uint32_t(vramWord(address)) << 16) | vramWord(address + 2);
-        return {column, pattern, attribute, static_cast<std::uint16_t>(y & (verticalScrollRange - 1)),
-                attribute & 0x0800 ? 0u : 28u};
-    }
-
-    VDP::PlanePixel VDP::planePixel(unsigned plane, unsigned x, unsigned y, unsigned tileShift)
-    {
-        // Os limites de coluna do scroll vertical coincidem com limites de tiles.
-        const unsigned scrollX = (x - lineHorizontalScroll_[plane]) & (horizontalScrollWidth - 1);
-        const unsigned column = scrollX >> 3;
-        auto &tile = planeRows_[plane];
-        if (tile.column != column)
-            tile = fetchPlaneRow(plane, column, x, y, tileShift);
-        // Preserva a coordenada antes da repetição do plano para distinguir cópias na mesma linha.
-        return {tile.color(scrollX), tile.priority(), static_cast<std::uint16_t>(scrollX), tile.sourceY};
-    }
-
-    VDP::TileRow VDP::fetchPlaneRow(unsigned plane, unsigned column, unsigned x, unsigned y, unsigned tileShift) const
+    // Um acesso de 32 bits traz dois nomes. A Window ocupa os slots de A.
+    void VDP::fetchPlaneNames(PlanePair &pair, unsigned plane, unsigned group, bool h40)
     {
         static constexpr unsigned widths[4]{32, 64, 32, 128};
         static constexpr unsigned heights[4]{32, 64, 96, 128};
-        const unsigned cellsWide = widths[registers_[16] & 3];
-        const unsigned cellsHigh = heights[(registers_[16] >> 4) & 3];
-        unsigned verticalScroll = lineVerticalScroll_[plane];
-        if (registers_[11] & 4)
+        const unsigned shift = 3 + interlaceMode2();
+        const unsigned x = group * 16 - 16;
+        unsigned y = rasterLine(line_);
+        unsigned address;
+        pair.window = !plane && group && x - windowStart_ < windowWidth_;
+        if (pair.window)
         {
-            const unsigned fineScroll = lineHorizontalScroll_[plane] & 15;
-            if (x >= fineScroll)
-                verticalScroll = vsram_.read(2 * ((x - fineScroll) >> 4) + plane);
-            else
-            {
-                // A coluna parcial à esquerda usa zero em H32 ou os bits comuns
-                // aos dois valores da última coluna de VSRAM em H40.
-                verticalScroll = (registers_[12] & 1) ? (vsram_.read(38) & vsram_.read(39)) : 0;
-            }
+            const unsigned base = unsigned(registers_[3] & (h40 ? 0x3c : 0x3e)) << 10;
+            address = base + 2 * ((y >> shift) * (h40 ? 64 : 32) + (x >> 3));
         }
-        const unsigned scrolledY = y + (verticalScroll & ((128u << tileShift) - 1));
-        const unsigned row = scrolledY >> tileShift;
-        const unsigned cellY = cellsHigh == 96 ? row % 96 : row & (cellsHigh - 1);
-        const unsigned cellX = column & (cellsWide - 1);
-        const unsigned base = plane == 0
-                                  ? (unsigned(registers_[2] & 0x38) << 10)
-                                  : (unsigned(registers_[4] & 7) << 13);
-        // O endereço da tabela de cada plano volta ao início a cada 8 KiB.
-        const unsigned rowOffset = (2 * cellY * cellsWide) & 0x1fff;
-        return fetchTileRow(column, base + rowOffset + 2 * cellX, scrolledY, tileShift);
+        else
+        {
+            unsigned scroll = lineVerticalScroll_[plane];
+            if (registers_[11] & 4)
+            {
+                if (group)
+                    scroll = vsram_.read(2 * (group - 1) + plane);
+                else
+                    scroll = h40 ? (vsram_.read(38) & vsram_.read(39)) : 0;
+            }
+            y += scroll & ((128u << shift) - 1);
+            const unsigned cellsWide = widths[registers_[16] & 3];
+            const unsigned cellsHigh = heights[(registers_[16] >> 4) & 3];
+            const unsigned row = y >> shift;
+            const unsigned cellY = cellsHigh == 96 ? row % 96 : row & (cellsHigh - 1);
+            const unsigned cellX = ((x >> 3) - ((lineHorizontalScroll_[plane] >> 3) & ~1u)) & (cellsWide - 1);
+            const unsigned base = plane == 0 ? unsigned(registers_[2] & 0x38) << 10
+                                             : unsigned(registers_[4] & 7) << 13;
+            address = base + ((2 * cellY * cellsWide) & 0x1fff) + 2 * cellX;
+        }
+        pair.sourceY = std::uint16_t(y & (verticalScrollRange - 1));
+        pair.attribute[0] = vramWord(address);
+        pair.attribute[1] = vramWord(address + 2);
+    }
+
+    std::uint32_t VDP::fetchPattern(unsigned attribute, unsigned y) const
+    {
+        const unsigned shift = 3 + interlaceMode2();
+        const unsigned mask = (1u << shift) - 1;
+        const unsigned row = (y ^ ((attribute & 0x1000) ? mask : 0)) & mask;
+        const unsigned address = (attribute << (shift + 2)) + row * 4;
+        const std::uint32_t pattern = (std::uint32_t(vramWord(address)) << 16) | vramWord(address + 2);
+        if (!(attribute & 0x0800))
+            return pattern;
+        // Inverte os oito pixels uma vez durante a busca.
+        const auto swapped = ((pattern & 0x0f0f0f0f) << 4) | ((pattern >> 4) & 0x0f0f0f0f);
+        return (swapped << 24) | ((swapped & 0xff00) << 8) | ((swapped >> 8) & 0xff00) | (swapped >> 24);
+    }
+
+    // Antes de cada escrita, conclui os acessos anteriores ao ciclo atual.
+    // Sem escritas intermediárias, a composição pode buscar o grupo em lote.
+    void VDP::advancePlanes(unsigned until)
+    {
+        if (line_ >= height)
+            return;
+        const bool h40 = (registers_[12] & 1) != 0;
+        auto &p = planes_;
+        if (!p.scrollReady)
+        {
+            if (until <= (h40 ? 449u : 380u)) // H=$F4.
+                return;
+            updateWindowRange();
+            if (displayEnabled())
+                latchHorizontalScroll(line_);
+            p.scrollReady = true;
+        }
+        // Os planos não geram flags ou interrupções. No descarte de vídeo
+        // apenas a rolagem horizontal precisa sobreviver à linha.
+        if (!videoOutputEnabled_)
+            return;
+        // Sequência de Kabuto: Hssss AsaaBsbb A~aaBSbb. Primeiro par
+        // em H=$F9 para a coluna parcial. O par seguinte começa em H=$01.
+        const unsigned slot = h40 ? 16 : 20;
+        const unsigned limit = h40 ? 42 : 34;
+        unsigned cycle = (h40 ? 540 : 480) + p.next * 4 * slot;
+        while (p.next < limit && cycle < until)
+        {
+            const unsigned plane = p.next & 1;
+            const unsigned group = p.next >> 1;
+            auto &pair = p.pairs[plane][group];
+            if (p.stage == 0)
+                fetchPlaneNames(pair, plane, group, h40);
+            if (cycle + 3 * slot >= until)
+            {
+                if (p.stage != 2)
+                {
+                    p.stage = 1;
+                    if (cycle + 2 * slot < until)
+                    {
+                        pair.pattern[0] = fetchPattern(pair.attribute[0], pair.sourceY);
+                        p.stage = 2;
+                    }
+                }
+                return;
+            }
+            if (p.stage != 2)
+                pair.pattern[0] = fetchPattern(pair.attribute[0], pair.sourceY);
+            pair.pattern[1] = fetchPattern(pair.attribute[1], pair.sourceY);
+            ++p.next;
+            p.stage = 0;
+            cycle += 4 * slot;
+        }
+    }
+
+    VDP::PlanePixel VDP::planePixel(unsigned plane, unsigned x, bool window) const
+    {
+        const unsigned scroll = window ? 0 : lineHorizontalScroll_[plane];
+        const unsigned sourceX = (x - scroll) & (horizontalScrollWidth - 1);
+        unsigned group = (x + 16 - (scroll & 15)) >> 4;
+        const auto &pairs = planes_.pairs[plane];
+        // Ao sair da Window à esquerda, o primeiro par de A se repete
+        // na parte deslocada porque o par anterior pertence à Window.
+        if (!plane && !window && pairs[group].window)
+            ++group;
+        const auto &pair = pairs[group];
+        const unsigned cell = (sourceX >> 3) & 1;
+        const unsigned attr = pair.attribute[cell];
+        const unsigned shift = (~sourceX & 7) * 4;
+        const unsigned index = (pair.pattern[cell] >> shift) & 15;
+        const auto color = std::uint8_t(index ? ((attr >> 9) & 0x30) | index : 0);
+        return {color, (attr & 0x8000) != 0, std::uint16_t(sourceX), pair.sourceY};
     }
 
     void VDP::updateWindowRange()
@@ -378,133 +566,185 @@ namespace R2MEGA::Core
         }
     }
 
-    VDP::PlanePixel VDP::windowPixel(unsigned x, unsigned y, unsigned tileShift)
+    // Entre escritas e leituras de status, os slots podem ser processados em lote.
+    // Uma escrita no próprio ciclo do slot precede a busca do VDP.
+    void VDP::advanceSprites(unsigned until)
     {
-        const unsigned column = x >> 3;
-        if (windowRow_.column != column)
-        {
-            const bool h40 = (registers_[12] & 1) != 0;
-            const unsigned base = unsigned(registers_[3] & (h40 ? 0x3c : 0x3e)) << 10;
-            const unsigned cellsWide = h40 ? 64 : 32;
-            windowRow_ = fetchTileRow(column, base + 2 * ((y >> tileShift) * cellsWide + column), y, tileShift);
-        }
-        return {windowRow_.color(x), windowRow_.priority()};
-    }
-
-    std::uint16_t VDP::vramWord(unsigned address) const
-    {
-        return std::uint16_t((unsigned(vram_.read(std::uint16_t(address))) << 8) |
-                             vram_.read(std::uint16_t(address + 1)));
-    }
-
-    unsigned VDP::patternColor(unsigned tile, unsigned x, unsigned y, unsigned tileShift) const
-    {
-        // A VRAM tem 2048 tiles de 8×8 ou 1024 de 8×16. O endereço de 16 bits faz a volta.
-        const auto address = std::uint16_t((tile << (tileShift + 2)) + y * 4 + (x >> 1));
-        const auto pattern = vram_.read(address);
-        return (x & 1) ? pattern & 15 : pattern >> 4;
-    }
-
-    void VDP::prepareSpriteLine(unsigned y)
-    {
-        spriteLine_.fill({});
-        if (!(registers_[1] & 0x40))
+        if (line_ >= visibleLines && line_ != linesPerFrame - 1)
             return;
-
         const bool h40 = (registers_[12] & 1) != 0;
-        const unsigned tileShift = 3 + interlaceMode2();
-        const unsigned tileHeight = 1u << tileShift;
-        const unsigned yMask = (64u << tileShift) - 1;
-        const unsigned spriteY = rasterLine(y) + (16u << tileShift);
-        const unsigned maxSprites = h40 ? 80 : 64;
-        const unsigned maxLineSprites = h40 ? 20 : 16;
-        const unsigned base = unsigned(registers_[5] & (h40 ? 0x7e : 0x7f)) << 9;
-        unsigned link = 0;
-        unsigned lineSprites = 0;
-        unsigned remainingDots = visibleWidth();
-        const bool drawUnlimited = spriteUnlimited_ && videoOutputEnabled_;
-        // A ordem da lista define qual sprite conserva o pixel em uma sobreposição.
-        for (unsigned visited = 0; visited < maxSprites; ++visited)
+        if (line_ < visibleLines && sprites_.index < sprites_.rowCount)
+            fetchSpritePatterns(until, h40);
+        const unsigned next = line_ == linesPerFrame - 1 ? 0 : line_ + 1;
+        if (next >= visibleLines)
+            return;
+        if (sprites_.scanned < 80)
+            scanSprites(until, next, h40);
+        if (until > 730 && sprites_.fetched < sprites_.count)
+            fetchSpriteAttributes(until, next, h40);
+    }
+
+    void VDP::scanSprites(unsigned until, unsigned y, bool h40)
+    {
+        auto &p = sprites_;
+        const unsigned limit = h40 ? 80 : 64;
+        const unsigned shift = 3 + interlaceMode2();
+        const unsigned target = rasterLine(y) + (16u << shift);
+        // Duas entradas por ciclo interno. Fases aproximadas com uma pausa
+        // no slot externo do HBlank (Kabuto, Precise details of sprite rendering).
+        unsigned end = limit;
+        if (until < 730)
         {
-            const unsigned entry = base + link * 8;
-            const unsigned positionY = vramWord(entry) & yMask;
-            const unsigned sizeAndLink = vramWord(entry + 2);
-            const unsigned attribute = vramWord(entry + 4);
-            const unsigned positionX = vramWord(entry + 6) & 0x1ff;
-            const unsigned tilesWide = ((sizeAndLink >> 10) & 3) + 1;
-            const unsigned tilesHigh = ((sizeAndLink >> 8) & 3) + 1;
-            const unsigned localY = (spriteY - positionY) & yMask;
-            const unsigned next = sizeAndLink & 0x7f;
-
-            if (localY < tilesHigh * tileHeight)
+            const unsigned start = h40 ? 80 : 70;
+            if (until <= start)
+                return;
+            const unsigned pairs = 1 + (until - start - 1) / (h40 ? 16 : 20);
+            const unsigned pause = pairs > (h40 ? 17u : 8u);
+            end = std::min(limit, 2 * (pairs - pause));
+        }
+        if (p.scanned >= end)
+            return;
+        const unsigned begin = p.scanned;
+        p.scanned = end == limit ? 80 : end;
+        if (!displayEnabled())
+            return;
+        const unsigned mask = (64u << shift) - 1;
+        for (unsigned i = begin; i < end; ++i)
+        {
+            const unsigned link = p.link;
+            const unsigned size = spriteCache_[link * 2 + 1];
+            const unsigned dy = (target - spriteCache_[link * 2]) & mask;
+            const unsigned height = (((size >> 8) & 3) + 1) << shift;
+            if (dy < height)
             {
-                const bool withinHardwareBudget = lineSprites < maxLineSprites && remainingDots != 0;
-                if (!withinHardwareBudget)
-                {
+                if (p.count == (h40 ? 20u : 16u))
                     spriteOverflow_ = true;
-                    if (!drawUnlimited)
-                        break;
-                }
-                ++lineSprites;
-                const unsigned spriteWidth = tilesWide * 8;
-                // Só os pixels que cabem no hardware podem sinalizar colisão à ROM.
-                const unsigned hardwareDots = withinHardwareBudget ? std::min(spriteWidth, remainingDots) : 0;
-                remainingDots -= hardwareDots;
-                const unsigned drawnDots = drawUnlimited ? spriteWidth : hardwareDots;
-
-                // X igual a zero oculta os sprites seguintes desta linha.
-                if (positionX == 0)
-                    break;
-
-                const unsigned sourceY = (attribute & 0x1000) ? tilesHigh * tileHeight - 1 - localY : localY;
-                for (unsigned localX = 0; localX < drawnDots; ++localX)
-                {
-                    const int x = int(positionX) - 128 + int(localX);
-                    if (x < 0 || x >= int(visibleWidth()))
-                        continue;
-                    const unsigned sourceX = (attribute & 0x0800) ? spriteWidth - 1 - localX : localX;
-                    // Os tiles de um sprite avançam primeiro na vertical.
-                    const unsigned tile = attribute + (sourceX >> 3) * tilesHigh + (sourceY >> tileShift);
-                    const unsigned color = patternColor(tile, sourceX & 7, sourceY & (tileHeight - 1), tileShift);
-                    if (color == 0)
-                        continue;
-                    auto &pixel = spriteLine_[unsigned(x)];
-                    if (pixel.color)
-                    {
-                        if (localX < hardwareDots)
-                            spriteCollision_ = true;
-                        continue;
-                    }
-                    pixel = {std::uint8_t(((attribute >> 9) & 0x30) | color), (attribute & 0x8000) != 0};
-                }
+                p.visible[p.count++] = std::uint8_t(link);
             }
-            if (next == 0 || next >= maxSprites)
-                break;
-            link = next;
+            p.link = size & 0x7f;
+            if (!p.link || p.link >= limit)
+            {
+                p.scanned = 80;
+                return;
+            }
         }
     }
 
-    VDP::RasterSample VDP::renderSample(unsigned x, unsigned y, bool showDisplay,
+    void VDP::fetchSpriteAttributes(unsigned until, unsigned y, bool h40)
+    {
+        auto &p = sprites_;
+        const unsigned limit = h40 ? 20 : 16;
+        const unsigned shift = 3 + interlaceMode2();
+        const unsigned base = spriteTableBase() & 0xffff;
+        // A lista ocupa os últimos slots, um por bloco de 16 pixels.
+        const unsigned first = limit - std::min(p.count, limit);
+        while (p.fetched < p.count)
+        {
+            const unsigned slot = first + std::min(p.fetched, limit - 1);
+            if ((h40 ? 756 + slot * 128 : 730 + slot * 160) >= until)
+                return;
+            const unsigned link = p.visible[p.fetched];
+            const unsigned entry = base + link * 8;
+            auto &row = p.rows[p.fetched++];
+            const unsigned size = (spriteCache_[link * 2 + 1] >> 8) & 15;
+            const unsigned dy = (rasterLine(y) - spriteCache_[link * 2]) & ((4u << shift) - 1);
+            row.x = vramWord(entry + 6) & 0x1ff;
+            row.attribute = vramWord(entry + 4);
+            row.size = displayEnabled() ? std::uint8_t(size) : 0xff;
+            const unsigned source = (row.attribute & 0x1000) ? (((size & 3) + 1) << shift) - 1 - dy : dy;
+            row.row = std::uint8_t(source & ((4u << shift) - 1));
+        }
+    }
+
+    void VDP::fetchSpritePatterns(unsigned until, bool h40)
+    {
+        auto &p = sprites_;
+        const unsigned limit = h40 ? 40 : 32;
+        const unsigned maxRows = h40 ? 20 : 16;
+        const bool unlimited = spriteUnlimited_ && videoOutputEnabled_;
+        while (p.index < p.rowCount)
+        {
+            const auto &row = p.rows[p.index];
+            if (row.size == 0xff)
+            {
+                ++p.index;
+                continue;
+            }
+            // Um tile por slot, exceto nos acessos externos do HBlank.
+            const unsigned slot = std::min(p.tiles, limit - 1);
+            const unsigned cycle = h40 ? slot * 16 + (slot >= 22 ? 16 : 0)
+                                       : 10 + slot * 20 + (slot >= 11 ? 20 : 0) + (slot >= 24 ? 20 : 0);
+            if (cycle >= until)
+                return;
+            const bool hardware = p.index < maxRows && p.tiles < limit;
+            if (!p.column)
+            {
+                if (!hardware && p.index < maxRows)
+                    spriteOverflow_ = true;
+                if (row.x)
+                    p.canMask = true;
+                else if (p.canMask)
+                    p.masked = true;
+            }
+            if (!hardware && !unlimited && !p.column)
+            {
+                p.index = p.rowCount;
+                return;
+            }
+            if ((hardware || unlimited) && displayEnabled() && !p.masked)
+                drawSpriteTile(row, p.column, hardware);
+            if (hardware)
+                ++p.tiles;
+            if (++p.column > (row.size >> 2))
+            {
+                ++p.index;
+                p.column = 0;
+            }
+        }
+    }
+
+    void VDP::drawSpriteTile(const SpriteRow &row, unsigned column, bool hardware)
+    {
+        const unsigned x = row.x + column * 8;
+        if (x + 8 <= 128 || x >= 128 + visibleWidth())
+            return;
+        const unsigned shift = 3 + interlaceMode2();
+        const bool flip = (row.attribute & 0x0800) != 0;
+        const unsigned source = flip ? (row.size >> 2) - column : column;
+        const unsigned tile = row.attribute + source * ((row.size & 3) + 1);
+        const unsigned address = (tile << (shift + 2)) + row.row * 4;
+        const std::uint32_t pattern = (std::uint32_t(vramWord(address)) << 16) | vramWord(address + 2);
+        if (!pattern)
+            return;
+        const unsigned end = std::min(8u, 128 + visibleWidth() - x);
+        for (unsigned i = x < 128 ? 128 - x : 0; i < end; ++i)
+        {
+            const unsigned color = (pattern >> ((flip ? i : 7 - i) * 4)) & 15;
+            if (!color)
+                continue;
+            auto &pixel = spriteLine_[x + i - 128];
+            if (pixel.color)
+                spriteCollision_ |= hardware;
+            else
+                pixel = {std::uint8_t(((row.attribute >> 9) & 0x30) | color), (row.attribute & 0x8000) != 0};
+        }
+    }
+
+    VDP::RasterSample VDP::renderSample(unsigned x, bool showDisplay,
                                         TransparencySample *transparency)
     {
         if (!showDisplay)
             return {{backdropColor()}};
         const bool shadowHighlight = (registers_[12] & 8) != 0;
-        const auto sprite = renderLayers_.sprites ? spriteLine_[x] : PlanePixel{};
+        const auto sprite = renderLayers_.sprites ? spriteLine_[x] : SpritePixel{};
         const auto spriteColor = sprite.color ? paletteColor(sprite.color) : 0;
-        // A janela substitui o plano A inclusive nos pixels transparentes.
-        // A subtração sem sinal também exclui os pixels à esquerda da faixa.
-        const bool window = x - windowStart_ < windowWidth_;
-        const unsigned tileShift = 3 + interlaceMode2();
-        const unsigned rasterY = rasterLine(y);
+        const bool window = planes_.pairs[0][1 + (x >> 4)].window;
         PlanePixel a;
-        if (window && renderLayers_.window)
-            a = windowPixel(x, rasterY, tileShift);
-        else if (!window && renderLayers_.planeA)
-            a = planePixel(0, x, rasterY, tileShift);
+        if (window ? renderLayers_.window : renderLayers_.planeA)
+            a = planePixel(0, x, window);
         PlanePixel b;
         if (renderLayers_.planeB && (transparency || !(a.color && a.priority)))
-            b = planePixel(1, x, rasterY, tileShift);
+            b = planePixel(1, x, false);
 
         if (transparency)
         {
@@ -534,7 +774,7 @@ namespace R2MEGA::Core
     }
 
     std::uint32_t VDP::composeSprite(std::uint32_t background, bool shadow,
-                                     bool shadowHighlight, PlanePixel sprite, std::uint32_t spriteColor)
+                                     bool shadowHighlight, SpritePixel sprite, std::uint32_t spriteColor)
     {
         if (!shadowHighlight)
             return spriteColor;
@@ -1103,9 +1343,11 @@ namespace R2MEGA::Core
 
     unsigned VDP::writeControl(std::uint16_t value)
     {
+        // Mesmo a primeira metade do comando substitui a seleção anterior.
+        readStage_ = ReadStage::Idle;
         if (!commandPending_)
         {
-            address_ = (address_ & 0xc000) | (value & 0x3fff);
+            address_ = (address_ & 0x1c000) | (value & 0x3fff);
             code_ = (code_ & 0x3c) | std::uint8_t(value >> 14);
             if ((value & 0xc000) == 0x8000)
             {
@@ -1114,14 +1356,30 @@ namespace R2MEGA::Core
                 const bool mode5 = (registers_[1] & 0x04) != 0;
                 if (index < (mode5 ? registers_.size() : 0x0b))
                 {
+                    if (index == 1 || index == 5 || index == 12)
+                        advanceSprites(cycleInLine_);
                     const auto oldValue = registers_[index];
                     const auto enabled = value & ~oldValue;
+                    if (index == 0 && (enabled & 0x02))
+                        latchedHv_ = readHvCounter();
+                    advancePlanes(cycleInLine_);
                     registers_[index] = std::uint8_t(value);
-                    invalidateTileRows();
+                    // Evita perder a borda ao sair de H40 no intervalo entre
+                    // os dois disparos. As travas impedem um segundo disparo.
+                    if (index == 12 && (oldValue & 1) && !(value & 1))
+                    {
+                        if (!verticalAdvanced_ && cycleInLine_ > horizontalInterruptCycle)
+                            advanceVerticalCounter();
+                        if (!z80Interrupt_ && line_ == visibleLines && cycleInLine_ > verticalInterruptCycle)
+                            triggerVerticalInterrupt();
+                    }
                     if (index == 17 || index == 18)
                         updateWindowRange();
                     if (index == 12 && ((value ^ oldValue) & 1))
+                    {
+                        selectRasterSchedule();
                         seedDisplayHistory();
+                    }
                     if (index == 0 && (enabled & 0x10) && horizontalInterruptPending_)
                         return 4;
                     if (index == 1 && (enabled & 0x20) && verticalInterruptPending_)
@@ -1132,26 +1390,32 @@ namespace R2MEGA::Core
                 commandPending_ = true;
             return 0;
         }
-        address_ = (address_ & 0x3fff) | std::uint16_t((value & 3) << 14);
+        address_ = (address_ & 0x3fff) | ((value & 7u) << 14);
         code_ = (code_ & 3) | std::uint8_t((value >> 2) & 0x3c);
         commandPending_ = false;
-        if ((code_ & 0x20) && (registers_[1] & 0x10))
+        // CD5 só substitui o pedido de Fill quando DMA está habilitada.
+        if (registers_[1] & 0x10)
+            dmaFillPending_ = false;
+        if ((code_ & 0x20) && (registers_[1] & 0x10) && !dmaActive_)
         {
             const auto mode = registers_[23] >> 6;
             if (mode == 2)
                 dmaFillPending_ = true;
-            else
+            else if (mode != 3 || (code_ & 0x10))
                 startDma(mode == 3 ? DmaMode::Copy : DmaMode::Bus);
         }
+        else if (validReadTarget())
+            requestRead();
         return 0;
     }
 
     void VDP::writeData(std::uint16_t value)
     {
+        readStage_ = ReadStage::Idle;
         commandPending_ = false;
         const bool startFill = dmaFillPending_;
         writeDataAt(address_, code_, value);
-        address_ = std::uint16_t(address_ + registers_[15]);
+        address_ = (address_ + registers_[15]) & 0x1ffff;
         if (startFill)
         {
             dmaFillPending_ = false;
@@ -1162,40 +1426,84 @@ namespace R2MEGA::Core
 
     bool VDP::tryWriteData(std::uint16_t value)
     {
-        if (dmaFillPending_)
-        {
-            writeData(value);
-            return true;
-        }
         if (fifoCount_ == fifo_.size())
             return false;
-        queueDataWrite(value, false);
+        readStage_ = ReadStage::Idle;
+        queueDataWrite(value);
         commandPending_ = false;
+        // Durante o Fill a VRAM usa o byte alto da última palavra enfileirada.
+        if (dmaActive_ && dmaMode_ == DmaMode::Fill)
+            dmaFillValue_ = value;
+        if (dmaFillPending_)
+        {
+            // A palavra inicial ocupa a FIFO. Os bytes seguintes são gerados pela DMA.
+            dmaFillPending_ = false;
+            dmaFillValue_ = value;
+            startDma(DmaMode::Fill);
+            dmaSlots_ = 0;
+        }
         return true;
     }
 
-    void VDP::queueDataWrite(std::uint16_t value, bool fromDma)
+    void VDP::queueDataWrite(std::uint16_t value)
     {
-        // CRAM e VSRAM usam um slot. A VRAM e os códigos sem destino usam dois.
         const auto target = code_ & 0x0f;
-        const auto slots = std::uint8_t(target == 3 || target == 5 ? 1 : 2);
-        fifo_[(fifoHead_ + fifoCount_) % fifo_.size()] = {address_, value, code_, slots, fromDma};
+        // A largura da transferência acompanha a entrada até o fim da escrita.
+        FifoStage stage = FifoStage::Wait;
+        if (target == 1)
+            stage = vram128Mode() ? FifoStage::Vram128 : FifoStage::LowByte;
+        else if (target == 3 || target == 5)
+            stage = FifoStage::Word;
+        fifo_[(fifoHead_ + fifoCount_) % fifo_.size()] = {address_, value, code_, stage};
         ++fifoCount_;
-        address_ = std::uint16_t(address_ + registers_[15]);
+        address_ = (address_ + registers_[15]) & 0x1ffff;
     }
 
-    void VDP::writeDataAt(std::uint16_t address, std::uint8_t code, std::uint16_t value)
+    std::uint16_t *VDP::spriteCacheWord(unsigned address)
+    {
+        // A VRAM física ignora A16, mas o comparador da SAT usa os 17 bits.
+        const unsigned offset = address - spriteTableBase();
+        if (offset >= ((registers_[12] & 1) ? 640u : 512u) || (offset & 4))
+            return nullptr;
+        return &spriteCache_[(offset >> 3) * 2 + ((offset >> 1) & 1)];
+    }
+
+    void VDP::writeVramByte(unsigned address, std::uint8_t value)
+    {
+        advanceSprites(cycleInLine_);
+        advancePlanes(cycleInLine_);
+        vram_.write(std::uint16_t(address), value);
+        // O outro byte em cache pode divergir da VRAM após mudar R5.
+        if (auto *word = spriteCacheWord(address))
+            *word = std::uint16_t((address & 1) ? (*word & 0xff00) | value : (*word & 0xff) | (value << 8));
+    }
+
+    void VDP::writeVram128(unsigned address, std::uint16_t value)
+    {
+        // Modo 5 com R1.7 no Mega Drive de 64 KiB. As duas vias saem em
+        // paralelo, mas só o chip da via baixa existe (Kabuto, 128 KB mode).
+        advanceSprites(cycleInLine_);
+        advancePlanes(cycleInLine_);
+        if (auto *word = spriteCacheWord(address))
+            *word = value;
+        const unsigned physical = ((address >> 1) & 0xfc01) | (address & 0x3fc) | ((address >> 9) & 2);
+        vram_.write(std::uint16_t(physical ^ 1), std::uint8_t(value));
+    }
+
+    void VDP::writeDataAt(std::uint32_t address, std::uint8_t code, std::uint16_t value)
     {
         switch (code & 0x0f)
         {
         case 1:
         {
-            const auto aligned = address & 0xfffe;
-            if (address & 1)
-                value = std::uint16_t((value << 8) | (value >> 8));
-            vram_.write(aligned, std::uint8_t(value >> 8));
-            vram_.write(aligned + 1, std::uint8_t(value));
-            invalidateTileRows();
+            // Interface síncrona de diagnóstico. A CPU real usa clockFifo().
+            if (vram128Mode())
+                writeVram128(address, value);
+            else
+            {
+                writeVramByte(address ^ 1, std::uint8_t(value));
+                writeVramByte(address, std::uint8_t(value >> 8));
+            }
             break;
         }
         case 3:
@@ -1214,8 +1522,8 @@ namespace R2MEGA::Core
             // A escrita usa um slot, mesmo quando o endereço não seleciona uma célula física.
             if (index < VSRAM::size())
             {
+                advancePlanes(cycleInLine_);
                 vsram_.write(index, value & 0x07ff);
-                invalidateTileRows();
             }
             break;
         }
@@ -1225,115 +1533,185 @@ namespace R2MEGA::Core
         }
     }
 
-    bool VDP::externalAccessSlot()
+    // Zero identifica o próprio slot. A distância satura no maior lote
+    // permitido e termina na borda da linha, onde pode começar o VBlank.
+    constexpr VDP::AccessDistances VDP::makeAccessDistances(bool h40, bool active)
     {
-        const bool h40 = (registers_[12] & 1) != 0;
-        if (line_ < visibleLines && displayEnabled())
+        AccessDistances result{};
+        if (active)
         {
-            // Posições em clocks mestres medidas para os slots externos do modo 5.
+            // Posições em clocks mestres dos slots externos do modo 5.
             // Fonte: Genesis Plus GX, core/vdp_ctrl.c, fifo_timing_h32/h40.
-            constexpr std::uint8_t h32Mask = 1, h40Mask = 2;
-            static constexpr auto slots = []
+            constexpr unsigned h32Slots[]{
+                230, 510, 810, 970, 1130, 1450, 1610, 1770,
+                2090, 2250, 2410, 2730, 2890, 3050, 3350, 3370};
+            constexpr unsigned h40Slots[]{
+                352, 820, 948, 1076, 1332, 1460, 1588, 1844, 1972,
+                2100, 2356, 2484, 2612, 2868, 2996, 3124, 3364, 3380};
+            if (h40)
             {
-                constexpr unsigned h32Slots[]{
-                    230, 510, 810, 970, 1130, 1450, 1610, 1770,
-                    2090, 2250, 2410, 2730, 2890, 3050, 3350, 3370};
-                constexpr unsigned h40Slots[]{
-                    352, 820, 948, 1076, 1332, 1460, 1588, 1844, 1972,
-                    2100, 2356, 2484, 2612, 2868, 2996, 3124, 3364, 3380};
-                std::array<std::uint8_t, masterCyclesPerLine> result{};
-                for (const auto cycle : h32Slots)
-                    result[cycle] |= h32Mask;
                 for (const auto cycle : h40Slots)
-                    result[cycle] |= h40Mask;
-                return result;
-            }();
-            return (slots[cycleInLine_] & (h40 ? h40Mask : h32Mask)) != 0;
+                    result[cycle] = 1;
+            }
+            else
+            {
+                for (const auto cycle : h32Slots)
+                    result[cycle] = 1;
+            }
         }
-
-        if (!h40)
+        else
         {
-            // Em H32, quatro clocks seriais formam um acesso de 20 clocks mestres.
-            // A fase dos quatro refreshes em branco ainda é uma estimativa.
-            if (cycleInLine_ % 20 != 10)
-                return false;
-            const unsigned slot = cycleInLine_ / 20;
-            return slot != 31 && slot != 63 && slot != 95 && slot != 127;
+            // Um acesso por par de dots. B6/E4 formam um único par.
+            // Os refreshes são estimados pelas lacunas de 32 slots nos
+            // blocos da área ativa. Restam 167 acessos H32 e 205 H40.
+            for (unsigned cycle = 0; cycle < masterCyclesPerLine;)
+            {
+                const auto h = h40 ? h40Counter[cycle] : h32Counter[cycle];
+                const unsigned clocks = !h40 ? 20 : h == 0xb6 ? 16
+                                                              : h40Period(h);
+                const unsigned slot = cycle + clocks / 2;
+                const unsigned firstRefresh = h40 ? 1204 : 1290;
+                const unsigned interval = h40 ? 512 : 640;
+                if (slot < firstRefresh || (slot - firstRefresh) % interval != 0)
+                    result[slot] = 1;
+                cycle += clocks;
+            }
         }
-
-        // H40 alterna os divisores do clock na região de sincronismo. A fase
-        // dos slots e refreshes em branco ainda precisa de medição; preservamos
-        // 210 slots por linha e os cinco ciclos reservados ao refresh da VRAM.
-        const unsigned next = (cycleInLine_ + 1) * 210 / masterCyclesPerLine;
-        if (next == cycleInLine_ * 210 / masterCyclesPerLine)
-            return false;
-        const unsigned slot = next - 1;
-        return slot != 41 && slot != 83 && slot != 125 && slot != 167 && slot != 209;
+        unsigned distance = 0;
+        for (unsigned cycle = masterCyclesPerLine; cycle-- != 0;)
+        {
+            distance = result[cycle] ? 0 : std::min(distance + 1, maxRasterBatch);
+            result[cycle] = static_cast<std::uint8_t>(distance);
+        }
+        return result;
     }
+
+    constexpr VDP::AccessDistances VDP::accessDistances_[2][2]{
+        {makeAccessDistances(false, false), makeAccessDistances(false, true)},
+        {makeAccessDistances(true, false), makeAccessDistances(true, true)}};
 
     void VDP::clockAccessSlot()
     {
-        // A FIFO drena antes de um novo pedido de DMA. Um slot nunca atende
-        // duas operações de VRAM/CRAM/VSRAM.
-        const bool fifoOccupied = fifoCount_ != 0;
-        if (fifoOccupied)
-            clockFifo();
-        else if (dmaActive_ && dmaMode_ != DmaMode::Bus)
-            clockDma();
+        const bool h40 = (registers_[12] & 1) != 0;
+        const bool active = activeAccessLine();
+        if (accessDistances_[h40][active][cycleInLine_] == 0)
+        {
+            if (fifoCount_)
+                clockFifo();
+            else if (dmaActive_ && dmaMode_ != DmaMode::Bus)
+                clockDma();
+            else if (!dmaActive_ && readPending())
+                clockRead();
+        }
 
-        // A DMA pelo barramento lê uma palavra e a coloca na mesma FIFO.
-        // A leitura pode ocorrer enquanto o slot drena a entrada anterior.
-        if (dmaActive_ && dmaMode_ == DmaMode::Bus && dmaRemaining_ && fifoCount_ < fifo_.size())
+        // O DMA lê o barramento a cada ciclo interno disponível, mesmo durante
+        // a exibição. Só a saída do FIFO depende dos slots externos de vídeo.
+        if (dmaBlocksM68K() && fifoCount_ < fifo_.size() && accessDistances_[h40][false][cycleInLine_] == 0)
             queueDmaWord();
     }
 
     void VDP::clockFifo()
     {
         auto &entry = fifo_[fifoHead_];
-        if (--entry.slots)
+        switch (entry.stage)
+        {
+        case FifoStage::LowByte:
+            // No barramento de 8 bits a via baixa sai primeiro. A0 inverte
+            // os destinos, sem trocar a ordem nem liberar a vaga na FIFO.
+            writeVramByte(entry.address ^ 1, std::uint8_t(entry.value));
+            entry.stage = FifoStage::HighByte;
             return;
-        writeDataAt(entry.address, entry.code, entry.value);
-        const bool fromDma = entry.dma;
+        case FifoStage::HighByte:
+            writeVramByte(entry.address, std::uint8_t(entry.value >> 8));
+            break;
+        case FifoStage::Vram128:
+            writeVram128(entry.address, entry.value);
+            break;
+        case FifoStage::Wait:
+            // Códigos sem destino ainda ocupam dois slots.
+            entry.stage = FifoStage::Word;
+            return;
+        case FifoStage::Word:
+            writeDataAt(entry.address, entry.code, entry.value);
+            break;
+        }
         fifoHead_ = (fifoHead_ + 1) % fifo_.size();
         --fifoCount_;
-        if (fromDma && --dmaQueued_ == 0 && dmaRemaining_ == 0)
-            finishDma();
+    }
+
+    void VDP::requestRead()
+    {
+        readAddress_ = address_;
+        readCode_ = code_ & 0x1f;
+        readStage_ = ReadStage::Fetch;
+    }
+
+    void VDP::clockRead()
+    {
+        // A VRAM de 64 KiB fornece um byte por slot. As demais leituras
+        // (inclusive a de 8 bits da VRAM) terminam em um único slot.
+        if (readStage_ == ReadStage::LowByte)
+            readBuffer_ |= vram_.read(std::uint16_t(readAddress_ | 1));
+        else if (readCode_ == 0)
+        {
+            readBuffer_ = std::uint16_t(vram_.read(readAddress_ & 0xfffe)) << 8;
+            readStage_ = ReadStage::LowByte;
+            return;
+        }
+        else
+            readBuffer_ = readTarget(std::uint16_t(readAddress_), readCode_);
+        address_ = (readAddress_ + registers_[15]) & 0x1ffff;
+        readStage_ = ReadStage::Ready;
     }
 
     bool VDP::tryReadData(std::uint16_t &value)
     {
-        // A leitura da porta de dados espera as escritas pendentes da FIFO.
-        if (fifoCount_ != 0)
+        if (readStage_ != ReadStage::Ready)
+        {
+            // Um alvo inválido mantém a CPU em espera sem bloquear a thread do emulador.
+            commandPending_ = false;
+            if (readStage_ == ReadStage::Idle && validReadTarget() && !dmaActive_ && !dmaFillPending_)
+                requestRead();
             return false;
-        value = readData();
+        }
+        value = readBuffer_;
+        requestRead();
         return true;
     }
 
     std::uint16_t VDP::readData()
     {
         commandPending_ = false;
-        std::uint16_t value = 0;
-        switch (code_ & 0x1f)
+        if (!validReadTarget())
+            return readTarget(std::uint16_t(address_), code_);
+        if (readStage_ == ReadStage::Idle)
+            requestRead();
+        while (readPending())
+            clockRead();
+        requestRead();
+        return readBuffer_;
+    }
+
+    std::uint16_t VDP::readTarget(std::uint16_t address, std::uint8_t code) const
+    {
+        // Os bits não dirigidos pela memória vêm da próxima entrada de escrita da FIFO.
+        const auto residue = fifoResidue();
+        switch (code & 0x1f)
         {
         case 0:
-        {
-            const auto aligned = address_ & 0xfffe;
-            value = (std::uint16_t(vram_.read(aligned)) << 8) | vram_.read(aligned + 1);
-            break;
-        }
+            return vramWord(address & 0xfffe);
         case 4:
-            if (((address_ & 0x7e) >> 1) >= VSRAM::size())
-                throw std::logic_error("Endereço de VSRAM fora da área física");
-            value = vsram_.read((address_ & 0x7e) >> 1);
-            break;
-        case 8:
-            value = cram_.read((address_ >> 1) & 0x3f);
-            break;
-        default:
-            throw std::logic_error("Modo de leitura de dados do VDP ainda não implementado");
+        {
+            const unsigned index = (address & 0x7e) >> 1;
+            return (residue & 0xf800) | vsram_.read(index < VSRAM::size() ? index : 0);
         }
-        address_ = std::uint16_t(address_ + registers_[15]);
-        return value;
+        case 8:
+            return (residue & 0xf111) | cram_.read((address >> 1) & 0x3f);
+        case 12:
+            return (residue & 0xff00) | vram_.read(address ^ 1);
+        default:
+            return residue; // Somente a interface síncrona de diagnóstico.
+        }
     }
 
     void VDP::setDmaReader(std::function<std::uint16_t(std::uint32_t)> reader)
@@ -1358,7 +1736,6 @@ namespace R2MEGA::Core
                          ? (std::uint32_t(registers_[23] & 0x7f) << 17) | (source << 1)
                          : source;
         dmaSlots_ = mode == DmaMode::Fill ? 2 : 0;
-        dmaQueued_ = 0;
         dmaCopyByte_ = 0;
         dmaActive_ = true;
     }
@@ -1366,12 +1743,14 @@ namespace R2MEGA::Core
     void VDP::queueDmaWord()
     {
         const auto value = dmaReader_(dmaSource_);
-        queueDataWrite(value, true);
-        ++dmaQueued_;
+        queueDataWrite(value);
         dmaSource_ = (dmaSource_ & 0xfe0000u) | ((dmaSource_ + 2) & 0x1ffffu);
         --dmaRemaining_;
         registers_[19] = std::uint8_t(dmaRemaining_);
         registers_[20] = std::uint8_t(dmaRemaining_ >> 8);
+        // O 68000 volta a executar enquanto o FIFO conclui as escritas pendentes.
+        if (dmaRemaining_ == 0)
+            finishDma();
     }
 
     void VDP::clockDma()
@@ -1387,28 +1766,24 @@ namespace R2MEGA::Core
             // A leitura ocupa o primeiro slot; a escrita ocorre no segundo.
             if (dmaSlots_ == 0)
             {
-                dmaCopyByte_ = vram_.read(dmaSource_ & 0xffff);
+                // A cópia usa as mesmas vias da leitura de VRAM de 8 bits ($0C).
+                dmaCopyByte_ = vram_.read(std::uint16_t(dmaSource_ ^ 1));
                 dmaSlots_ = 1;
                 return;
             }
             dmaSlots_ = 0;
-            vram_.write(address_, dmaCopyByte_);
-            invalidateTileRows();
-            dmaSource_ = (dmaSource_ + 1) & 0xffff;
-            address_ = std::uint16_t(address_ + registers_[15]);
+            writeVramByte(address_ ^ 1, dmaCopyByte_);
+        }
+        else if ((code_ & 0x0f) == 1)
+        {
+            // O byte alto do Fill vai para a via oposta do par na VRAM.
+            writeVramByte(address_ ^ 1, std::uint8_t(dmaFillValue_ >> 8));
         }
         else
-        {
-            if ((code_ & 0x0f) == 1)
-            {
-                // O byte alto do Fill vai para a via oposta do par na VRAM.
-                vram_.write(address_ ^ 1, std::uint8_t(dmaFillValue_ >> 8));
-                invalidateTileRows();
-                address_ = std::uint16_t(address_ + registers_[15]);
-            }
-            else
-                writeData(dmaFillValue_);
-        }
+            // Em CRAM/VSRAM o Fill reutiliza a próxima entrada da FIFO sem consumi-la.
+            writeDataAt(address_, code_, fifoResidue());
+        dmaSource_ = (dmaSource_ + 1) & 0xffff;
+        address_ = (address_ + registers_[15]) & 0x1ffff;
         --dmaRemaining_;
         registers_[19] = std::uint8_t(dmaRemaining_);
         registers_[20] = std::uint8_t(dmaRemaining_ >> 8);
@@ -1419,11 +1794,8 @@ namespace R2MEGA::Core
     void VDP::finishDma()
     {
         dmaActive_ = false;
-        if (dmaMode_ != DmaMode::Fill)
-        {
-            const auto source = dmaMode_ == DmaMode::Bus ? dmaSource_ >> 1 : dmaSource_;
-            registers_[21] = std::uint8_t(source);
-            registers_[22] = std::uint8_t(source >> 8);
-        }
+        const auto source = dmaMode_ == DmaMode::Bus ? dmaSource_ >> 1 : dmaSource_;
+        registers_[21] = std::uint8_t(source);
+        registers_[22] = std::uint8_t(source >> 8);
     }
 }

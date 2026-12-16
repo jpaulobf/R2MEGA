@@ -23,19 +23,27 @@ namespace R2MEGA::Core
         static constexpr std::uint32_t h40MasterCyclesPerDot = 8;
         static constexpr std::uint32_t linesPerFrame = 262;
         static constexpr std::uint32_t visibleLines = 224;
-        static constexpr std::uint32_t verticalInterruptCycle = 770;
-        static constexpr std::uint32_t horizontalInterruptCycle = 280;
+        // Último clock antes da transição. O efeito é visível após clock().
+        static constexpr unsigned verticalInterruptCycle = 619;
+        static constexpr unsigned verticalInterruptCycleH40 = 651;
+        static constexpr unsigned horizontalInterruptCycle = masterCyclesPerLine - 14 * masterCyclesPerDot - 1;
+        static constexpr unsigned horizontalInterruptCycleH40 = masterCyclesPerLine - 16 * h40MasterCyclesPerDot - 1;
 
+        VDP() { selectRasterSchedule(); }
         void reset();
         void clock();
         // Controla apenas a produção de pixels. O estado visível ao jogo continua avançando.
-        void setVideoOutputEnabled(bool enabled) { videoOutputEnabled_ = enabled; }
+        void setVideoOutputEnabled(bool enabled)
+        {
+            videoOutputEnabled_ = enabled;
+            selectRasterSchedule();
+        }
         // Máscara de apresentação aplicada na composição, após a avaliação dos sprites.
         void setRenderLayers(const Common::RenderLayers &layers) { renderLayers_ = layers; }
         void setSpriteUnlimited(bool enabled) { spriteUnlimited_ = enabled; }
 
         std::uint32_t cycleInLine() const { return cycleInLine_; }
-        std::uint32_t dot() const { return cycleInLine_ / ((registers_[12] & 1) ? h40MasterCyclesPerDot : masterCyclesPerDot); }
+        std::uint32_t dot() const;
         std::uint32_t line() const { return line_; }
         std::uint64_t frame() const { return frame_; }
 
@@ -53,9 +61,10 @@ namespace R2MEGA::Core
         // A saída INT do Z80 vai do disparo vertical até o fim da primeira linha de VBlank.
         bool z80InterruptAsserted() const
         {
-            return line_ == visibleLines && cycleInLine_ > verticalInterruptCycle;
+            return z80Interrupt_;
         }
         void acknowledgeInterrupt(unsigned level);
+        // Acesso síncrono para diagnóstico. A CPU usa tryReadData e espera por DTACK.
         std::uint16_t readData();
         bool tryReadData(std::uint16_t &value);
         // Retorna o nível de uma interrupção pendente habilitada por esta escrita.
@@ -71,7 +80,7 @@ namespace R2MEGA::Core
         std::uint8_t vramByte(std::uint16_t address) const { return vram_.read(address); }
         std::uint16_t cramWord(unsigned index) const { return cram_.read(index); }
         std::uint16_t vsramWord(unsigned index) const { return vsram_.read(index); }
-        std::uint16_t dataAddress() const { return address_; }
+        std::uint16_t dataAddress() const { return std::uint16_t(address_); }
         static constexpr unsigned h32Width = 256;
         static constexpr unsigned width = 320;
         static constexpr unsigned height = visibleLines;
@@ -88,17 +97,26 @@ namespace R2MEGA::Core
     private:
         friend class Board;
         static constexpr unsigned activeStart = 860;
+        static constexpr unsigned verticalScrollCycle = 280;
+        unsigned counterLine() const
+        {
+            return verticalAdvanced_ ? (line_ + 1 == linesPerFrame ? 0 : line_ + 1) : line_;
+        }
+        void advanceVerticalCounter();
+        void triggerVerticalInterrupt();
         static constexpr unsigned maxRasterBatch = h40MasterCyclesPerDot - 1;
         static constexpr bool atRasterDot(unsigned offset, bool h40)
         {
             return h40 ? offset % h40MasterCyclesPerDot == 0 : offset % masterCyclesPerDot == 0;
         }
-        bool hasPendingTransfer() const { return fifoCount_ != 0 || dmaActive_; }
-        // Consome até maxRasterBatch ciclos sem FIFO nem DMA ativos.
+        bool hasPendingTransfer() const { return fifoCount_ != 0 || dmaActive_ || readPending(); }
+        // Consome até maxRasterBatch ciclos sem transferências nesse intervalo.
+        static constexpr unsigned dotFlag = 0x80;
+        void selectRasterSchedule();
         void advanceRaster(unsigned cycles);
         void clockRaster();
         void clockDot(unsigned offset, bool h40);
-        void archiveState(StateArchive &ar, unsigned version);
+        void archiveState(StateArchive &ar);
         void archiveRewindTransparency(StateArchive &ar, bool enabled, bool smoothDithering);
 
         static constexpr unsigned horizontalScrollWidth = 1024;
@@ -113,17 +131,24 @@ namespace R2MEGA::Core
             std::uint16_t sourceX = 0;
             std::uint16_t sourceY = 0;
         };
-        struct TileRow
+        struct SpritePixel
         {
-            static constexpr unsigned invalidColumn = horizontalScrollWidth / 8;
-            unsigned column = invalidColumn;
-            std::uint32_t pattern = 0;
-            std::uint16_t attribute = 0;
+            std::uint8_t color = 0;
+            bool priority = false;
+        };
+        struct PlanePair
+        {
+            std::array<std::uint32_t, 2> pattern{};
+            std::array<std::uint16_t, 2> attribute{};
             std::uint16_t sourceY = 0;
-            unsigned patternShiftMask = 0;
-
-            std::uint8_t color(unsigned x) const;
-            bool priority() const { return (attribute & 0x8000) != 0; }
+            bool window = false;
+        };
+        struct PlanePipeline
+        {
+            // O par zero fornece a parte da coluna à esquerda com scroll fino.
+            std::array<std::array<PlanePair, width / 16 + 1>, 2> pairs{};
+            unsigned next = 0, stage = 0;
+            bool scrollReady = false;
         };
         struct BackgroundSample
         {
@@ -182,24 +207,48 @@ namespace R2MEGA::Core
             Fill,
             Copy
         };
-        PlanePixel planePixel(unsigned plane, unsigned x, unsigned y, unsigned tileShift);
-        PlanePixel windowPixel(unsigned x, unsigned y, unsigned tileShift);
-        TileRow fetchPlaneRow(unsigned plane, unsigned column, unsigned x, unsigned y, unsigned tileShift) const;
-        TileRow fetchTileRow(unsigned column, unsigned entryAddress, unsigned y, unsigned tileShift) const;
-        void invalidateTileRows();
+        PlanePixel planePixel(unsigned plane, unsigned x, bool window) const;
+        void fetchPlaneNames(PlanePair &pair, unsigned plane, unsigned group, bool h40);
+        std::uint32_t fetchPattern(unsigned attribute, unsigned y) const;
+        void advancePlanes(unsigned until);
         void updateWindowRange();
         void latchHorizontalScroll(unsigned y);
-        void prepareSpriteLine(unsigned y);
+        unsigned spriteTableBase() const
+        {
+            return unsigned(registers_[5] & ((registers_[12] & 1) ? 0xfe : 0xff)) << 9;
+        }
+        std::uint16_t *spriteCacheWord(unsigned address);
+        void writeVramByte(unsigned address, std::uint8_t value);
+        bool vram128Mode() const { return (registers_[1] & 0x84) == 0x84; }
+        void writeVram128(unsigned address, std::uint16_t value);
+        // O cache de atributos é consumido no HBlank e reutilizado para a linha seguinte.
+        struct SpriteRow
+        {
+            std::uint16_t x = 0, attribute = 0;
+            std::uint8_t size = 0, row = 0;
+        };
+        struct SpritePipeline
+        {
+            std::array<std::uint8_t, 80> visible{};
+            std::array<SpriteRow, 80> rows{};
+            unsigned scanned = 0, link = 0, count = 0, fetched = 0;
+            unsigned rowCount = 0, index = 0, column = 0, tiles = 0;
+            bool canMask = false, masked = false;
+        };
+        void advanceSprites(unsigned until);
+        void scanSprites(unsigned until, unsigned y, bool h40);
+        void fetchSpriteAttributes(unsigned until, unsigned y, bool h40);
+        void fetchSpritePatterns(unsigned until, bool h40);
+        void drawSpriteTile(const SpriteRow &sprite, unsigned column, bool hardware);
         std::uint16_t vramWord(unsigned address) const;
-        unsigned patternColor(unsigned tile, unsigned x, unsigned y, unsigned tileShift) const;
         bool interlaceMode2() const { return interlaceMode_ == 3; }
         unsigned rasterLine(unsigned y) const { return interlaceMode2() ? 2 * y + oddField_ : y; }
         bool displayEnabled() const { return (registers_[1] & 0x40) != 0; }
         void seedDisplayHistory() { displayHistory_ = displayEnabled() ? 0xffff : 0; }
-        RasterSample renderSample(unsigned x, unsigned y, bool showDisplay, TransparencySample *transparency);
+        RasterSample renderSample(unsigned x, bool showDisplay, TransparencySample *transparency);
         BackgroundSample backgroundSample(PlanePixel pixel, unsigned plane) const;
         static std::uint32_t composeSprite(std::uint32_t background, bool shadow,
-                                           bool shadowHighlight, PlanePixel sprite, std::uint32_t spriteColor);
+                                           bool shadowHighlight, SpritePixel sprite, std::uint32_t spriteColor);
         void blendBackgroundDithering(unsigned line, unsigned visible,
                                       const std::array<DitheringColumns, 4> &columns) const;
         void blendSparseBackgroundDithering(unsigned line, unsigned visible,
@@ -209,30 +258,67 @@ namespace R2MEGA::Core
         std::uint32_t paletteColor(unsigned index) const { return 0xff000000u | rgbPalette_[index]; }
         std::uint32_t backdropColor() const;
         void startDma(DmaMode mode);
-        bool externalAccessSlot();
+        using AccessDistances = std::array<std::uint8_t, masterCyclesPerLine>;
+        static constexpr AccessDistances makeAccessDistances(bool h40, bool active);
+        static const AccessDistances accessDistances_[2][2];
+        // A última linha do quadro já busca os sprites da linha zero.
+        bool activeAccessLine() const
+        {
+            return (line_ < visibleLines || line_ == linesPerFrame - 1) && displayEnabled();
+        }
+        unsigned cyclesUntilAccessSlot() const
+        {
+            const bool h40 = (registers_[12] & 1) != 0;
+            const bool active = activeAccessLine();
+            const unsigned external = accessDistances_[h40][active][cycleInLine_];
+            if (active && dmaBlocksM68K() && fifoCount_ < fifo_.size())
+            {
+                const unsigned bus = accessDistances_[h40][false][cycleInLine_];
+                return bus < external ? bus : external;
+            }
+            return external;
+        }
         void clockAccessSlot();
+        enum class ReadStage : std::uint8_t
+        {
+            Idle,
+            Fetch,
+            LowByte,
+            Ready
+        };
+        bool readPending() const { return readStage_ == ReadStage::Fetch || readStage_ == ReadStage::LowByte; }
+        bool validReadTarget() const { return (code_ & 0x13) == 0; } // $00, $04, $08, $0C
+        void requestRead();
+        void clockRead();
+        std::uint16_t fifoResidue() const { return fifo_[(fifoHead_ + fifoCount_) % fifo_.size()].value; }
+        std::uint16_t readTarget(std::uint16_t address, std::uint8_t code) const;
         void queueDmaWord();
         void clockDma();
         void clockFifo();
         void finishDma();
-        void queueDataWrite(std::uint16_t value, bool fromDma);
-        void writeDataAt(std::uint16_t address, std::uint8_t code, std::uint16_t value);
+        void queueDataWrite(std::uint16_t value);
+        void writeDataAt(std::uint32_t address, std::uint8_t code, std::uint16_t value);
+        const std::uint8_t *rasterSchedule_ = nullptr;
         std::uint32_t cycleInLine_ = 0;
         std::uint32_t line_ = 0;
         std::uint64_t frame_ = 0;
+        unsigned fifoCount_ = 0;
+        bool dmaActive_ = false;
+        ReadStage readStage_ = ReadStage::Idle;
         bool videoOutputEnabled_ = true;
         std::uint8_t interlaceMode_ = 0;
         bool oddField_ = false;
+        bool verticalAdvanced_ = false, z80Interrupt_ = false;
         bool verticalInterruptPending_ = false;
         bool verticalInterruptFlag_ = false;
         bool horizontalInterruptPending_ = false;
         std::uint8_t horizontalInterruptCounter_ = 0;
         std::array<std::uint8_t, 24> registers_{};
         std::uint16_t displayHistory_ = 0;
+        std::uint16_t latchedHv_ = 0;
         std::array<std::uint16_t, 2> lineHorizontalScroll_{};
         std::array<std::uint16_t, 2> lineVerticalScroll_{};
-        std::array<TileRow, 2> planeRows_{};
-        TileRow windowRow_;
+        PlanePipeline planes_;
         unsigned windowStart_ = 0, windowWidth_ = 0;
         VRAM vram_;
         CRAM cram_;
@@ -249,29 +335,42 @@ namespace R2MEGA::Core
         };
         std::unique_ptr<DitheringFrame> dithering_ = std::make_unique<DitheringFrame>();
         std::unique_ptr<TransparencyFrame> transparency_;
-        std::array<PlanePixel, width> spriteLine_{};
+        std::array<SpritePixel, width> spriteLine_{};
         bool spriteCollision_ = false;
         bool spriteOverflow_ = false;
-        std::uint16_t address_ = 0;
+        SpritePipeline sprites_;
+        // Duas palavras por sprite: Y e tamanho/elo. X e atributos vêm da VRAM.
+        std::array<std::uint16_t, 80 * 2> spriteCache_{};
+        std::uint32_t address_ = 0;
         std::uint8_t code_ = 0;
         bool commandPending_ = false;
+        std::uint16_t readBuffer_ = 0;
+        std::uint32_t readAddress_ = 0;
+        std::uint8_t readCode_ = 0;
         std::function<std::uint16_t(std::uint32_t)> dmaReader_;
         DmaMode dmaMode_ = DmaMode::Bus;
-        bool dmaActive_ = false;
         bool dmaFillPending_ = false;
         std::uint32_t dmaRemaining_ = 0;
         std::uint32_t dmaSource_ = 0;
         unsigned dmaSlots_ = 0;
-        unsigned dmaQueued_ = 0;
         std::uint8_t dmaCopyByte_ = 0;
         std::uint16_t dmaFillValue_ = 0;
+        enum class FifoStage : std::uint8_t
+        {
+            Wait,
+            Word,
+            LowByte,
+            HighByte,
+            Vram128
+        };
         struct FifoEntry
         {
-            std::uint16_t address = 0, value = 0;
-            std::uint8_t code = 0, slots = 0;
-            bool dma = false;
+            std::uint32_t address = 0;
+            std::uint16_t value = 0;
+            std::uint8_t code = 0;
+            FifoStage stage = FifoStage::Word;
         };
         std::array<FifoEntry, 4> fifo_{};
-        unsigned fifoHead_ = 0, fifoCount_ = 0;
+        unsigned fifoHead_ = 0;
     };
 }
