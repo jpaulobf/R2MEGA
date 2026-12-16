@@ -42,7 +42,7 @@ namespace R2MEGA::Core
 
     private:
         friend class Board;
-        void archiveState(StateArchive &ar, unsigned version);
+        void archiveState(StateArchive &ar);
 
         static constexpr unsigned normalClockPercent = 100;
         static constexpr unsigned m68kPhasePeriod = M68KDivider * normalClockPercent;
