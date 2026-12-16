@@ -47,7 +47,7 @@ You can find the packages on the [R2MEGA releases page](https://github.com/jpaul
   to the emulator's home screen.
 - Choose a slot under **File > Save State Slot**. Use **File > Save State**
   (**F5**) to save your progress and **File > Load State** (**F6**) to resume
-  from that slot.
+  from that slot. This build accepts only version 14 save states.
 - To speed up the game, turn on **Hacks > Enable Fast-Forward** and hold **Tab**
   or the gamepad's **R2** (right trigger).
 - To reduce CPU-bound slowdown, turn on **Hacks > Enable CPU Overclock** and set
@@ -120,6 +120,16 @@ ctest --test-dir build -C Debug --output-on-failure
 ```
 
 To build only the emulator core, use `-DR2MEGA_BUILD_GUI=OFF`.
+
+### Optional VDP diagnostics
+
+Pass `-DR2MEGA_VDP_PORT_ROM=/path/to/VDPFIFOTesting.bin` to CMake to enable
+`vdp_port_rom_tests`. The test runs the [Nemesis VDP Port Access Test](https://techdocs.exodusemulator.com/Console/SegaMegaDrive/Software.html)
+and compares all 122 groups with reference data in the ROM. Supply the ROM locally.
+
+Use `-DR2MEGA_VDP_MASK_ROM=/path/to/SpriteMaskingTestRom.bin` to enable
+`vdp_mask_rom_tests` with the Nemesis VDP Sprite Masking Test from the same
+page. It checks all nine result rows in H32 and H40 with hardware sprite limits.
 
 ### MC68000 audit
 
