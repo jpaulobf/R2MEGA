@@ -148,9 +148,10 @@ namespace R2MEGA::Core
         while (remaining != 0)
         {
             const auto edge = Scheduler::fixedEdges[scheduler_.fixedPhase_];
-            // Uma transferência do VDP pode acessar o barramento no meio do intervalo.
+            // O slot deve ocorrer no clock exato, antes dos demais chips da mesma borda.
             if (scheduler_.m68kClockPercent_ != Scheduler::normalClockPercent ||
-                vdp_.hasPendingTransfer() || remaining < edge.cycles)
+                (vdp_.hasPendingTransfer() && vdp_.cyclesUntilAccessSlot() < edge.cycles) ||
+                remaining < edge.cycles)
             {
                 --remaining;
                 if (clock())
@@ -317,7 +318,7 @@ namespace R2MEGA::Core
         address = decodeVdpAddress(address);
         // O pré-fetch do 68000 fornece o valor do barramento aberto quando nenhum dispositivo responde.
         if (z80BusUnavailable(address) || (address >= 0x400000 && address <= 0x7fffff) ||
-            unusedIoRegisters(address))
+            unusedIoRegisters(address) || (address & ~7u) == 0xc00018)
         {
             const auto word = cpu_.state().prefetch[1];
             return (address & 1) ? std::uint8_t(word) : std::uint8_t(word >> 8);
@@ -337,10 +338,10 @@ namespace R2MEGA::Core
             return std::uint8_t(readWord(address) >> 8);
         if (address == 0xa11101)
             return std::uint8_t(m68kProgramBusWord_);
-        if (address >= 0xc00004 && address <= 0xc00007)
+        if (address >= 0xc00000 && address <= 0xc00007)
         {
-            const auto status = vdp_.readStatus();
-            return (address & 1) ? std::uint8_t(status) : std::uint8_t(status >> 8);
+            const auto word = readWord(address & ~1u);
+            return (address & 1) ? std::uint8_t(word) : std::uint8_t(word >> 8);
         }
         if (address >= 0xc00008 && address <= 0xc0000f)
         {
@@ -374,7 +375,7 @@ namespace R2MEGA::Core
             return (m68kProgramBusWord_ & 0xfeff) | (busAcknowledged ? 0 : 0x0100);
         }
         if (address == 0xc00004 || address == 0xc00006)
-            return vdp_.readStatus();
+            return (m68kProgramBusWord_ & 0xfc00) | vdp_.readStatus();
         if (address >= 0xc00008 && address <= 0xc0000e)
             return vdp_.readHvCounter();
         if (address == 0xc00000 || address == 0xc00002)
@@ -384,7 +385,20 @@ namespace R2MEGA::Core
 
     bool Board::tryReadByte(std::uint32_t address, std::uint8_t &value)
     {
-        return m68kBusReady() && M68KBus::tryReadByte(address, value);
+        if (!m68kBusReady())
+            return false;
+        const auto port = decodeVdpAddress(address);
+        if ((port & ~7u) == 0xc00010) // O PSG não confirma leituras.
+            return false;
+        if ((port & ~3u) == 0xc00000)
+        {
+            std::uint16_t word;
+            if (!vdp_.tryReadData(word))
+                return false;
+            value = (address & 1) ? std::uint8_t(word) : std::uint8_t(word >> 8);
+            return true;
+        }
+        return M68KBus::tryReadByte(address, value);
     }
 
     bool Board::tryReadWord(std::uint32_t address, std::uint16_t &value)
@@ -392,6 +406,8 @@ namespace R2MEGA::Core
         if (!m68kBusReady())
             return false;
         address = decodeVdpAddress(address);
+        if ((address & ~7u) == 0xc00010)
+            return false;
         if (address == 0xc00000 || address == 0xc00002)
             return vdp_.tryReadData(value);
         return M68KBus::tryReadWord(address, value);
@@ -424,6 +440,8 @@ namespace R2MEGA::Core
             writeZ80BankBit(value);
             return;
         }
+        if ((address & ~7u) == 0xc00018)
+            return; // Porta sem uso e registrador de teste (efeitos de teste não modelados).
         if (address >= 0xc00010 && address <= 0xc00017)
         {
             if (address & 1)
@@ -484,6 +502,8 @@ namespace R2MEGA::Core
             writeByte(address, std::uint8_t(value >> 8));
             return;
         }
+        if ((address & ~7u) == 0xc00018)
+            return;
         if (address >= 0xc00010 && address <= 0xc00016)
         {
             sn76489_.write(std::uint8_t(value));

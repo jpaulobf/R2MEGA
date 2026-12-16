@@ -101,7 +101,7 @@ namespace R2MEGA::Core
 
     private:
         friend class Scheduler;
-        void archiveState(StateArchive &ar, unsigned version);
+        void archiveState(StateArchive &ar);
         void observe(const M68KPins &pins) override;
         bool m68kBusReady();
         void driveCartridgeVres(bool asserted);
