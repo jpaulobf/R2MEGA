@@ -73,6 +73,31 @@ namespace
         check(chip.readPort(0) == 0, "Reset deve limpar os temporizadores");
     }
 
+    void testTimerBetweenSamples()
+    {
+        YM2612 chip;
+        write(chip, 0x1b6, 0x40);
+        write(chip, 0x2a, 0xe0);
+        write(chip, 0x2b, 0x80);
+        clock(chip, 17);
+        write(chip, 0x24, 0xff);
+        write(chip, 0x25, 3);
+        write(chip, 0x27, 5); // Timer A vence 17 clocks depois da primeira amostra.
+        clock(chip, clocksPerSample - 17);
+        const auto first = chip.sample();
+        check(first[0] == 0 && first[1] > 0, "O DAC deve tocar na primeira amostra");
+        write(chip, 0x2a, 0x20);
+        clock(chip, 16);
+        check(!(chip.readPort(0) & 1), "Timer A disparou antes do clock 161");
+        chip.clock();
+        check((chip.readPort(0) & 1) && chip.sample() == first,
+              "Timer A deve disparar sem antecipar a nova amostra do DAC");
+        clock(chip, clocksPerSample - 18);
+        check(chip.sample() == first, "A saída deve permanecer estável até o clock 287");
+        chip.clock();
+        check(chip.sample()[0] == 0 && chip.sample()[1] < 0, "O DAC deve mudar no clock 288");
+    }
+
     void testSynthesis()
     {
         YM2612 chip;
@@ -142,6 +167,7 @@ int main()
     try
     {
         testStatus();
+        testTimerBetweenSamples();
         testSynthesis();
     }
     catch (const std::exception &error)

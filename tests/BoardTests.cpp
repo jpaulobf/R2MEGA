@@ -95,16 +95,23 @@ static void testAdvanceToM68KEdge(const std::filesystem::path &rom)
     for (auto *board : {single.get(), grouped.get()})
         board->setM68KClockPercent(137);
     compare(VDP::masterCyclesPerLine);
+    for (unsigned percent = 100; percent <= 200; ++percent)
+    {
+        for (auto *board : {single.get(), grouped.get()})
+            board->setM68KClockPercent(percent);
+        compare(211); // Duas voltas da fase fixa e um ciclo para variar o alinhamento.
+    }
     for (auto *board : {single.get(), grouped.get()})
         board->setM68KClockPercent(100);
     compare(VDP::masterCyclesPerLine);
 
-    for (unsigned h40 : {0u, 1u})
+    const auto compareDma = [&](unsigned speed, unsigned h40)
     {
         single->reset();
         grouped->reset();
         for (auto *board : {single.get(), grouped.get()})
         {
+            board->setM68KClockPercent(speed);
             board->writeWord(0xc00004, 0x8154);
             board->writeWord(0xc00004, 0x8c00 | h40);
             board->writeWord(0xc00004, 0x8f02);
@@ -142,7 +149,12 @@ static void testAdvanceToM68KEdge(const std::filesystem::path &rom)
             board->writeWord(0xc00004, 0x8006);
             require(board->readWord(0xc00008) == live);
         }
-    }
+    };
+    for (unsigned speed : {100u, 137u, 200u})
+        for (unsigned h40 : {0u, 1u})
+            compareDma(speed, h40);
+    for (auto *board : {single.get(), grouped.get()})
+        board->setM68KClockPercent(100);
 
     // Restaura entre os slots de uma palavra ímpar e troca H32 por H40.
     for (auto *board : {single.get(), grouped.get()})
@@ -227,12 +239,13 @@ static void testAdvanceToM68KEdge(const std::filesystem::path &rom)
     }
 
     // Mantém a DMA pendente durante toda a exibição, VBlank e início do quadro seguinte.
-    for (unsigned h40 : {0u, 1u})
+    const auto compareFill = [&](unsigned speed, unsigned h40)
     {
         single->reset();
         grouped->reset();
         for (auto *board : {single.get(), grouped.get()})
         {
+            board->setM68KClockPercent(speed);
             board->writeWord(0xc00004, 0x8154);
             board->writeWord(0xc00004, 0x8c00 | h40);
             board->writeWord(0xc00004, 0x8f01);
@@ -258,7 +271,10 @@ static void testAdvanceToM68KEdge(const std::filesystem::path &rom)
         require(grouped->vdp().dmaRemaining() == afterBlank);
         compare(VDP::masterCyclesPerLine);
         require(grouped->vdp().dmaRemaining() == afterBlank - activeSlots);
-    }
+    };
+    for (unsigned speed : {100u, 137u})
+        for (unsigned h40 : {0u, 1u})
+            compareFill(speed, h40);
 }
 
 static void testPendingVdpInterrupts(const std::filesystem::path &directory)

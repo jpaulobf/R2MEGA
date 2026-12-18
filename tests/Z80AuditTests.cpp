@@ -286,6 +286,157 @@ namespace
               "EI consecutivos devem adiar INT; DI deve cancelar a habilitacao");
     }
 
+    void relativeBranches()
+    {
+        for (unsigned opcode : {0x18, 0x20, 0x28, 0x30, 0x38})
+            for (unsigned flags : {0x00, 0x01, 0x40, 0x41})
+            {
+                const bool taken = opcode == 0x18 || (opcode == 0x20 && !(flags & 0x40)) ||
+                                   (opcode == 0x28 && (flags & 0x40)) || (opcode == 0x30 && !(flags & 1)) ||
+                                   (opcode == 0x38 && (flags & 1));
+                Bus bus;
+                Z80 cpu(bus);
+                Z80::State state;
+                state.pc = 0xfffe;
+                state.wz = 0x1234;
+                state.f = static_cast<std::uint8_t>(flags);
+                cpu.setState(state);
+                bus.memory[0xfffe] = static_cast<std::uint8_t>(opcode);
+                bus.memory[0xffff] = 0xfd; // -3 a partir de 0000h
+                cpu.runCycles(6);
+                check(cpu.tick() == !taken && cpu.state().pc == 0 && cpu.state().wz == state.wz &&
+                          bus.reads.size() == 2,
+                      "JR must finish at T7 only when not taken");
+                if (!taken)
+                    continue;
+
+                cpu.setBusRequest(true);
+                check(!cpu.tick() && cpu.pins().signals == Z80Pins::BusAck, "BUSREQ must defer JR internal cycle");
+                const auto saved = cpu.snapshot();
+                bus.memory[0xffff] = 0;
+                cpu.reset();
+                cpu.restore(saved);
+                cpu.setBusRequest(false);
+                for (unsigned t = 0; t < 4; ++t)
+                    check(!cpu.tick() && cpu.pins().address == 0xffff && cpu.state().pc == 0 &&
+                              cpu.state().wz == state.wz,
+                          "JR changed the target before the last internal T-state");
+                check(cpu.tick() && cpu.state().pc == 0xfffd && cpu.state().wz == 0xfffd && bus.reads.size() == 2,
+                      "JR must use the displacement sampled before BUSACK");
+            }
+    }
+
+    void finishM1()
+    {
+        Bus bus;
+        Z80 cpu(bus);
+        Z80::State state;
+        state.b = 0x7f;
+        state.f = 0;
+        state.q = 0xff;
+        state.im = 1;
+        state.irq = true;
+        cpu.setState(state);
+        bus.memory[0] = 0xfb; // EI
+        bus.memory[1] = 0x04; // INC B
+        check(cpu.step() == 4 && cpu.state().iff1 && cpu.state().eiDelay == 1 && !cpu.state().q,
+              "EI must clear Q and defer IRQ for one instruction");
+        cpu.runCycles(3);
+        check(cpu.state().b == 0x7f && cpu.state().eiDelay == 1 && bus.reads.size() == 2,
+              "INC B must not commit during the opcode read");
+        const auto saved = cpu.snapshot();
+        cpu.reset();
+        bus.memory[1] = 0x00;
+        cpu.restore(saved);
+        check(cpu.tick() && cpu.state().b == 0x80 && cpu.state().f == 0x94 && cpu.state().q == 0x94 &&
+                  !cpu.state().eiDelay && cpu.state().pc == 2 && cpu.state().r == 2 && bus.reads.size() == 2,
+              "T4 must commit the saved opcode and flags without another read");
+        check(cpu.step() == 13 && bus.acknowledgements == 1 && cpu.state().pc == 0x38,
+              "IRQ must follow the instruction protected by EI");
+    }
+
+    // Uma interrupção recebida em WAIT pertence à próxima fronteira, mesmo após restore.
+    void firstFetch()
+    {
+        for (bool halted : {false, true})
+        {
+            Bus bus;
+            Z80 cpu(bus);
+            Z80::State state;
+            state.pc = 0x1234;
+            state.i = 0x56;
+            state.r = 0xff;
+            state.p = true;
+            state.halted = halted;
+            state.iff1 = state.iff2 = true;
+            state.im = 1;
+            cpu.setState(state);
+            cpu.tick();
+            check(bus.reads.empty() && cpu.pins().signals == Z80Pins::M1 && cpu.pins().address == state.pc &&
+                      cpu.state().p == halted,
+                  "Unexpected first M1 state");
+            cpu.setWAIT(true);
+            cpu.setIRQ(true);
+            cpu.runCycles(3);
+            check(bus.reads.empty() && cpu.pins().signals == (Z80Pins::M1 | Z80Pins::Memory | Z80Pins::Read),
+                  "WAIT must hold M1 before the opcode read");
+            const auto saved = cpu.snapshot();
+            cpu.reset();
+            cpu.restore(saved);
+            bus.memory[state.pc] = 0x3c; // INC A, amostrado em T3 e ignorado em HALT.
+            cpu.setWAIT(false);
+            cpu.tick(); // Conclui a fase retida antes de iniciar T3.
+            check(bus.reads.empty(), "Releasing WAIT must finish T2 before the read");
+            cpu.tick();
+            check(bus.reads.size() == 1 && cpu.pins().dataValid && cpu.pins().data == 0x3c &&
+                      cpu.pins().address == 0x56ff && cpu.pins().signals == (Z80Pins::Refresh | Z80Pins::Memory),
+                  "Restored fetch must read once and refresh I:R");
+            check(cpu.tick() && cpu.state().a == (halted ? 0 : 1) && cpu.state().pc == state.pc + !halted &&
+                      cpu.state().r == 0x80 && !cpu.state().p && cpu.state().irq && !bus.acknowledgements,
+                  "IRQ preempted the active M1 cycle");
+            check(cpu.step() == 13 && bus.acknowledgements == 1 && cpu.state().pc == 0x38 && !cpu.state().halted,
+                  "Pending IRQ must be accepted after M1");
+        }
+    }
+
+    // LD HL,nn cruza FFFFh. O primeiro byte já foi amostrado quando a CPU
+    // cede o barramento, mas o segundo ainda pode mudar durante WAIT.
+    void sequentialReads()
+    {
+        Bus bus;
+        Z80 cpu(bus);
+        Z80::State state;
+        state.pc = 0xfffe;
+        state.r = 0x7f;
+        cpu.setState(state);
+        bus.memory[0xfffe] = 0x21;
+        bus.memory[0xffff] = 0x34;
+        bus.memory[0] = 0x56;
+        cpu.runCycles(4);
+        check(cpu.state().pc == 0xffff && cpu.state().r == 0 && bus.reads.size() == 1,
+              "M1 must complete before the first operand read");
+        cpu.runCycles(3);
+        check(cpu.state().pc == 0 && cpu.state().r == 0 && bus.reads.size() == 2,
+              "Immediate read must wrap PC without incrementing R");
+        cpu.setBusRequest(true);
+        cpu.tick();
+        check(cpu.pins().signals == Z80Pins::BusAck && !cpu.pins().addressValid,
+              "BUSREQ must stop the high byte read");
+        const auto saved = cpu.snapshot();
+        cpu.reset();
+        cpu.restore(saved);
+        bus.memory[0xffff] = 0xee;
+        cpu.setBusRequest(false);
+        cpu.setWAIT(true);
+        cpu.runCycles(4);
+        check(cpu.pins().address == 0 && bus.reads.size() == 2, "High byte was read during WAIT");
+        bus.memory[0] = 0x12;
+        cpu.setWAIT(false);
+        check(cpu.step() == 2 && cpu.state().h == 0x12 && cpu.state().l == 0x34 &&
+                  cpu.state().pc == 1 && cpu.state().r == 0 && bus.reads.size() == 3,
+              "Resume must consume each immediate byte exactly once");
+    }
+
     // A cessão de execução após 256 prefixos não termina a instrução e não autoriza setState.
     void prefixStateBoundary()
     {
@@ -305,8 +456,11 @@ namespace
         }
         check(rejected, "setState deve rejeitar uma instrucao ainda pendente apos o lote de prefixos");
         cpu.restore(saved);
-        check(cpu.step() == 4 && cpu.state().pc == 257 && cpu.instructionBoundary(),
-              "Snapshot deve poder restaurar a continuacao de prefixos sem passar pela restricao de setState");
+        cpu.setNMI(true);
+        check(cpu.step() == 4 && cpu.state().pc == 257 && cpu.instructionBoundary() && cpu.state().nmiPending,
+              "Snapshot deve retomar a continuacao de prefixos antes de aceitar NMI");
+        check(cpu.step() == 11 && cpu.state().pc == 0x66 && !cpu.state().nmiPending,
+              "A NMI retida deve ser aceita apos a instrucao prefixada");
     }
 
     // WAIT deve adiar a transferência, sem duplicar efeitos ao liberar a linha ou restaurar a fase pendente.
@@ -319,7 +473,10 @@ namespace
             unsigned waitAt, total;
             bool irq = false, nmi = false;
         };
-        const WaitCase cases[] = {{"Memory write", {0x32, 0x00, 0x40}, 12, 13},
+        const WaitCase cases[] = {{"Prefix M1", {0xdd, 0x21, 0x34, 0x12}, 6, 14},
+                                  {"JR taken", {0x18, 0xfe}, 6, 12},
+                                  {"DJNZ taken", {0x10, 0x00}, 7, 13},
+                                  {"Memory write", {0x32, 0x00, 0x40}, 12, 13},
                                   {"OUT", {0xd3, 0x40}, 10, 11},
                                   {"IN", {0xdb, 0x40}, 10, 11},
                                   {"IM1", {0x00}, 4, 13, true, false},
@@ -385,6 +542,10 @@ int main(int argc, char **argv)
         {
             injectedInstructions();
             interruptSequences();
+            firstFetch();
+            finishM1();
+            relativeBranches();
+            sequentialReads();
             prefixStateBoundary();
         }
         if (group == "all" || group == "wait")

@@ -32,8 +32,54 @@ static void tick(Moto68000 &cpu, unsigned cycles)
         cpu.clock();
 }
 
+static void delayedBranchPrefetch()
+{
+    struct DelayedBus : Bus
+    {
+        unsigned waits = 2;
+        bool tryReadWord(std::uint32_t address, std::uint16_t &value) override
+        {
+            if (address == 14 && waits)
+            {
+                --waits;
+                return false;
+            }
+            return Bus::tryReadWord(address, value);
+        }
+    } bus;
+    bus.words[3] = 8;
+    bus.words[4] = 0x6004; // BRA.S para 14
+    bus.words[7] = 0x7001;
+    bus.words[8] = 0x4e71;
+    Moto68000 cpu(bus);
+    cpu.reset();
+    tick(cpu, 40);
+    bus.reads.clear();
+    tick(cpu, 4); // Dois ciclos internos e as duas primeiras fases da busca.
+    cpu.setInterruptLevel(7);
+    for (unsigned i = 0; i < 2; ++i)
+    {
+        cpu.clock();
+        const auto &pins = cpu.pins();
+        require(pins.active && pins.address == 14 && pins.phase == 2 && pins.waiting &&
+                pins.addressStrobe && pins.upperDataStrobe && pins.lowerDataStrobe && bus.reads.empty());
+    }
+    cpu.setInterruptLevel(0);
+    cpu.clock();
+    bus.words[7] = 0x7002; // A palavra anterior já foi amostrada em DTACK.
+    tick(cpu, 4);
+    require(!cpu.atInstructionBoundary() && cpu.state().pc == 8 && cpu.state().instructions == 0);
+    cpu.clock();
+    require(cpu.atInstructionBoundary() && cpu.state().cycles == 52 && cpu.state().pc == 14 &&
+            cpu.state().prefetch[0] == 0x7001 && cpu.state().prefetch[1] == 0x4e71);
+    require(bus.reads == std::vector<std::uint32_t>{14, 16});
+    cpu.clock(); // A borda de nível 7 retida interrompe antes do MOVEQ.
+    require(!cpu.atInstructionBoundary() && !cpu.pins().active && cpu.state().instructions == 1);
+}
+
 int main()
 {
+    delayedBranchPrefetch();
     // Valores esperados com C=V=0 para N, Z e resultado positivo não nulo.
     constexpr std::array<unsigned, 3> conditions{
         0xa954, // N=1

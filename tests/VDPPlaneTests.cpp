@@ -649,8 +649,14 @@ static void testCheckerboardTransparency()
     require(scrolled[VDP::width + 5] == edgeBlue && scrolled[VDP::width + 6] == edgeBlue);
     require(raw[2 * VDP::width + 2] == red && scrolled[2 * VDP::width + 2] == redBlue);
 
+    // A captura precisa do plano oculto, mas não pode alterar a saída normal.
+    const auto captured = std::make_unique<VDP::Pixels>(raw);
+    const auto filteredCapture = std::make_unique<VDP::Pixels>(vdp.filteredPixels());
     vdp.endTransparencyCapture();
     require(&vdp.transparencyPixels() == &raw);
+    clockFrame(vdp);
+    require(raw == *captured);
+    require(vdp.filteredPixels() == *filteredCapture);
     for (unsigned cycle = 0; cycle < VDP::masterCyclesPerLine; ++cycle)
         vdp.clock();
     vdp.beginTransparencyCapture();
