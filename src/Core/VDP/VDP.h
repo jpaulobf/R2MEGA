@@ -113,7 +113,31 @@ namespace R2MEGA::Core
         // Consome até maxRasterBatch ciclos sem transferências nesse intervalo.
         static constexpr unsigned dotFlag = 0x80;
         void selectRasterSchedule();
-        void advanceRaster(unsigned cycles);
+        void advanceRaster(unsigned cycles)
+        {
+            while (cycles != 0)
+            {
+                const unsigned info = rasterSchedule_[cycleInLine_];
+                const unsigned skip = info & (dotFlag - 1);
+                if (skip >= cycles)
+                {
+                    cycleInLine_ += cycles;
+                    return;
+                }
+                const unsigned event = cycleInLine_ + skip;
+                // Um lote não alcança dois dots. O restante do lote também termina
+                // antes da borda de linha, mesmo no último dot de H40.
+                if (info & dotFlag)
+                {
+                    cycleInLine_ += cycles;
+                    clockDot(event - activeStart, (registers_[12] & 1) != 0);
+                    return;
+                }
+                cycleInLine_ = event;
+                cycles -= skip + 1;
+                clockRaster();
+            }
+        }
         void clockRaster();
         void clockDot(unsigned offset, bool h40);
         void archiveState(StateArchive &ar);
@@ -207,7 +231,8 @@ namespace R2MEGA::Core
             Fill,
             Copy
         };
-        PlanePixel planePixel(unsigned plane, unsigned x, bool window) const;
+        template <unsigned plane, bool window = false>
+        PlanePixel planePixel(unsigned x) const;
         void fetchPlaneNames(PlanePair &pair, unsigned plane, unsigned group, bool h40);
         std::uint32_t fetchPattern(unsigned attribute, unsigned y) const;
         void advancePlanes(unsigned until);
@@ -245,6 +270,7 @@ namespace R2MEGA::Core
         unsigned rasterLine(unsigned y) const { return interlaceMode2() ? 2 * y + oddField_ : y; }
         bool displayEnabled() const { return (registers_[1] & 0x40) != 0; }
         void seedDisplayHistory() { displayHistory_ = displayEnabled() ? 0xffff : 0; }
+        template <bool capture>
         RasterSample renderSample(unsigned x, bool showDisplay, TransparencySample *transparency);
         BackgroundSample backgroundSample(PlanePixel pixel, unsigned plane) const;
         static std::uint32_t composeSprite(std::uint32_t background, bool shadow,

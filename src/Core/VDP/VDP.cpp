@@ -185,32 +185,6 @@ namespace R2MEGA::Core
             rasterSchedule_ = (h40 ? vblank40 : vblank32).data();
     }
 
-    void VDP::advanceRaster(unsigned cycles)
-    {
-        while (cycles != 0)
-        {
-            const unsigned info = rasterSchedule_[cycleInLine_];
-            const unsigned skip = info & (dotFlag - 1);
-            if (skip >= cycles)
-            {
-                cycleInLine_ += cycles;
-                return;
-            }
-            const unsigned event = cycleInLine_ + skip;
-            // Um lote não alcança dois dots. O restante do lote também termina
-            // antes da borda de linha, mesmo no último dot de H40.
-            if (info & dotFlag)
-            {
-                cycleInLine_ += cycles;
-                clockDot(event - activeStart, (registers_[12] & 1) != 0);
-                return;
-            }
-            cycleInLine_ = event;
-            cycles -= skip + 1;
-            clockRaster();
-        }
-    }
-
     void VDP::advanceVerticalCounter()
     {
         verticalAdvanced_ = true;
@@ -321,7 +295,8 @@ namespace R2MEGA::Core
             if (transparencyRow)
                 transparencyRow->fill({});
         }
-        const auto sample = renderSample(x, showDisplay, transparencyRow ? &(*transparencyRow)[x] : nullptr);
+        const auto sample = transparencyRow ? renderSample<true>(x, showDisplay, &(*transparencyRow)[x])
+                                            : renderSample<false>(x, showDisplay, nullptr);
         samples[x] = sample.background;
         visibleSprites[x] = sample.spriteColor != 0;
         pixels_[line_ * width + x] = sample.spriteColor ? sample.spriteColor
@@ -525,7 +500,8 @@ namespace R2MEGA::Core
         }
     }
 
-    VDP::PlanePixel VDP::planePixel(unsigned plane, unsigned x, bool window) const
+    template <unsigned plane, bool window>
+    VDP::PlanePixel VDP::planePixel(unsigned x) const
     {
         const unsigned scroll = window ? 0 : lineHorizontalScroll_[plane];
         const unsigned sourceX = (x - scroll) & (horizontalScrollWidth - 1);
@@ -730,8 +706,8 @@ namespace R2MEGA::Core
         }
     }
 
-    VDP::RasterSample VDP::renderSample(unsigned x, bool showDisplay,
-                                        TransparencySample *transparency)
+    template <bool capture>
+    VDP::RasterSample VDP::renderSample(unsigned x, bool showDisplay, TransparencySample *transparency)
     {
         if (!showDisplay)
             return {{backdropColor()}};
@@ -740,26 +716,33 @@ namespace R2MEGA::Core
         const auto spriteColor = sprite.color ? paletteColor(sprite.color) : 0;
         const bool window = planes_.pairs[0][1 + (x >> 4)].window;
         PlanePixel a;
-        if (window ? renderLayers_.window : renderLayers_.planeA)
-            a = planePixel(0, x, window);
+        if (window)
+        {
+            if (renderLayers_.window)
+                a = planePixel<0, true>(x);
+        }
+        else if (renderLayers_.planeA)
+            a = planePixel<0>(x);
         PlanePixel b;
-        if (renderLayers_.planeB && (transparency || !(a.color && a.priority)))
-            b = planePixel(1, x, false);
+        // A captura precisa de B mesmo sob pixels opacos de A com prioridade alta.
+        if (renderLayers_.planeB && (capture || !(a.color && a.priority)))
+            b = planePixel<1>(x);
 
-        if (transparency)
+        const auto backdrop = backdropColor();
+        if constexpr (capture)
         {
             transparency->planes[0] = {a.color ? paletteColor(a.color) : 0, a, !window && renderLayers_.planeA};
             transparency->planes[1] = {b.color ? paletteColor(b.color) : 0, b, renderLayers_.planeB};
             transparency->sprite = spriteColor;
             transparency->spriteIndex = sprite.color;
             transparency->spritePriority = sprite.priority;
-            transparency->backdrop = backdropColor();
+            transparency->backdrop = backdrop;
             transparency->shadowHighlight = shadowHighlight;
         }
 
         const bool useA = a.color && (a.priority || !b.color || !b.priority);
         const auto plane = useA ? a : b;
-        BackgroundSample background{backdropColor()};
+        BackgroundSample background{backdrop};
         if (plane.color)
             background = useA && window ? BackgroundSample{paletteColor(plane.color)}
                                         : backgroundSample(plane, useA ? 0 : 1);
