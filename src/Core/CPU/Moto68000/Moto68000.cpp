@@ -2907,7 +2907,12 @@ namespace R2MEGA::Core
             clockScc();
             return;
         }
-        clockPrefetch();
+        // A instrução já foi decodificada. A amostragem de trace e IPL
+        // permanece no limite entre instruções, em clockPrefetch().
+        if (busPhase_ || branchActive_ || quickLongActive_ || memoryOp_ == MemoryOp::Lea)
+            continuePrefetch();
+        else
+            clockPrefetch();
     }
 
     void Moto68000::clockPrefetch()
@@ -2921,9 +2926,8 @@ namespace R2MEGA::Core
             return;
         }
 
-        const auto instructionsBefore = state_.instructions;
-        const bool atBoundary = resetComplete() && !branchActive_ && !quickLongActive_ &&
-                                memoryOp_ == MemoryOp::None && busPhase_ == 0;
+        // clock() já encaminhou os ciclos em andamento para continuePrefetch().
+        const bool atBoundary = resetComplete();
         if (atBoundary)
         {
             if (tracePending_)
@@ -3920,6 +3924,12 @@ namespace R2MEGA::Core
                 return;
             }
         }
+        continuePrefetch();
+    }
+
+    void Moto68000::continuePrefetch()
+    {
+        const auto instructionsBefore = state_.instructions;
         if (branchActive_ && branchIdle_ < branchIdleNeeded_)
         {
             ++branchIdle_;
@@ -3975,6 +3985,7 @@ namespace R2MEGA::Core
             state_.prefetch[resetRead_ - 4] = pendingWord_;
         else if (memoryOp_ == MemoryOp::Lea)
         {
+            const auto opcode = state_.prefetch[0];
             const unsigned mode = (opcode >> 3) & 7, source = opcode & 7;
             const unsigned extensions = moveExtensionWords(mode, source, 4);
             const unsigned stage = memoryStage_++;

@@ -89,6 +89,7 @@ namespace R2MEGA::Core
                         unsigned functionCode);
         void clockException();
         void clockPrefetch();
+        void continuePrefetch();
         void clockInterruptAcknowledge();
         void clockReturn();
         void writeStatusRegister(std::uint16_t value);
