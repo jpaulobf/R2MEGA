@@ -4,6 +4,13 @@ Todas as mudanças notáveis do R2MEGA são documentadas aqui.
 
 ## Em desenvolvimento
 
+- O YM2612 verifica os próximos eventos sem consultar o sintetizador a cada clock. O mixer separa o acúmulo dos níveis de FM e PSG da emissão de amostras a 48 kHz. O benchmark `--fm` ativa os seis canais FM e verifica a repetibilidade do PCM estéreo.
+- O VDP usa rotinas especializadas para compor os planos A, B e Window com e sem captura de transparência. A composição continua pixel a pixel e lê a paleta durante a exibição.
+- O scheduler agrupa ciclos mestres também com overclock do 68000, respeitando as bordas do YM2612 e da Z80 e os slots do VDP. O benchmark aceita `--z80` seguido da porcentagem do clock do 68000 (100 a 200).
+- O 68000 continua pré-buscas, desvios, LEA e operações rápidas longas sem voltar ao decodificador a cada ciclo. Um novo teste cobre uma interrupção de nível 7 durante a espera por DTACK no destino de um desvio.
+- A Z80 agenda a busca M1, leituras sequenciais, saltos JR tomados e ciclos de porta imediatos com menos repetições da decodificação. Instruções simples terminam na própria busca M1. A execução continua T-state por T-state e o formato de save state permanece na versão 14.
+- O benchmark de núcleo aceita `--z80` para executar a Z80 junto ao 68000 e exibe o hash do estado final.
+
 - O VDP busca os nomes e padrões dos planos A, B e Window em etapas separadas. A composição por pixel mantém as cores da CRAM ao vivo. O formato v14 preserva as buscas parciais durante save states e rewind.
 - A FIFO do VDP grava o byte baixo e o alto da VRAM em slots separados. O formato v14 preserva escritas parciais. O modo de 128 KiB permite escritas de um byte por slot na VRAM de 64 KiB pela CPU e pelo DMA de barramento.
 - O contador H usa tabelas próprias para H32 e H40, incluindo o divisor variável no sincronismo. O VDP atualiza V e H-INT antes dos últimos pixels da linha e sinaliza V-INT quando H volta a zero.
