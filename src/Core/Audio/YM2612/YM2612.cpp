@@ -1,4 +1,4 @@
-﻿#include "Core/Audio/YM2612/YM2612.h"
+#include "Core/Audio/YM2612/YM2612.h"
 #include "Core/State/StateArchive.h"
 #include <ymfm_opn.h>
 #include <algorithm>
@@ -12,49 +12,47 @@ namespace R2MEGA::Core
                                                     ymfm::opna_registers::DEFAULT_PRESCALE;
         static constexpr auto inactive = std::numeric_limits<std::uint64_t>::max();
 
-        Chip() { synth.reset(); }
+        explicit Chip(YM2612 &owner) : owner(owner) { synth.reset(); }
 
         void ymfm_set_timer(std::uint32_t timer, std::int32_t duration) override
         {
-            timerClocks[timer] = duration < 0 ? inactive : now + static_cast<std::uint32_t>(duration);
+            timerClocks[timer] = duration < 0 ? inactive : owner.now_ + static_cast<std::uint32_t>(duration);
             updateNextEvent();
         }
 
-        void ymfm_set_busy_end(std::uint32_t clocks) override { busyEnd = now + clocks; }
-        bool ymfm_is_busy() override { return now < busyEnd; }
+        void ymfm_set_busy_end(std::uint32_t clocks) override { busyEnd = owner.now_ + clocks; }
+        bool ymfm_is_busy() override { return owner.now_ < busyEnd; }
 
         void updateNextEvent()
         {
-            nextEvent = std::min({nextSample, timerClocks[0], timerClocks[1]});
+            owner.nextEvent_ = std::min({nextSample, timerClocks[0], timerClocks[1]});
         }
 
-        void clock(const std::array<std::int32_t, 6> &fmVolumes, std::int32_t dacVolume)
+        void processEvents()
         {
-            if (++now < nextEvent)
-                return;
             for (unsigned timer = 0; timer < timerClocks.size(); ++timer)
             {
-                if (timerClocks[timer] <= now)
+                if (timerClocks[timer] <= owner.now_)
                 {
                     timerClocks[timer] = inactive;
                     m_engine->engine_timer_expired(timer);
                 }
             }
-            if (nextSample == now)
+            if (nextSample == owner.now_)
             {
                 ymfm::ym2612::output_data sample;
-                synth.generate(&sample, 1, fmVolumes.data(), dacVolume);
+                synth.generate(&sample, 1, owner.fmVolumes_.data(), owner.dacVolume_);
                 // Nível de repouso introduzido pela descontinuidade do DAC do YM2612.
                 constexpr int silence = 4 * 128 * 64 / 65;
-                output = {sample.data[0] - silence, sample.data[1] - silence};
+                owner.output_ = {sample.data[0] - silence, sample.data[1] - silence};
                 nextSample += clocksPerSample;
             }
             updateNextEvent();
         }
 
-        std::uint64_t now = 0, busyEnd = 0, nextSample = clocksPerSample, nextEvent = clocksPerSample;
+        YM2612 &owner;
+        std::uint64_t busyEnd = 0, nextSample = clocksPerSample;
         std::array<std::uint64_t, 2> timerClocks{inactive, inactive};
-        std::array<std::int32_t, 2> output{};
         ymfm::ym2612 synth{*this};
     };
 
@@ -63,14 +61,14 @@ namespace R2MEGA::Core
 
     void YM2612::archiveState(StateArchive &ar)
     {
-        ar(address_, registers_, chip_->now, chip_->busyEnd, chip_->nextSample, chip_->timerClocks, chip_->output);
+        ar(address_, registers_, now_, chip_->busyEnd, chip_->nextSample, chip_->timerClocks, output_);
         std::vector<std::uint8_t> data;
         ymfm::ymfm_saved_state writer(data, true);
         chip_->synth.save_restore(writer);
         ar(data);
         if (ar.reading())
         {
-            if (address_ >= registers_.size() || chip_->nextSample <= chip_->now)
+            if (address_ >= registers_.size() || chip_->nextSample <= now_)
                 throw std::runtime_error("Invalid YM2612 save state.");
             ymfm::ymfm_saved_state reader(data, false);
             chip_->synth.save_restore(reader);
@@ -81,14 +79,16 @@ namespace R2MEGA::Core
     void YM2612::reset()
     {
         // Reinicia também o latch e o DAC, externos ao motor FM.
-        chip_ = std::make_unique<Chip>();
+        now_ = 0;
+        output_ = {};
+        chip_ = std::make_unique<Chip>(*this);
+        chip_->updateNextEvent();
         address_ = 0;
         registers_.fill(0);
     }
 
-    void YM2612::clock() { chip_->clock(fmVolumes_, dacVolume_); }
+    void YM2612::processEvents() { chip_->processEvents(); }
     std::uint8_t YM2612::readPort(unsigned port) const { return chip_->synth.read(port); }
-    const std::array<std::int32_t, 2> &YM2612::sample() const { return chip_->output; }
 
     void YM2612::setAudioControls(const std::array<Common::AudioControl, 6> &fm, const Common::AudioControl &dac)
     {
