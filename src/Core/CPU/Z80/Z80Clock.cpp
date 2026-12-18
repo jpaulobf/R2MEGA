@@ -10,13 +10,64 @@ namespace R2MEGA::Core
         using Word = std::uint16_t;
         // Combina os bytes sem depender da ordem nativa do processador hospedeiro.
         constexpr Word word(Byte high, Byte low) { return static_cast<Word>((high << 8) | low); }
+
+        // Após M1, agenda apenas ciclos conhecidos sem efeitos intermediários.
+        // DJNZ, por exemplo, tem um T-state interno antes do deslocamento.
+        enum class Following : Byte
+        {
+            Decode,
+            Immediate,
+            Immediate16,
+            Prefix,
+            Complete,
+            Relative,
+            Port
+        };
+        constexpr auto following = []
+        {
+            std::array<Following, 256> table{};
+            for (unsigned op = 0; op < table.size(); ++op)
+            {
+                // Instruções sem prefixo que terminam em M1. Exclui operandos (HL).
+                const unsigned y = (op >> 3) & 7, z = op & 7;
+                if (op == 0x00 || op == 0x08 || (op < 0x40 && z == 7) ||
+                    (op < 0x40 && (z == 4 || z == 5) && y != 6) ||
+                    (op >= 0x40 && op < 0x80 && y != 6 && z != 6) ||
+                    (op >= 0x80 && op < 0xc0 && z != 6) ||
+                    op == 0x76 || op == 0xd9 || op == 0xe9 || op == 0xeb || op == 0xf3 || op == 0xfb)
+                    table[op] = Following::Complete;
+                else if (op == 0xcb || op == 0xed || op == 0xdd || op == 0xfd)
+                    table[op] = Following::Prefix;
+                else if ((op & 0xcf) == 0x01 || (op & 0xe7) == 0x22 || // LD rr,nn e LD com (nn)
+                         (op & 0xc7) == 0xc2 || op == 0xc3 ||          // JP
+                         (op & 0xc7) == 0xc4 || op == 0xcd)            // CALL
+                    table[op] = Following::Immediate16;
+                else if ((op & 0xe7) == 0x20 || op == 0x18)
+                    table[op] = Following::Relative;
+                else if (op == 0xd3 || op == 0xdb)
+                    table[op] = Following::Port;
+                else if ((op & 0xc7) == 0x06 || (op & 0xc7) == 0xc6) // LD r,n e ALU n
+                    table[op] = Following::Immediate;
+            }
+            return table;
+        }();
+    }
+
+    Z80::CycleKind Z80::firstCycle() const
+    {
+        if (!s_.prefix && s_.nmiPending)
+            return CycleKind::NMI;
+        if (!s_.prefix && s_.irq && s_.iff1 && !s_.eiDelay)
+            return CycleKind::Interrupt;
+        return CycleKind::Fetch;
     }
 
     unsigned Z80::instruction()
     {
         unsigned duration;
         flagsChanged_ = false;
-        if (!s_.prefix && s_.nmiPending)
+        const auto first = firstCycle();
+        if (first == CycleKind::NMI)
         {
             s_.nmiPending = false;
             s_.halted = false;
@@ -29,7 +80,7 @@ namespace R2MEGA::Core
             s_.p = false;
             duration = 11;
         }
-        else if (!s_.prefix && s_.irq && s_.iff1 && !s_.eiDelay)
+        else if (first == CycleKind::Interrupt)
         {
             s_.halted = false;
             s_.iff1 = s_.iff2 = false;
@@ -52,32 +103,29 @@ namespace R2MEGA::Core
             }
             s_.q = flagsChanged_ ? s_.f : 0;
         }
-        else if (s_.halted)
-        {
-            access(CycleKind::Fetch, s_.pc, 4);
-            refresh();
-            s_.q = 0;
-            s_.p = false;
-            duration = 4;
-        }
         else
         {
             s_.p = false;
             duration = execute(fetch());
             if (!s_.prefix)
-            {
-                s_.q = flagsChanged_ ? s_.f : 0;
-                if (s_.eiDelay)
-                    --s_.eiDelay;
-            }
+                finishInstruction();
         }
         return duration;
+    }
+
+    void Z80::finishInstruction()
+    {
+        s_.q = flagsChanged_ ? s_.f : 0;
+        if (s_.eiDelay)
+            --s_.eiDelay;
     }
 
     Byte Z80::access(CycleKind kind, Word address, unsigned length, Byte value)
     {
         if (!length && kind != CycleKind::Reti)
             return 0;
+        if (!active_)
+            throw std::logic_error("Unexpected Z80 transfer after M1.");
         if (cursor_ < completedCount_)
         {
             const auto &done = completed_[cursor_++];
@@ -146,6 +194,60 @@ namespace R2MEGA::Core
         s_.busRequest = busRequestLine_;
     }
 
+    bool Z80::continueFetch()
+    {
+        if (completedCount_ > 2 || completed_[0].kind != CycleKind::Fetch || initial_.prefix)
+            return false;
+        const Byte opcode = completed_[0].result;
+        const auto next = following[opcode];
+        if (next == Following::Decode)
+            return false;
+        if (completedCount_ == 2 && next != Following::Immediate16)
+        {
+            // O operando já foi lido. O decodificador continua responsável
+            // por validar o histórico e aplicar os efeitos ao fim do ciclo.
+            if (next == Following::Relative && (opcode == 0x18 || condition((opcode >> 3) & 3)))
+                cycle_ = {CycleKind::InternalCycle, cycle_.address, word(s_.i, s_.r), 0, 0, 0, 5};
+            else if (next == Following::Port)
+            {
+                const bool output = opcode == 0xd3;
+                cycle_ = {output ? CycleKind::Output : CycleKind::Input, word(s_.a, cycle_.result),
+                          word(s_.i, s_.r), output ? s_.a : Byte{0}, 0, 0, 4};
+            }
+            else
+                return false;
+            ++s_.pc;
+            return true;
+        }
+
+        if (next == Following::Complete && (cycle_.length != 4 || cycle_.address != initial_.pc || cycle_.data))
+            throw std::logic_error("Invalid Z80 M1 cycle.");
+
+        // Avança como fetch()/immediate(), sem repetir a leitura do barramento.
+        ++s_.pc;
+        if (completedCount_ == 1)
+            refresh();
+        if (next == Following::Complete)
+        {
+            // O ciclo M1 já terminou. Só restam cálculos de registradores.
+            // access() rejeita qualquer nova transferência fora do sequenciador.
+            active_ = false;
+            flagsChanged_ = false;
+            if (base(opcode, 0) != 4)
+                throw std::logic_error("Unexpected Z80 M1 duration.");
+            finishInstruction();
+        }
+        else if (next == Following::Prefix)
+        {
+            if (opcode == 0xdd || opcode == 0xfd)
+                s_.q = 0;
+            cycle_ = {CycleKind::Fetch, s_.pc, word(s_.i, s_.r), 0, 0, 0, 4};
+        }
+        else
+            cycle_ = {CycleKind::Read, s_.pc, word(s_.i, s_.r), 0, 0, 0, 3};
+        return true;
+    }
+
     bool Z80::tick()
     {
         // Durante BUSACK, nenhuma instrução ou interrupção nova pode começar.
@@ -163,9 +265,21 @@ namespace R2MEGA::Core
             initial_ = s_;
             completedCount_ = 0;
             active_ = true;
-            if (!s_.prefix && s_.nmiPending)
-                nmiPending_ = false;
-            resume();
+            // Sem interrupção aceita, o primeiro ciclo é sempre M1, inclusive
+            // em HALT. O barramento só lê o opcode na fase 2, como nos prefixos.
+            const auto first = firstCycle();
+            if (first == CycleKind::Fetch)
+            {
+                if (!s_.halted)
+                    s_.p = false;
+                cycle_ = {CycleKind::Fetch, s_.pc, word(s_.i, s_.r), 0, 0, 0, 4};
+            }
+            else
+            {
+                if (first == CycleKind::NMI)
+                    nmiPending_ = false;
+                resume();
+            }
         }
         pins_ = {};
         pins_.address = cycle_.address;
@@ -278,7 +392,17 @@ namespace R2MEGA::Core
             if (completedCount_ == completed_.size())
                 throw std::logic_error("Z80 micro-operation capacity exceeded.");
             completed_[completedCount_++] = cycle_;
-            resume();
+            // Em HALT, M1 lê a memória e renova R, mas ignora o opcode e
+            // mantém PC. Os sinais recebidos durante a busca ficam em s_.
+            if (s_.halted && kind == CycleKind::Fetch && completedCount_ == 1)
+            {
+                refresh();
+                s_.q = 0;
+                s_.p = false;
+                active_ = false;
+            }
+            else if (!continueFetch())
+                resume();
         }
         return !active_;
     }
