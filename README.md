@@ -189,7 +189,17 @@ on the full matrix and review the candidate before replacing the tracked file.
 
 Build the optional benchmark in Release and run it outside CTest on an idle
 machine. Pass a ROM path to repeat a specific boot sequence. Without arguments
-it runs a synthetic H40 loop with arithmetic, DBF and VRAM writes.
+it runs a synthetic H40 loop with arithmetic, DBF and VRAM writes while
+the Z80 stays in reset. Add `--z80` to run the same loop alongside a Z80
+program that exercises register arithmetic, RAM writes and relative jumps.
+Use `--fm` to run the same Z80 workload with all six YM2612 channels active.
+This mode checks for silence and prints a hash of the stereo PCM, including
+warmup. The timed loop copies the PCM into a preallocated buffer and the
+hash is computed after timing ends.
+
+An optional integer after `--z80` or `--fm` sets the emulated 68000 clock percentage
+from 100 (default) to 200. For example, `core_benchmark --z80 137` runs the
+68000 at 137% while the YM2612 and Z80 retain their original clocks.
 
 ```sh
 cmake -S . -B build-perf -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
@@ -199,7 +209,8 @@ cmake --build build-perf --config Release --target core_benchmark
 
 Each mode starts from reset five times, warms up for 10 frames and times the
 next 60 with audio generation enabled. The benchmark checks repeatability of
-the final save state within each mode. Compare median milliseconds per frame,
+the final save state within each mode and prints its hash for comparison
+across builds of the same state format. Compare median milliseconds per frame,
 the min/max range and instruction counts using the same build flags and machine.
 GUI builds also measure SDL software presentation with the dummy video driver
 and VSync disabled. This excludes real GPU and monitor latency.
