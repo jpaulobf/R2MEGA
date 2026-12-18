@@ -105,12 +105,15 @@ namespace R2MEGA::Core
         void observe(const M68KPins &pins) override;
         bool m68kBusReady();
         void driveCartridgeVres(bool asserted);
+        template <bool overclock>
+        bool advanceToM68KEdgeAtSpeed(unsigned &remaining);
         void clockVDP() override;
         void clockYM2612() override;
         void clockM68K() override;
         void updateM68KInterruptLevel();
         void clockZ80() override;
         void sampleAudio();
+        void emitAudioSample(std::int64_t left, std::int64_t right);
         bool z80BusGranted() const;
         bool z80BusUnavailable(std::uint32_t address) const;
         void setZ80BusRequest(bool requested);

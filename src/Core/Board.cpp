@@ -144,14 +144,21 @@ namespace R2MEGA::Core
 
     bool Board::advanceToM68KEdge(unsigned &remaining)
     {
+        if (scheduler_.m68kClockPercent_ == Scheduler::normalClockPercent)
+            return advanceToM68KEdgeAtSpeed<false>(remaining);
+        return advanceToM68KEdgeAtSpeed<true>(remaining);
+    }
+
+    template <bool overclock>
+    bool Board::advanceToM68KEdgeAtSpeed(unsigned &remaining)
+    {
         static_assert(Scheduler::M68KDivider <= VDP::maxRasterBatch);
         while (remaining != 0)
         {
-            const auto edge = Scheduler::fixedEdges[scheduler_.fixedPhase_];
-            // O slot deve ocorrer no clock exato, antes dos demais chips da mesma borda.
-            if (scheduler_.m68kClockPercent_ != Scheduler::normalClockPercent ||
-                (vdp_.hasPendingTransfer() && vdp_.cyclesUntilAccessSlot() < edge.cycles) ||
-                remaining < edge.cycles)
+            const auto edge = overclock ? scheduler_.overclockedEdge() : Scheduler::fixedEdges[scheduler_.fixedPhase_];
+            // Mantém a transferência no ciclo exato, antes dos demais chips.
+            if (remaining < edge.cycles ||
+                (vdp_.hasPendingTransfer() && vdp_.cyclesUntilAccessSlot() < edge.cycles))
             {
                 --remaining;
                 if (clock())
@@ -162,9 +169,10 @@ namespace R2MEGA::Core
             remaining -= edge.cycles;
             scheduler_.masterCycles_ += edge.cycles;
             scheduler_.fixedPhase_ = edge.tick.nextPhase;
+            const bool m68k = overclock ? scheduler_.advanceM68KPhase(edge.cycles) : edge.tick.ym2612;
             vdp_.advanceRaster(edge.cycles);
-            Scheduler::clockChips(*this, edge.tick, edge.tick.ym2612);
-            if (edge.tick.ym2612)
+            Scheduler::clockChips(*this, edge.tick, m68k);
+            if (m68k)
                 return true;
         }
         return false;
@@ -227,12 +235,18 @@ namespace R2MEGA::Core
         // Centraliza o PSG e dá ao FM margem de amplitude antes da soma.
         const auto psg = sn76489_.sample();
         const auto &fm = ym2612_.sample();
-        const std::array<std::int64_t, AudioChannels> level{psg + fm[0] * 3 / 4, psg + fm[1] * 3 / 4};
-        for (unsigned channel = 0; channel < AudioChannels; ++channel)
-            audioArea_[channel] += level[channel] * audioPhaseStep;
+        const std::int64_t left = psg + fm[0] * 3 / 4;
+        const std::int64_t right = psg + fm[1] * 3 / 4;
+        audioArea_[0] += left * audioPhaseStep;
+        audioArea_[1] += right * audioPhaseStep;
         audioPhase_ += audioPhaseStep;
-        if (audioPhase_ < Scheduler::MasterClock)
-            return;
+        if (audioPhase_ >= Scheduler::MasterClock)
+            emitAudioSample(left, right);
+    }
+
+    void Board::emitAudioSample(std::int64_t left, std::int64_t right)
+    {
+        const std::array<std::int64_t, AudioChannels> level{left, right};
         audioPhase_ -= Scheduler::MasterClock;
         const bool accept = audioSamples_.size() < audioBufferLimit;
         for (unsigned channel = 0; channel < AudioChannels; ++channel)
