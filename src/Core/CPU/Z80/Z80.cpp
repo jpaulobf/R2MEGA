@@ -55,10 +55,6 @@ namespace R2MEGA::Core
         flagsChanged_ = false;
     }
 
-    void Z80::setIRQ(bool asserted) { s_.irq = irqLine_ = asserted; }
-
-    void Z80::setWAIT(bool asserted) { s_.wait = waitLine_ = asserted; }
-
     void Z80::setBusRequest(bool asserted) { s_.busRequest = busRequestLine_ = asserted; }
 
     void Z80::setNMI(bool asserted)

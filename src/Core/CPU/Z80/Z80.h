@@ -52,13 +52,13 @@ namespace R2MEGA::Core
         void setState(const State &state);
 
         // Define o nível da interrupção mascarável, amostrada entre instruções.
-        void setIRQ(bool asserted);
+        void setIRQ(bool asserted) { s_.irq = irqLine_ = asserted; }
 
         // Define NMI e retém sua borda de ativação até o reconhecimento.
         void setNMI(bool asserted);
 
         // Mantém a transferência atual em espera enquanto WAIT estiver ativo.
-        void setWAIT(bool asserted);
+        void setWAIT(bool asserted) { s_.wait = waitLine_ = asserted; }
 
         // Solicita cessão do barramento ao final do ciclo de máquina atual.
         void setBusRequest(bool asserted);
@@ -113,6 +113,15 @@ namespace R2MEGA::Core
 
         // Valida e instala registradores e linhas externas; restore também usa este caminho para fases incompletas.
         void installState(const State &state);
+
+        // A decisão é a mesma no início do ciclo e ao retomar a instrução.
+        CycleKind firstCycle() const;
+
+        // Conclui M1 ou agenda o próximo ciclo conhecido sem repetir a decodificação.
+        bool continueFetch();
+
+        // Atualiza Q e o atraso de EI ao completar uma instrução sem interrupção.
+        void finishInstruction();
 
         // Retoma cálculos puros até a próxima micro-operação ou o fim da instrução.
         void resume();
