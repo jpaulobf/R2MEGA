@@ -89,6 +89,28 @@ namespace R2MEGA::Core
             return edges;
         }();
 
+        // Limita o lote à primeira borda fracionária do 68000. Se ela ocorrer
+        // antes da próxima borda fixa, nem o YM2612 nem a Z80 recebem clock.
+        FixedEdge overclockedEdge() const
+        {
+            const auto edge = fixedEdges[fixedPhase_];
+            const unsigned cycles = 1 + (m68kPhasePeriod - 1 - m68kPhase_) / m68kClockPercent_;
+            if (cycles >= edge.cycles)
+                return edge;
+            // A fase só volta a zero numa borda fixa.
+            return {static_cast<std::uint8_t>(cycles), fixedTicks[fixedPhase_ + cycles - 1]};
+        }
+
+        // O intervalo termina no máximo na primeira borda do 68000.
+        bool advanceM68KPhase(unsigned cycles)
+        {
+            m68kPhase_ += cycles * m68kClockPercent_;
+            if (m68kPhase_ < m68kPhasePeriod)
+                return false;
+            m68kPhase_ -= m68kPhasePeriod;
+            return true;
+        }
+
         // A placa usa seu tipo concreto para despachar os ciclos sem chamadas virtuais.
         template <typename Target>
         bool clockTarget(Target &target)
@@ -100,12 +122,7 @@ namespace R2MEGA::Core
             // No clock padrão, o 68000 e o YM2612 usam a mesma borda.
             bool m68k = tick.ym2612;
             if (m68kClockPercent_ != normalClockPercent)
-            {
-                m68kPhase_ += m68kClockPercent_;
-                m68k = m68kPhase_ >= m68kPhasePeriod;
-                if (m68k)
-                    m68kPhase_ -= m68kPhasePeriod;
-            }
+                m68k = advanceM68KPhase(1);
 
             target.clockVDP();
             clockChips(target, tick, m68k);
