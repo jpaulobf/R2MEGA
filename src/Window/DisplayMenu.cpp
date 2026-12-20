@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <utility>
 
 namespace R2MEGA::Window
 {
@@ -114,6 +115,21 @@ namespace R2MEGA::Window
         ImGui::SetItemTooltip("Window Plane");
         if (layersChanged)
             setRenderLayers(layers);
+#ifdef _WIN32
+        ImGui::Separator();
+        if (ImGui::BeginMenu("Shaders"))
+        {
+            for (const auto &option : {std::pair<DisplayShader, const char *>{DisplayShader::None, "None"},
+                                       {DisplayShader::Gauss, "Gauss Scanlines"},
+                                       {DisplayShader::HQ2, "HQ2"},
+                                       {DisplayShader::CRT, "CRT"},
+                                       {DisplayShader::CRT3D, "CRT 3D"},
+                                       {DisplayShader::ScaleFX, "ScaleFX"}})
+                if (ImGui::MenuItem(option.second, nullptr, settings.shader == option.first))
+                    settings.shader = option.first;
+            ImGui::EndMenu();
+        }
+#endif
         ImGui::EndMenu();
         return selection;
     }

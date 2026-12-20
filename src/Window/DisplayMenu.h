@@ -26,8 +26,19 @@ namespace R2MEGA::Window
         softwareRenderer, RenderBackend{"DirectX", "direct3d11"},
         RenderBackend{"OpenGL", "opengl"}, RenderBackend{"Vulkan", "vulkan"}};
 
+    enum class DisplayShader
+    {
+        None,
+        Gauss,
+        HQ2,
+        CRT,
+        CRT3D,
+        ScaleFX
+    };
+
     struct DisplaySettings
     {
+        DisplayShader shader = DisplayShader::None;
         bool vsyncEnabled = true;
         bool integerScaling = true;
         bool ditheringFilter = false;
