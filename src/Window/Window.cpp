@@ -1,6 +1,8 @@
 #include "Window/Window.h"
 #include "Systems/Input.h"
 #include "Window/DisplayMenu.h"
+#include "Window/ProfileMenu.h"
+#include <iostream>
 #ifdef _WIN32
 #include "Window/NtscShaderPipeline.h"
 #endif
@@ -65,7 +67,12 @@ namespace R2MEGA::Window
         float displayedWindowScale = 3;
         FullscreenController fullscreen;
         DisplaySettings displaySettings;
-        std::optional<std::size_t> pendingRenderer;
+        std::optional<int> pendingRenderer;
+        bool persistRenderer = false;
+        std::optional<FullscreenMode> profileFullscreen;
+        std::optional<ProfileStore> profiles;
+        std::filesystem::path gameProfile;
+        bool gameAutoLoad = false;
         std::vector<std::uint32_t> scanlinePixels;
         bool sdlReady = false, contextReady = false, platformReady = false, rendererReady = false;
         bool running = true;
@@ -102,7 +109,154 @@ namespace R2MEGA::Window
               files([this](const std::filesystem::path &path)
                     {
                 if (!openHandler) throw std::runtime_error("ROM loading is unavailable.");
-                romName = openHandler(path); }) {}
+                romName = openHandler(path);
+                onGameOpened(); }) {}
+
+        void onGameOpened()
+        {
+            gameProfile.clear();
+            gameAutoLoad = false;
+            if (!profiles || !emulationCallbacks.romHash || !hasRom())
+                return;
+            gameProfile = profiles->gamePath(emulationCallbacks.romHash());
+            if (profiles->preferences().game)
+                if (const auto profile = profiles->restore(gameProfile))
+                    applyProfile(*profile);
+            gameAutoLoad = profiles->gameAutoLoad(gameProfile);
+            if ((profiles->preferences().autoLoad || gameAutoLoad) && emulationCallbacks.autoLoadLastState)
+                if (const auto slot = emulationCallbacks.autoLoadLastState())
+                    stateSlot = slot;
+        }
+
+        Profile captureProfile() const
+        {
+            Profile p;
+            p.display = displaySettings;
+            p.renderer = displaySettings.activeRenderer ? static_cast<int>(*displaySettings.activeRenderer) : -1;
+            p.scale = pendingWindowScale ? pendingWindowScale : std::clamp(std::lround(displayedWindowScale), 1L, 5L);
+            p.fullscreen = fullscreen.mode();
+            p.resolution = fullscreen.resolution();
+            p.fastForward = fastForwardEnabled;
+            p.rewind = rewindSettings;
+            p.unlimitedSprites = unlimitedSpritesEnabled;
+            p.overclock = cpuOverclockEnabled;
+            p.clockPercent = cpuClockPercent;
+            p.keys = keyboardDialog.mapping();
+            const auto &mode = inputCallbacks.configuredMode ? inputCallbacks.configuredMode : inputCallbacks.controllerMode;
+            if (mode)
+                for (unsigned i = 0; i < p.controllers.size(); ++i)
+                    p.controllers[i] = mode(i);
+            if (emulationCallbacks.audioSettings)
+                p.audio = emulationCallbacks.audioSettings();
+            if (emulationCallbacks.consoleRegion)
+                p.region = emulationCallbacks.consoleRegion();
+            return p;
+        }
+
+        void applyProfile(const Profile &p)
+        {
+            static_cast<DisplayPreferences &>(displaySettings) = p.display;
+            persistRenderer = false;
+            pendingRenderer = p.renderer >= 0 ? std::optional<int>(p.renderer) : std::nullopt;
+            fullscreen.selectResolution(p.resolution);
+            profileFullscreen = p.fullscreen;
+            requestWindowScale(p.scale);
+            fastForwardEnabled = p.fastForward;
+            rewindSettings = p.rewind;
+            unlimitedSpritesEnabled = p.unlimitedSprites;
+            cpuOverclockEnabled = p.overclock;
+            cpuClockPercent = p.clockPercent;
+            keyboardDialog.setMapping(p.keys);
+            if (inputCallbacks.setKeyboardMapping)
+                inputCallbacks.setKeyboardMapping(p.keys);
+            if (inputCallbacks.setControllerMode)
+                for (unsigned i = 0; i < p.controllers.size(); ++i)
+                    inputCallbacks.setControllerMode(i, p.controllers[i]);
+            const auto &cb = emulationCallbacks;
+            if (cb.setConsoleRegion)
+                cb.setConsoleRegion(p.region);
+            if (cb.setAudioSettings)
+                cb.setAudioSettings(p.audio);
+            if (cb.setDitheringFilter)
+                cb.setDitheringFilter(p.display.ditheringFilter);
+            if (cb.setTransparencyFilter)
+                cb.setTransparencyFilter(p.display.transparencyFilter);
+            if (cb.setRenderLayers)
+                cb.setRenderLayers(p.display.renderLayers);
+            if (cb.setSpriteUnlimited)
+                cb.setSpriteUnlimited(p.unlimitedSprites);
+            if (cb.setM68KClockPercent)
+                cb.setM68KClockPercent(p.overclock ? p.clockPercent : 100);
+            std::cout << "Profile applied\n";
+        }
+
+        bool confirmRestart(const Profile &profile) const
+        {
+            if (!hasRom() || !emulationCallbacks.consoleRegion || emulationCallbacks.consoleRegion() == profile.region)
+                return true;
+            const SDL_MessageBoxButtonData buttons[] = {
+                {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"}, {0, 1, "Restart"}};
+            const SDL_MessageBoxData dialog{SDL_MESSAGEBOX_WARNING, window, "Console Region",
+                                            "Changing the region restarts the game. Unsaved progress will be lost.", 2, buttons, nullptr};
+            int choice = -1;
+            return SDL_ShowMessageBox(&dialog, &choice) && choice == 1;
+        }
+
+        void perform(ProfileCommand command)
+        {
+            if (!profiles || command.action == ProfileAction::None)
+                return;
+            try
+            {
+                const auto path = command.game ? gameProfile : profiles->emulatorPath();
+                if (command.action == ProfileAction::ToggleAuto)
+                {
+                    auto prefs = profiles->preferences();
+                    auto &flag = command.game ? prefs.game : prefs.emulator;
+                    flag = !flag;
+                    profiles->setPreferences(prefs);
+                    return;
+                }
+                if (path.empty())
+                    return;
+                if (command.action == ProfileAction::ToggleState)
+                {
+                    if (command.game)
+                    {
+                        profiles->setGameAutoLoad(path, !gameAutoLoad);
+                        gameAutoLoad = !gameAutoLoad;
+                    }
+                    else
+                    {
+                        auto prefs = profiles->preferences();
+                        prefs.autoLoad = !prefs.autoLoad;
+                        profiles->setPreferences(prefs);
+                    }
+                }
+                else if (command.action == ProfileAction::Save)
+                    profiles->save(path, captureProfile());
+                else if (command.action == ProfileAction::Restore)
+                {
+                    if (const auto profile = profiles->restore(path); profile && confirmRestart(*profile))
+                        applyProfile(*profile);
+                }
+                else if (command.action == ProfileAction::Delete)
+                    profiles->erase(path);
+                else if (command.action == ProfileAction::Defaults)
+                {
+                    const Profile defaults;
+                    if (confirmRestart(defaults))
+                    {
+                        applyProfile(defaults);
+                        pendingRenderer = -1;
+                    }
+                }
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "Profiles: " << error.what() << '\n';
+            }
+        }
 
         bool hasRom() const
         {
@@ -454,8 +608,21 @@ namespace R2MEGA::Window
             if (preferred)
                 saveRenderer(softwareRenderer.driver);
         }
+        if (!s.emulationCallbacks.profileDirectory.empty())
+        {
+            s.profiles.emplace(s.emulationCallbacks.profileDirectory);
+            if (s.profiles->preferences().emulator)
+                s.perform({ProfileAction::Restore, false});
+            if (!overrideRenderer.empty())
+                s.pendingRenderer.reset();
+        }
         synchronizeVSync(false);
         s.debugger = std::make_unique<DebugWindow>(s.window, s.debugCallbacks);
+    }
+
+    void Window::requestOpen(const std::filesystem::path &path)
+    {
+        impl_->files.requestOpen(path);
     }
 
     bool Window::processEvents()
@@ -478,6 +645,12 @@ namespace R2MEGA::Window
                 !isMenuOpen())
             {
                 const auto mod = event.key.mod;
+                if ((mod & SDL_KMOD_CTRL) && (mod & SDL_KMOD_SHIFT) && !(mod & (SDL_KMOD_ALT | SDL_KMOD_GUI)) &&
+                    (event.key.key == SDLK_E || event.key.key == SDLK_G))
+                {
+                    s.perform({ProfileAction::Save, event.key.key == SDLK_G});
+                    continue;
+                }
                 const bool toggle =
                     (event.key.key == SDLK_F && (mod & SDL_KMOD_CTRL) && !(mod & (SDL_KMOD_ALT | SDL_KMOD_SHIFT | SDL_KMOD_GUI))) ||
                     (event.key.key == SDLK_RETURN && (mod & SDL_KMOD_ALT) && !(mod & (SDL_KMOD_CTRL | SDL_KMOD_SHIFT | SDL_KMOD_GUI)));
@@ -550,18 +723,18 @@ namespace R2MEGA::Window
             s.centerWindow();
         if (const auto requested = std::exchange(s.pendingRenderer, std::nullopt); s.running && requested)
         {
-            const auto *driver = renderBackends[*requested].driver;
+            const auto *driver = *requested < 0 ? nullptr : renderBackends[*requested].driver;
             s.displaySettings.rendererNotice.clear();
-            if (s.displaySettings.activeRenderer != requested)
+            if (!driver || s.displaySettings.activeRenderer != static_cast<std::size_t>(*requested))
             {
                 s.destroyRenderer();
                 s.replaceRenderWindow();
                 if (!s.createRenderer(driver))
-                    s.fallbackToSoftware(driver);
+                    s.fallbackToSoftware(driver ? driver : "");
                 synchronizeVSync(false);
                 snapDebugger = true;
             }
-            if (s.displaySettings.activeRenderer)
+            if (std::exchange(s.persistRenderer, false) && s.displaySettings.activeRenderer)
                 saveRenderer(renderBackends[*s.displaySettings.activeRenderer].driver);
         }
         if (snapDebugger)
@@ -647,6 +820,8 @@ namespace R2MEGA::Window
                 {
                     s.emulationCallbacks.unload();
                     s.romName.clear();
+                    s.gameProfile.clear();
+                    s.gameAutoLoad = false;
                 }
                 ImGui::Separator();
                 const bool canState = s.hasRom();
@@ -663,6 +838,16 @@ namespace R2MEGA::Window
                     ImGui::EndMenu();
                 }
                 ImGui::Separator();
+                if (s.profiles)
+                {
+                    const bool global = s.profiles->preferences().autoLoad;
+                    if (ImGui::MenuItem("Auto-load Last Save-State (Global)", nullptr, global))
+                        s.perform({ProfileAction::ToggleState, false});
+                    if (ImGui::MenuItem("Auto-load Last Save-State (Current Game)", nullptr, s.gameAutoLoad,
+                                        loaded && !global && !s.gameProfile.empty()))
+                        s.perform({ProfileAction::ToggleState, true});
+                    ImGui::Separator();
+                }
                 const auto &recent = s.files.recentFiles();
                 if (ImGui::BeginMenu("Recent Files", !recent.empty()))
                 {
@@ -691,7 +876,10 @@ namespace R2MEGA::Window
             if (displaySelection.windowScale)
                 s.requestWindowScale(displaySelection.windowScale);
             if (displaySelection.renderer)
-                s.pendingRenderer = displaySelection.renderer;
+            {
+                s.pendingRenderer = static_cast<int>(*displaySelection.renderer);
+                s.persistRenderer = true;
+            }
             requestedFullscreen = displaySelection.fullscreen;
             if (ImGui::BeginMenu("Audio", s.emulationCallbacks.audioSettings && s.emulationCallbacks.setAudioSettings))
             {
@@ -781,6 +969,8 @@ namespace R2MEGA::Window
                     s.emulationCallbacks.setM68KClockPercent(s.cpuOverclockEnabled ? s.cpuClockPercent : 100);
                 ImGui::EndMenu();
             }
+            if (s.profiles)
+                s.perform(drawProfileMenu(*s.profiles, s.gameProfile));
             if (ImGui::BeginMenu("Debug"))
             {
                 if (ImGui::MenuItem("Disassembler", nullptr, s.debugger->isOpen()))
@@ -956,7 +1146,12 @@ namespace R2MEGA::Window
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), s.renderer);
         if (!SDL_RenderPresent(s.renderer))
             throw std::runtime_error(SDL_GetError());
-        if (requestedFullscreen != FullscreenMode::Off)
+        if (const auto mode = std::exchange(s.profileFullscreen, std::nullopt))
+        {
+            if (*mode != FullscreenMode::Off || s.fullscreen.mode() != FullscreenMode::Off)
+                s.setFullscreen(*mode);
+        }
+        else if (requestedFullscreen != FullscreenMode::Off)
             s.setFullscreen(requestedFullscreen);
         if (debuggerOpen)
             s.debugger->render();

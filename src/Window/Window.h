@@ -75,6 +75,7 @@ namespace R2MEGA::Window
             std::function<void(const Systems::KeyboardMapping &)> setKeyboardMapping;
             std::function<Systems::ControllerMode(unsigned)> controllerMode;
             std::function<void(unsigned, Systems::ControllerMode)> setControllerMode;
+            std::function<Systems::ControllerMode(unsigned)> configuredMode;
         };
         struct EmulationCallbacks
         {
@@ -95,6 +96,9 @@ namespace R2MEGA::Window
             std::function<void(unsigned)> loadState;
             std::function<void(bool)> setSpriteUnlimited;
             std::function<void(unsigned)> setM68KClockPercent;
+            std::filesystem::path profileDirectory;
+            std::function<std::uint64_t()> romHash;
+            std::function<unsigned()> autoLoadLastState;
         };
 
         explicit Window(OpenHandler openHandler = {}, VideoProvider videoProvider = {}, RunningProvider runningProvider = {},
@@ -109,6 +113,7 @@ namespace R2MEGA::Window
 
         // Inicializa a janela antes do processamento de eventos e da renderização.
         void open();
+        void requestOpen(const std::filesystem::path &path);
 
         // Retorna falso quando a aplicação deve encerrar.
         bool processEvents();
