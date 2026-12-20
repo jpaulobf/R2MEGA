@@ -53,6 +53,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path release_pkg | Out-Null
           Copy-Item -LiteralPath build/R2MEGA.exe, LICENSE, README.md -Destination release_pkg/
+          Copy-Item -LiteralPath build/shaders -Destination release_pkg/ -Recurse
           Copy-Item -LiteralPath third_party/ymfm/LICENSE -Destination release_pkg/LICENSE-ymfm
           # Uma DLL do MinGW também pode depender de outra, como libwinpthread-1.dll.
           $compilerDir = Split-Path -Parent (Get-Command g++).Source
