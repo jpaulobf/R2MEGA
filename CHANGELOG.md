@@ -4,6 +4,10 @@ Todas as mudanças notáveis do R2MEGA são documentadas aqui.
 
 ## Em desenvolvimento
 
+- Adicionado **Profiles** com perfis globais e por ROM, restauração manual ou automática e restauração dos padrões de fábrica. Os atalhos **Ctrl+Shift+E** e **Ctrl+Shift+G** salvam os perfis.
+- Em **File**, o carregamento automático do último save-state pode ser ativado para todos os jogos ou apenas para a ROM atual. As duas opções começam desligadas.
+- Corrigida a reinicialização da placa ao alterar a região do console com um jogo aberto.
+
 - O menu **Display > Shaders** do Windows oferece None, Gauss Scanlines, HQ2, CRT, CRT 3D e ScaleFX. O Gauss Scanlines se adapta aos modos H32 e H40. A seleção permanece ativa ao trocar de renderizador.
 
 - O R2MEGA recria a janela nativa ao trocar de renderizador para evitar falhas de OpenGL para Vulkan e congelamentos da imagem ao voltar ao Software. Se um driver falhar, o menu permite tentar novamente.
