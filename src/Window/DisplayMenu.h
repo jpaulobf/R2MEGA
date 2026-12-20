@@ -36,7 +36,7 @@ namespace R2MEGA::Window
         ScaleFX
     };
 
-    struct DisplaySettings
+    struct DisplayPreferences
     {
         DisplayShader shader = DisplayShader::None;
         bool vsyncEnabled = true;
@@ -47,6 +47,10 @@ namespace R2MEGA::Window
         bool scanlinesEnabled = false;
         unsigned scanlineLevel = 5;
         Common::RenderLayers renderLayers;
+    };
+
+    struct DisplaySettings : DisplayPreferences
+    {
         std::optional<std::size_t> activeRenderer;
         std::array<bool, renderBackends.size()> availableRenderers{};
         std::string rendererNotice;
