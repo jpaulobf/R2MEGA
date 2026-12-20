@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(R2MEGA VERSION 0.6.0 LANGUAGES C CXX)
+project(R2MEGA VERSION 0.6.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
@@ -74,7 +74,8 @@ if(R2MEGA_BUILD_GUI)
     target_link_libraries(R2MEGA_imgui PUBLIC SDL3::SDL3-static)
     add_library(R2MEGA_application STATIC
         src/Systems/Audio.cpp src/Systems/Engine.cpp src/Systems/Input.cpp
-        src/Systems/RewindBuffer.cpp src/Systems/SaveStateStore.cpp
+        src/Systems/RewindBuffer.cpp src/Systems/SaveStateStore.cpp src/Systems/AtomicFile.cpp
+        src/Window/ProfileStore.cpp src/Window/ProfileMenu.cpp
         src/Window/Window.cpp src/Window/DebugWindow.cpp src/Window/DisplayMenu.cpp src/Window/FullscreenController.cpp
         src/Window/FileManager.cpp
         src/Window/KeyboardConfig.cpp src/Window/KeyboardDialog.cpp)
@@ -298,6 +299,10 @@ if(BUILD_TESTING AND R2MEGA_BUILD_GUI)
     add_executable(rewind_tests tests/RewindTests.cpp)
     target_link_libraries(rewind_tests PRIVATE R2MEGA_application)
     add_test(NAME rewind_tests COMMAND rewind_tests ${CMAKE_CURRENT_BINARY_DIR}/rewind-test-fixtures)
+    add_executable(profile_tests tests/ProfileTests.cpp)
+    target_link_libraries(profile_tests PRIVATE R2MEGA_application)
+    add_test(NAME profile_tests COMMAND profile_tests)
+    set_tests_properties(profile_tests PROPERTIES ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_RENDER_DRIVER=software" TIMEOUT 60)
     add_executable(window_smoke_tests tests/WindowSmokeTests.cpp)
     target_link_libraries(window_smoke_tests PRIVATE R2MEGA_application R2MEGA_imgui)
     add_test(NAME window_smoke_tests COMMAND window_smoke_tests)
