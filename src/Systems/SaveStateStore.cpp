@@ -15,6 +15,14 @@ namespace R2MEGA::Systems
     {
         constexpr std::streamoff maxStateSize = 4 * 1024 * 1024;
 
+        std::uint64_t romHash(const Core::Board &board)
+        {
+            const auto &rom = board.cartridge().rom();
+            if (rom.empty())
+                throw std::runtime_error("Save state unavailable without a ROM.");
+            return Common::fnv1a64(rom);
+        }
+
         // A pasta exclusiva reserva um caminho temporário no mesmo volume do slot.
         struct StagedState
         {
@@ -50,29 +58,53 @@ namespace R2MEGA::Systems
 
     SaveStateStore::SaveStateStore(std::filesystem::path directory) : directory_(std::move(directory)) {}
 
-    SaveStateStore SaveStateStore::forApplication()
+    std::filesystem::path SaveStateStore::applicationDirectory()
     {
         const std::unique_ptr<char, decltype(&SDL_free)> path(SDL_GetPrefPath("R2MEGA", "R2MEGA"), SDL_free);
         if (!path)
             throw std::runtime_error(SDL_GetError());
-        return SaveStateStore(std::filesystem::u8path(path.get()) / "saves");
+        return std::filesystem::u8path(path.get());
     }
 
-    std::filesystem::path SaveStateStore::slotPath(const Core::Board &board, unsigned slot) const
+    SaveStateStore SaveStateStore::forApplication()
     {
-        const auto &rom = board.cartridge().rom();
-        if (rom.empty() || slot < 1 || slot > 3)
+        return SaveStateStore(applicationDirectory() / "saves");
+    }
+
+    unsigned SaveStateStore::latestSlot(const Core::Board &board) const
+    {
+        const auto hash = romHash(board);
+        unsigned latest = 0;
+        std::filesystem::file_time_type newest{};
+        for (unsigned slot = 1; slot <= 3; ++slot)
+        {
+            const auto path = slotPath(hash, slot);
+            if (!std::filesystem::is_regular_file(path))
+                continue;
+            const auto modified = std::filesystem::last_write_time(path);
+            if (!latest || modified > newest)
+            {
+                latest = slot;
+                newest = modified;
+            }
+        }
+        return latest;
+    }
+
+    std::filesystem::path SaveStateStore::slotPath(std::uint64_t hash, unsigned slot) const
+    {
+        if (slot < 1 || slot > 3)
             throw std::runtime_error("Save state unavailable or invalid slot.");
 
         std::ostringstream name;
-        name << std::hex << std::setw(16) << std::setfill('0') << Common::fnv1a64(rom)
+        name << std::hex << std::setw(16) << std::setfill('0') << hash
              << ".slot" << slot << ".state";
         return directory_ / name.str();
     }
 
     void SaveStateStore::save(Core::Board &board, unsigned slot) const
     {
-        const auto destination = slotPath(board, slot);
+        const auto destination = slotPath(romHash(board), slot);
         const auto data = board.saveState();
         std::filesystem::create_directories(directory_);
         const StagedState staged(directory_);
@@ -87,7 +119,7 @@ namespace R2MEGA::Systems
 
     std::unique_ptr<Core::Board> SaveStateStore::load(const Core::Board &board, unsigned slot) const
     {
-        std::ifstream file(slotPath(board, slot), std::ios::binary | std::ios::ate);
+        std::ifstream file(slotPath(romHash(board), slot), std::ios::binary | std::ios::ate);
         if (!file)
             throw std::runtime_error("No readable save state in this slot.");
         const auto length = file.tellg();
