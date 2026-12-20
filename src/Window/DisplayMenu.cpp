@@ -80,16 +80,16 @@ namespace R2MEGA::Window
         if (ImGui::MenuItem("Fullscreen", "Ctrl+F ou Alt+Enter"))
             selection.fullscreen = FullscreenMode::Proportional;
         ImGui::Separator();
-        if (ImGui::MenuItem("Smooth Dithering", nullptr, &settings.ditheringFilter, static_cast<bool>(setDitheringFilter)))
-            setDitheringFilter(settings.ditheringFilter);
-        if (ImGui::MenuItem("Enable Transparency", nullptr, &settings.transparencyFilter, static_cast<bool>(setTransparencyFilter)))
-            setTransparencyFilter(settings.transparencyFilter);
         const bool bilinear = settings.scaleMode == SDL_SCALEMODE_LINEAR;
         if (ImGui::MenuItem("Bilinear Filter", nullptr, bilinear))
             settings.scaleMode = bilinear ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR;
         const bool pixelArt = settings.scaleMode == SDL_SCALEMODE_PIXELART;
         if (ImGui::MenuItem("PixelArt", nullptr, pixelArt))
             settings.scaleMode = pixelArt ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_PIXELART;
+        if (ImGui::MenuItem("Smooth Dithering", nullptr, &settings.ditheringFilter, static_cast<bool>(setDitheringFilter)))
+            setDitheringFilter(settings.ditheringFilter);
+        if (ImGui::MenuItem("Enable Transparency", nullptr, &settings.transparencyFilter, static_cast<bool>(setTransparencyFilter)))
+            setTransparencyFilter(settings.transparencyFilter);
         ImGui::Separator();
         ImGui::MenuItem("Scanlines", nullptr, &settings.scanlinesEnabled);
         if (ImGui::BeginMenu("Scanline Levels", settings.scanlinesEnabled))
