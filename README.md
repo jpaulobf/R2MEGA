@@ -100,8 +100,17 @@ original keys in the dialog.
   blends patterns of opaque and transparent pixels, including horizontal pairs.
 - **CRT look.** Turn on **Display > Scanlines** and adjust their strength
   under **Scanline Levels**.
+- **Shaders (Windows).** In **Display > Shaders**, choose **Gauss Scanlines**,
+  **HQ2**, **CRT**, **CRT 3D** or **ScaleFX**. Choose **None** (the default)
+  to turn the shader off. Gauss Scanlines adapts to 256- and 320-pixel games.
+  Shaders use Direct3D 11 independently of the selected SDL renderer. Keep
+  the `shaders` folder next to `R2MEGA.exe`.
 - **VSync.** **Display > VSync** is on by default and helps prevent screen
   tearing during movement.
+- **Renderer.** **Display > Render** switches between Software, DirectX 11,
+  OpenGL and Vulkan while the game runs. The window is recreated on each
+  switch. If a driver fails to start, R2MEGA uses Software and lets you
+  retry the driver from the menu.
 - **Volume.** In the **Audio** menu, adjust the overall volume under
   **Master** or select **Mute**. You can also adjust each channel individually.
 
@@ -120,6 +129,13 @@ ctest --test-dir build -C Debug --output-on-failure
 ```
 
 To build only the emulator core, use `-DR2MEGA_BUILD_GUI=OFF`.
+
+On a Windows desktop with all four renderers available, run
+`window_smoke_tests.exe --render-switches` from the build directory.
+This optional test uses synthetic frames and isolated preferences. It checks
+27 menu selections with VSync on and off and verifies that the Software
+surface updates after each switch back from a GPU renderer. It also switches
+through the four renderers with each of the five shaders enabled.
 
 ### Optional VDP diagnostics
 
