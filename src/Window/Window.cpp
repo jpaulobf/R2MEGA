@@ -1,6 +1,9 @@
 #include "Window/Window.h"
 #include "Systems/Input.h"
 #include "Window/DisplayMenu.h"
+#ifdef _WIN32
+#include "Window/NtscShaderPipeline.h"
+#endif
 #include "Window/FileManager.h"
 #include "Window/KeyboardConfig.h"
 #include "Window/KeyboardDialog.h"
@@ -51,7 +54,12 @@ namespace R2MEGA::Window
         SDL_Window *window = nullptr;
         SDL_Renderer *renderer = nullptr;
         SDL_Texture *videoTexture = nullptr;
-        unsigned textureWidth = 0;
+        unsigned textureWidth = 0, textureHeight = 0;
+#ifdef _WIN32
+        NtscShaderPipeline shaderPipeline;
+        std::string_view loadedPreset;
+        std::vector<std::uint32_t> shaderPixels;
+#endif
         unsigned windowVideoWidth = 0;
         unsigned pendingWindowScale = 0;
         float displayedWindowScale = 3;
@@ -60,7 +68,6 @@ namespace R2MEGA::Window
         std::optional<std::size_t> pendingRenderer;
         std::vector<std::uint32_t> scanlinePixels;
         bool sdlReady = false, contextReady = false, platformReady = false, rendererReady = false;
-        bool windowUsedDxgiFlip = false;
         bool running = true;
         bool aboutOpen = false;
         bool debugVisible = false;
@@ -160,21 +167,76 @@ namespace R2MEGA::Window
                 std::fprintf(stderr, "R2MEGA: Não foi possível ajustar o tamanho da janela: %s\n", SDL_GetError());
         }
 
-        void uploadVideo(const std::uint32_t *pixels, unsigned width)
+#ifdef _WIN32
+        const char *shaderPreset(unsigned width) const
         {
-            // Limita a amostragem bilinear à área visível também no modo H32.
-            if (textureWidth != width)
+            switch (displaySettings.shader)
+            {
+            case DisplayShader::Gauss:
+                return width == 256 ? "ntsc/ntsc-256px-gauss-scanline.cgp" : "ntsc/ntsc-320px-gauss-scanline.cgp";
+            case DisplayShader::HQ2:
+                return "hqx/hq2x-visual.cgp";
+            case DisplayShader::CRT:
+                return "crt/crt-hyllian-3d-nes.cgp";
+            case DisplayShader::CRT3D:
+                return "crt/crt-lottes.cgp";
+            case DisplayShader::ScaleFX:
+                return "scalefx/scalefx-visual.cgp";
+            default:
+                return nullptr;
+            }
+        }
+
+        bool drawShader(const char *preset, const std::uint32_t *pixels, unsigned pitch, unsigned width,
+                        const SDL_FRect &destination, std::string &error)
+        {
+            if (loadedPreset != preset)
+            {
+                const auto *base = SDL_GetBasePath();
+                auto path = std::filesystem::u8path(base ? base : ".") / "shaders" / preset;
+                std::error_code ec;
+                if (!std::filesystem::exists(path, ec))
+                    path = std::filesystem::path("shaders") / preset;
+                if (!shaderPipeline.initialize(path, error))
+                    return false;
+                loadedPreset = preset;
+            }
+            const ShaderPassSize output{std::max(1, static_cast<int>(std::lround(destination.w))),
+                                        std::max(1, static_cast<int>(std::lround(destination.h)))};
+            // H32 usa 256 pixels visíveis, mas a VDP mantém 320 pixels por linha.
+            if (!shaderPipeline.render(pixels, pitch / sizeof(*pixels), {static_cast<int>(width), frameHeight},
+                                       output, shaderPixels, error))
+                return false;
+            for (auto &pixel : shaderPixels)
+                pixel |= 0xff000000u;
+            if (!uploadTexture(shaderPixels.data(), output.width, output.height, output.width * sizeof(*pixels), SDL_SCALEMODE_NEAREST))
+            {
+                error = SDL_GetError();
+                return false;
+            }
+            return true;
+        }
+#endif
+
+        bool uploadTexture(const std::uint32_t *pixels, unsigned width, unsigned height, unsigned pitch, SDL_ScaleMode mode)
+        {
+            if (textureWidth != width || textureHeight != height)
             {
                 auto *texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
-                                                  SDL_TEXTUREACCESS_STREAMING, width, frameHeight);
+                                                  SDL_TEXTUREACCESS_STREAMING, width, height);
                 if (!texture)
-                    throw std::runtime_error(SDL_GetError());
+                    return false;
                 if (videoTexture)
                     SDL_DestroyTexture(videoTexture);
                 videoTexture = texture;
                 textureWidth = width;
+                textureHeight = height;
             }
+            return SDL_SetTextureScaleMode(videoTexture, mode) && SDL_UpdateTexture(videoTexture, nullptr, pixels, pitch);
+        }
 
+        void uploadVideo(const std::uint32_t *pixels, unsigned width, [[maybe_unused]] const SDL_FRect &destination)
+        {
             unsigned pitch = frameStride * sizeof(*pixels);
             if (displaySettings.scanlinesEnabled)
             {
@@ -201,8 +263,17 @@ namespace R2MEGA::Window
                 pixels = scanlinePixels.data();
                 pitch = width * sizeof(*pixels);
             }
-            if (!SDL_SetTextureScaleMode(videoTexture, displaySettings.scaleMode) ||
-                !SDL_UpdateTexture(videoTexture, nullptr, pixels, pitch))
+#ifdef _WIN32
+            if (const auto *preset = shaderPreset(width))
+            {
+                std::string error;
+                if (drawShader(preset, pixels, pitch, width, destination, error))
+                    return;
+                displaySettings.shader = DisplayShader::None;
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Shaders", error.c_str(), window);
+            }
+#endif
+            if (!uploadTexture(pixels, width, frameHeight, pitch, displaySettings.scaleMode))
                 throw std::runtime_error(SDL_GetError());
         }
 
@@ -228,10 +299,10 @@ namespace R2MEGA::Window
                 title = std::move(next);
         }
 
-        bool replaceWindowForSoftware()
+        void replaceRenderWindow()
         {
-            // Uma HWND usada pelo flip model do DXGI pode continuar exibindo o último
-            // quadro acelerado mesmo depois de o Software começar a desenhar via GDI.
+            // O formato de pixel do OpenGL e as superfícies do DXGI podem continuar
+            // associados à janela nativa mesmo após SDL_DestroyRenderer.
             const auto flags = SDL_GetWindowFlags(window);
             const auto mode = fullscreen.mode();
             if (mode != FullscreenMode::Off)
@@ -248,14 +319,13 @@ namespace R2MEGA::Window
             auto *replacement = SDL_CreateWindow(title.c_str(), width, height,
                                                  SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
             if (!replacement)
-                return false;
+                throw std::runtime_error(SDL_GetError());
             if (havePosition)
                 SDL_SetWindowPosition(replacement, x, y);
             if (debugger)
                 debugger->setParent(replacement);
             SDL_DestroyWindow(window);
             window = replacement;
-            windowUsedDxgiFlip = false;
             SDL_ShowWindow(window);
             if (flags & SDL_WINDOW_MAXIMIZED)
                 SDL_MaximizeWindow(window);
@@ -265,20 +335,16 @@ namespace R2MEGA::Window
                 SDL_MinimizeWindow(window);
             focused = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
             minimized = (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0;
-            return true;
+            updateRefreshPeriod();
         }
 
         bool createRenderer(const char *driver)
         {
-            if (driver && std::string_view(driver) == softwareRenderer.driver && windowUsedDxgiFlip &&
-                !replaceWindowForSoftware())
-                return false;
             renderer = SDL_CreateRenderer(window, driver);
             if (!renderer)
                 return false;
             const auto *selected = SDL_GetRendererName(renderer);
             const std::string_view name = selected ? selected : "";
-            windowUsedDxgiFlip |= name == "direct3d11" || name == "direct3d12";
             platformReady = ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
             if (!platformReady)
                 return SDL_SetError("Unable to initialize the ImGui SDL3 backend.");
@@ -299,7 +365,7 @@ namespace R2MEGA::Window
             if (videoTexture)
                 SDL_DestroyTexture(videoTexture);
             videoTexture = nullptr;
-            textureWidth = 0;
+            textureWidth = textureHeight = 0;
             if (renderer)
                 SDL_DestroyRenderer(renderer);
             renderer = nullptr;
@@ -312,8 +378,8 @@ namespace R2MEGA::Window
             destroyRenderer();
             if (requested == softwareRenderer.driver)
                 throw std::runtime_error(error);
-            if (const auto failed = rendererIndex(requested))
-                displaySettings.availableRenderers[*failed] = false;
+            // Mesmo uma inicialização parcial pode alterar a janela.
+            replaceRenderWindow();
             if (!createRenderer(softwareRenderer.driver))
                 throw std::runtime_error(SDL_GetError());
             displaySettings.rendererNotice = "Renderer unavailable. Using Software.";
@@ -376,6 +442,7 @@ namespace R2MEGA::Window
         std::ifstream config(rendererConfigPath);
         std::string savedRenderer;
         std::getline(config, savedRenderer);
+        config.close();
         if (!savedRenderer.empty() && savedRenderer.back() == '\r')
             savedRenderer.pop_back();
         const auto *hint = SDL_GetHint(SDL_HINT_RENDER_DRIVER);
@@ -488,9 +555,9 @@ namespace R2MEGA::Window
             if (s.displaySettings.activeRenderer != requested)
             {
                 s.destroyRenderer();
+                s.replaceRenderWindow();
                 if (!s.createRenderer(driver))
                     s.fallbackToSoftware(driver);
-                s.updateRefreshPeriod();
                 synchronizeVSync(false);
                 snapDebugger = true;
             }
@@ -684,26 +751,6 @@ namespace R2MEGA::Window
                     s.keyboardDialog.open();
                 ImGui::EndMenu();
             }
-            if (ImGui::BeginMenu("Debug"))
-            {
-                if (ImGui::MenuItem("Disassembler", nullptr, s.debugger->isOpen()))
-                {
-                    if (s.debugger->isOpen())
-                        s.debugger->close();
-                    else
-                    {
-                        try
-                        {
-                            s.debugger->open();
-                        }
-                        catch (const std::exception &error)
-                        {
-                            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Disassembler", error.what(), s.window);
-                        }
-                    }
-                }
-                ImGui::EndMenu();
-            }
             if (ImGui::BeginMenu("Hacks"))
             {
                 auto &rewind = s.rewindSettings;
@@ -732,6 +779,26 @@ namespace R2MEGA::Window
                 ImGui::EndDisabled();
                 if (clockChanged && s.emulationCallbacks.setM68KClockPercent)
                     s.emulationCallbacks.setM68KClockPercent(s.cpuOverclockEnabled ? s.cpuClockPercent : 100);
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu("Debug"))
+            {
+                if (ImGui::MenuItem("Disassembler", nullptr, s.debugger->isOpen()))
+                {
+                    if (s.debugger->isOpen())
+                        s.debugger->close();
+                    else
+                    {
+                        try
+                        {
+                            s.debugger->open();
+                        }
+                        catch (const std::exception &error)
+                        {
+                            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Disassembler", error.what(), s.window);
+                        }
+                    }
+                }
                 ImGui::EndMenu();
             }
             if (ImGui::BeginMenu("About"))
@@ -872,21 +939,20 @@ namespace R2MEGA::Window
         const float scale = s.videoScale(std::min(outputWidth / float(videoWidth), availableHeight / videoHeight));
         if (!fullscreen)
             s.displayedWindowScale = scale;
-        if (pixels)
-            s.uploadVideo(pixels, videoWidth);
         const bool debuggerOpen = s.debugger->isOpen();
+        const bool drawVideo = pixels && outputWidth > 0 && availableHeight > 0;
+        const SDL_FRect destination = fullscreenMode == FullscreenMode::Stretched
+                                          ? SDL_FRect{0, 0, static_cast<float>(outputWidth), availableHeight}
+                                          : SDL_FRect{std::floor((outputWidth - videoWidth * scale) * 0.5f),
+                                                      menuHeight + std::floor((availableHeight - videoHeight * scale) * 0.5f),
+                                                      videoWidth * scale, videoHeight * scale};
+        if (drawVideo)
+            s.uploadVideo(pixels, videoWidth, destination);
+        // A partir daqui a thread de emulação pode reutilizar o framebuffer da VDP.
         if (pixels && afterVideoUpload && !debuggerOpen)
             afterVideoUpload();
-        if (pixels && outputWidth > 0 && availableHeight > 0)
-        {
-            const SDL_FRect destination = fullscreenMode == FullscreenMode::Stretched
-                                              ? SDL_FRect{0, 0, static_cast<float>(outputWidth), availableHeight}
-                                              : SDL_FRect{std::floor((outputWidth - videoWidth * scale) * 0.5f),
-                                                          menuHeight + std::floor((availableHeight - videoHeight * scale) * 0.5f),
-                                                          videoWidth * scale, videoHeight * scale};
-            if (!SDL_RenderTexture(s.renderer, s.videoTexture, nullptr, &destination))
-                throw std::runtime_error(SDL_GetError());
-        }
+        if (drawVideo && !SDL_RenderTexture(s.renderer, s.videoTexture, nullptr, &destination))
+            throw std::runtime_error(SDL_GetError());
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), s.renderer);
         if (!SDL_RenderPresent(s.renderer))
             throw std::runtime_error(SDL_GetError());
