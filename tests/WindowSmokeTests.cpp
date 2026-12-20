@@ -223,16 +223,92 @@ namespace
         require(region == ConsoleRegion::Japan, "Console Region menu did not select Japan");
     }
 
-    void testRendererMenu()
+#ifdef _WIN32
+    void testShaderMenu(R2MEGA::Window::Window &window, R2MEGA::Window::Window::VideoStatus &status,
+                        std::array<std::uint32_t, 320 * 224> &pixels, bool hardware)
+    {
+        const auto select = [&](const char *menu, const char *label)
+        {
+            activateMenu(window, menu, "Display");
+            auto *sub = ImGui::FindWindowByName("###Menu_01");
+            require(sub && sub->Active, "Display submenu missing");
+            ImGui::ActivateItemByID(sub->GetID(label));
+            window.render();
+            require(window.processEvents() && !window.isMenuOpen(), "Display selection failed");
+            window.render();
+        };
+        const auto snapshot = [&]
+        {
+            int count = 0;
+            const std::unique_ptr<SDL_Window *, decltype(&SDL_free)> windows(SDL_GetWindows(&count), SDL_free);
+            require(windows && count == 1, "Missing shader test window");
+            auto *surface = SDL_GetWindowSurface(windows.get()[0]);
+            require(surface && surface->w >= 128 && surface->h >= 128, "Missing software surface");
+            std::vector<Uint8> result;
+            for (int y = -64; y < 64; ++y)
+                for (int x = -64; x < 64; ++x)
+                {
+                    Uint8 red = 0;
+                    require(SDL_ReadSurfacePixel(surface, surface->w / 2 + x, surface->h / 2 + y,
+                                                 &red, nullptr, nullptr, nullptr),
+                            "Cannot read shader output");
+                    result.push_back(red);
+                }
+            return result;
+        };
+        for (unsigned y = 0; y < 224; ++y)
+            for (unsigned x = 0; x < 320; ++x)
+                pixels[y * 320 + x] = ((x + y) / 8) % 2 ? 0xffff2000 : 0xff1020e0;
+        const auto original = pixels;
+        window.render();
+        for (unsigned width : {256u, 320u})
+        {
+            status.width = width;
+            window.render();
+            window.processEvents();
+            window.render();
+            const auto plain = snapshot();
+            for (const char *label : {"Gauss Scanlines", "HQ2", "CRT", "CRT 3D", "ScaleFX"})
+            {
+                std::cout << "Shader " << label << " at " << width << std::endl;
+                select("Shaders", label);
+                const auto filtered = snapshot();
+                require(filtered != plain && pixels == original, "Shader missing or source frame changed");
+                if (hardware && width == 320)
+                {
+                    for (int i : {2, 3, 1, 0})
+                    {
+                        const auto &target = R2MEGA::Window::renderBackends[i];
+                        select("Render", target.label);
+                        int count = 0;
+                        const std::unique_ptr<SDL_Window *, decltype(&SDL_free)> windows(SDL_GetWindows(&count), SDL_free);
+                        require(windows && count == 1 && std::string_view(SDL_GetRendererName(SDL_GetRenderer(windows.get()[0]))) == target.driver,
+                                "Renderer switch failed with shader enabled");
+                    }
+                    require(snapshot() != plain, "Renderer switch dropped shader");
+                }
+            }
+            select("Shaders", "None");
+            require(snapshot() == plain && pixels == original, "None did not restore original video");
+        }
+    }
+#endif
+
+    void testRendererMenu(bool hardware = false)
     {
         using namespace R2MEGA::Window;
         const auto previous = std::filesystem::current_path();
-        const auto fixtures = previous / "window-test-fixtures" / "renderer";
-        std::filesystem::create_directories(fixtures);
+        const auto fixtures = previous / "window-test-fixtures" / (hardware ? "renderer-hardware" : "renderer");
+        std::filesystem::create_directories(fixtures / "resources");
         std::filesystem::current_path(fixtures);
         try
         {
-            Window window;
+            std::ofstream("resources/renderer.ini") << "software\n";
+            std::array<std::uint32_t, 320 * 224> pixels{};
+            Window::VideoStatus status;
+            Window window({}, [&]
+                          { return pixels.data(); }, {}, [&]
+                          { return status; });
             window.open();
             const auto openRenderMenu = [&]
             {
@@ -254,23 +330,68 @@ namespace
             require(renderer == "software", "The chosen renderer must be saved");
             config.close();
 
+            const auto mainWindow = []
+            {
+                int count = 0;
+                const std::unique_ptr<SDL_Window *, decltype(&SDL_free)> windows(SDL_GetWindows(&count), SDL_free);
+                require(windows && count == 1, "Expected exactly one renderer window");
+                return windows.get()[0];
+            };
+#ifdef _WIN32
+            testShaderMenu(window, status, pixels, hardware);
+#endif
+            // Optional desktop test. The default CTest run uses the dummy video driver.
+            if (hardware)
+            {
+                unsigned failures = 0;
+                Uint8 color = 0;
+                for (int pass = 0; pass < 3; ++pass)
+                    for (int index : {2, 3, 0, 1, 0, 2, 0, 3, 0})
+                    {
+                        const auto &target = renderBackends[index];
+                        std::cout << "Selecting " << target.label << std::endl;
+                        activateRenderer(openRenderMenu(), target.label);
+                        auto *native = mainWindow();
+                        const std::string actual = SDL_GetRendererName(SDL_GetRenderer(native));
+                        std::cout << "Active " << actual << std::endl;
+                        failures += actual != target.driver;
+                        require(window.synchronizeVSync(pass == 0) == (pass != 0), "VSync transition failed");
+                        for (int i = 0; i < 5; ++i)
+                        {
+                            require(window.processEvents() && !window.isMenuOpen(), "Frame stalled");
+                            pixels.fill(0xff000000u | (++color * 0x010101u));
+                            window.render();
+                            if (actual == "software")
+                            {
+                                auto *surface = SDL_GetWindowSurface(native);
+                                Uint8 red = 0;
+                                require(surface && SDL_ReadSurfacePixel(surface, surface->w / 2, surface->h / 2, &red, nullptr, nullptr, nullptr) && red == color,
+                                        "Software frame did not update");
+                            }
+                        }
+                    }
+                require(!failures, "Not all requested drivers were active");
+            }
+
             const RenderBackend *unavailable = nullptr;
             for (int i = 0; i < SDL_GetNumRenderDrivers() && !unavailable; ++i)
                 for (std::size_t j = 1; j < renderBackends.size(); ++j)
                     if (std::string_view(SDL_GetRenderDriver(i)) == renderBackends[j].driver)
                         unavailable = &renderBackends[j];
             // O driver de vídeo dummy não consegue abrir um renderizador acelerado.
-            if (unavailable)
+            if (!hardware && unavailable)
             {
-                activateRenderer(openRenderMenu(), unavailable->label);
-                int count = 0;
-                const std::unique_ptr<SDL_Window *, decltype(&SDL_free)> windows(SDL_GetWindows(&count), SDL_free);
-                require(windows && count == 1, "The renderer fallback must keep the original window");
-                const auto *selected = SDL_GetRendererName(SDL_GetRenderer(windows.get()[0]));
-                require(selected && std::string_view(selected) == "software", "An unavailable renderer must fall back to Software");
-                auto *menu = openRenderMenu();
-                activateRenderer(menu, unavailable->label);
-                require(menu->Active && window.isMenuOpen(), "An unavailable renderer must stay disabled this session");
+                for (int attempt = 0; attempt < 2; ++attempt)
+                {
+                    const auto previousID = SDL_GetWindowID(mainWindow());
+                    activateRenderer(openRenderMenu(), unavailable->label);
+                    auto *native = mainWindow();
+                    require(SDL_GetWindowID(native) != previousID && !window.isMenuOpen(),
+                            "Retry must recreate the renderer window");
+                    const auto *selected = SDL_GetRendererName(SDL_GetRenderer(native));
+                    require(selected && std::string_view(selected) == "software", "Expected Software fallback");
+                    window.render();
+                }
             }
         }
         catch (...)
@@ -1299,10 +1420,15 @@ namespace
     }
 }
 
-int main()
+int main(int argc, char **argv)
 {
     try
     {
+        if (argc == 2 && std::string_view(argv[1]) == "--render-switches")
+        {
+            testRendererMenu(true);
+            return 0;
+        }
         testOpenAndExit();
         testShortcutAndClose();
         testPauseShortcut();
