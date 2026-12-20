@@ -32,6 +32,7 @@ namespace R2MEGA::Systems
         void setKeyboardMapping(const KeyboardMapping &mapping);
         void setControllerMode(unsigned player, ControllerMode mode);
         ControllerMode controllerMode(unsigned player) const;
+        ControllerMode configuredMode(unsigned player) const { return modes_.at(player); }
         void setGameSupportsSixButtons(bool supported) { gameSupportsSixButtons_ = supported; }
         bool usesSixButtons(unsigned player) const;
         bool fastForwardPressed() const { return tabHeld_ || gamepadFastForwardPressed_; }

@@ -1,4 +1,5 @@
 #include "Systems/Engine.h"
+#include "Common/Hash.h"
 #include "Systems/Audio.h"
 #include "Systems/FrameCounter.h"
 #include "Systems/FramePacer.h"
@@ -232,11 +233,23 @@ namespace R2MEGA::Systems
             { input.handleEvent(event, enabled); };
             inputCallbacks.setKeyboardMapping = [&input](const KeyboardMapping &mapping)
             { input.setKeyboardMapping(mapping); };
+            inputCallbacks.configuredMode = [&input](unsigned player)
+            { return input.configuredMode(player); };
             inputCallbacks.controllerMode = [&input](unsigned player)
             { return input.controllerMode(player); };
             inputCallbacks.setControllerMode = [&input](unsigned player, ControllerMode mode)
             { input.setControllerMode(player, mode); };
             Window::Window::EmulationCallbacks emulationCallbacks;
+            try
+            {
+                emulationCallbacks.profileDirectory = SaveStateStore::applicationDirectory() / "profiles";
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "Profiles: " << error.what() << '\n';
+            }
+            emulationCallbacks.romHash = [&board]
+            { return Common::fnv1a64(board->cartridge().rom()); };
             emulationCallbacks.togglePause = [&]()
             {
                 if (running && !debugPaused)
@@ -276,7 +289,8 @@ namespace R2MEGA::Systems
                 if (board)
                 {
                     board->setConsoleRegion(region);
-                    emulationCallbacks.reset();
+                    board->reset();
+                    resetSession();
                 }
             };
             const auto reportStateError = [](const char *action, const std::exception &error)
@@ -298,30 +312,52 @@ namespace R2MEGA::Systems
                     reportStateError("Save State", error);
                 }
             };
+            const auto restoreState = [&](const SaveStateStore &store, unsigned slot)
+            {
+                auto next = store.load(*board, slot);
+                next->setAudioSettings(audioSettings);
+                next->setRenderLayers(renderLayers);
+                next->setSpriteUnlimited(unlimitedSpritesEnabled);
+                if (transparencyFilter)
+                    next->beginTransparencyCapture();
+                board = std::move(next);
+                consoleRegion = board->consoleRegion();
+                const bool wasManuallyPaused = manuallyPaused;
+                const bool wasDebugPaused = debugPaused;
+                resetSession();
+                manuallyPaused = wasManuallyPaused;
+                debugPaused = wasDebugPaused;
+                std::cout << "Loaded state from slot " << slot << '\n';
+            };
             emulationCallbacks.loadState = [&](unsigned slot)
             {
                 if (!board)
                     return;
                 try
                 {
-                    auto next = SaveStateStore::forApplication().load(*board, slot);
-                    next->setAudioSettings(audioSettings);
-                    next->setRenderLayers(renderLayers);
-                    next->setSpriteUnlimited(unlimitedSpritesEnabled);
-                    if (transparencyFilter)
-                        next->beginTransparencyCapture();
-                    board = std::move(next);
-                    consoleRegion = board->consoleRegion();
-                    const bool wasManuallyPaused = manuallyPaused;
-                    const bool wasDebugPaused = debugPaused;
-                    resetSession();
-                    manuallyPaused = wasManuallyPaused;
-                    debugPaused = wasDebugPaused;
-                    std::cout << "Loaded state from slot " << slot << '\n';
+                    restoreState(SaveStateStore::forApplication(), slot);
                 }
                 catch (const std::exception &error)
                 {
                     reportStateError("Load State", error);
+                }
+            };
+            emulationCallbacks.autoLoadLastState = [&]() -> unsigned
+            {
+                if (!board)
+                    return 0;
+                try
+                {
+                    const auto store = SaveStateStore::forApplication();
+                    const auto slot = store.latestSlot(*board);
+                    if (slot)
+                        restoreState(store, slot);
+                    return slot;
+                }
+                catch (const std::exception &error)
+                {
+                    std::cerr << "Auto-load Last Save-State: " << error.what() << '\n';
+                    return 0;
                 }
             };
             emulationCallbacks.audioSettings = [&audioSettings]()
