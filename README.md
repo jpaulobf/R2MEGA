@@ -59,6 +59,34 @@ You can find the packages on the [R2MEGA releases page](https://github.com/jpaul
   **Hacks > Rewind Level** captures a state every 6 frames in Light, 3 in
   Normal (the default), or 2 in Precise.
 
+## Profiles and automatic resume
+
+**Profiles > Emulator Profile** saves the current setup for all games
+(**Ctrl+Shift+E**). **Profiles > Game Profile** saves it for the loaded ROM
+(**Ctrl+Shift+G**). Each save replaces the previous profile of that kind.
+Profiles include the console region, display settings, renderer, shader,
+audio mixer, both controllers, key bindings and hacks.
+
+Use **Restore Profile** or **Restore Game Profile** to apply a saved setup.
+The two **Auto-Restore** options start off. The emulator profile applies at
+startup and a game profile applies when opening its ROM. If the ROM has no
+profile, the current settings stay in effect. Renaming a ROM keeps its
+profile. Deleting a profile leaves the active setup in place. Choose
+**Restore Factory Defaults** to reset the current settings immediately.
+
+Under **File**, below **Save State Slot**, both options start off.
+
+- **Auto-load Last Save-State (Global)** resumes every game with a saved state.
+- **Auto-load Last Save-State (Current Game)** remembers a choice for the
+  loaded ROM. Global temporarily disables this control and preserves its value.
+
+These options work without saving a profile. On opening a game, R2MEGA applies
+its profile first, then loads the most recently modified of its three slots
+and selects that slot. Use **F5** to create or update a state. If the newest
+state is unreadable or incompatible, the game starts normally. Deleting the
+emulator profile disables its Auto-Restore and global auto-load. Per-game
+auto-load preferences survive profile deletion.
+
 ## Controls
 
 Both players use the keyboard by default. Games that declare six-button support
