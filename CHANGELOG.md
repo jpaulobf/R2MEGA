@@ -4,6 +4,10 @@ Todas as mudanças notáveis do R2MEGA são documentadas aqui.
 
 ## Em desenvolvimento
 
+- O menu **Display > Shaders** do Windows oferece None, Gauss Scanlines, HQ2, CRT, CRT 3D e ScaleFX. O Gauss Scanlines se adapta aos modos H32 e H40. A seleção permanece ativa ao trocar de renderizador.
+
+- O R2MEGA recria a janela nativa ao trocar de renderizador para evitar falhas de OpenGL para Vulkan e congelamentos da imagem ao voltar ao Software. Se um driver falhar, o menu permite tentar novamente.
+
 - O YM2612 verifica os próximos eventos sem consultar o sintetizador a cada clock. O mixer separa o acúmulo dos níveis de FM e PSG da emissão de amostras a 48 kHz. O benchmark `--fm` ativa os seis canais FM e verifica a repetibilidade do PCM estéreo.
 - O VDP usa rotinas especializadas para compor os planos A, B e Window com e sem captura de transparência. A composição continua pixel a pixel e lê a paleta durante a exibição.
 - O scheduler agrupa ciclos mestres também com overclock do 68000, respeitando as bordas do YM2612 e da Z80 e os slots do VDP. O benchmark aceita `--z80` seguido da porcentagem do clock do 68000 (100 a 200).
