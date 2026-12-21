@@ -36,7 +36,7 @@ add_library(R2MEGA_core STATIC
     src/Core/IO/ControllerPorts.cpp
 )
 target_compile_features(R2MEGA_core PUBLIC cxx_std_17)
-target_include_directories(R2MEGA_core PUBLIC src PRIVATE ${zlib_SOURCE_DIR} ${zlib_BINARY_DIR})
+target_include_directories(R2MEGA_core PUBLIC src PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${zlib_SOURCE_DIR} ${zlib_BINARY_DIR})
 target_include_directories(R2MEGA_core SYSTEM PRIVATE third_party/ymfm)
 target_link_libraries(R2MEGA_core PRIVATE zlibstatic)
 if(MSVC)
@@ -72,7 +72,12 @@ if(R2MEGA_BUILD_GUI)
         ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer3.cpp)
     target_include_directories(R2MEGA_imgui PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
     target_link_libraries(R2MEGA_imgui PUBLIC SDL3::SDL3-static)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS shaders/megadrive.hlsl shaders/filters.hlsl)
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/shaders/megadrive.hlsl" VDP_SHADER)
+    file(READ "${CMAKE_CURRENT_SOURCE_DIR}/shaders/filters.hlsl" VDP_FILTERS)
+    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/MegaDriveShader.inc" CONTENT "R\"gpu(${VDP_SHADER}\n${VDP_FILTERS})gpu\"")
     add_library(R2MEGA_application STATIC
+        src/Systems/VDPGPU.cpp
         src/Systems/Audio.cpp src/Systems/Engine.cpp src/Systems/Input.cpp
         src/Systems/RewindBuffer.cpp src/Systems/SaveStateStore.cpp src/Systems/AtomicFile.cpp
         src/Window/ProfileStore.cpp src/Window/ProfileMenu.cpp
@@ -80,7 +85,7 @@ if(R2MEGA_BUILD_GUI)
         src/Window/FileManager.cpp
         src/Window/KeyboardConfig.cpp src/Window/KeyboardDialog.cpp)
     target_compile_features(R2MEGA_application PUBLIC cxx_std_17)
-    target_include_directories(R2MEGA_application PUBLIC src PRIVATE ${zlib_SOURCE_DIR} ${zlib_BINARY_DIR})
+    target_include_directories(R2MEGA_application PUBLIC src PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${zlib_SOURCE_DIR} ${zlib_BINARY_DIR})
     target_link_libraries(R2MEGA_application PUBLIC R2MEGA_imgui PRIVATE R2MEGA_core zlibstatic Threads::Threads)
     target_compile_definitions(R2MEGA_application PRIVATE R2_APP_VERSION="${PROJECT_VERSION}")
     if(MSVC)
@@ -90,6 +95,8 @@ if(R2MEGA_BUILD_GUI)
     endif()
     add_executable(R2MEGA src/Emulator.cpp)
     if(WIN32)
+        add_executable(vdpgpu_check EXCLUDE_FROM_ALL tests/VDPGPUCheck.cpp)
+        target_link_libraries(vdpgpu_check PRIVATE R2MEGA_application R2MEGA_core)
         target_sources(R2MEGA_application PRIVATE src/Window/ShaderPreset.cpp src/Window/NtscShaderPipeline.cpp)
         target_link_libraries(R2MEGA_application PRIVATE d3d11 d3dcompiler ole32 windowscodecs uuid)
         get_property(multi_config GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
