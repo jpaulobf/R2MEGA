@@ -119,3 +119,9 @@ Medição local com `--benchmark-filters`, em milissegundos por quadro emulado. 
 | Ambos | 6,376 | 3,699 |
 
 A diferença observada entre a GPU com ambos e sem filtros foi de 0,021 ms por quadro. A captura de transparência elevou o envio médio de 108.894 para 172.525 bytes por quadro nesse trecho. Os valores medem o intervalo automático da ROM e devem ser avaliados separadamente do teste manual em Green Hill.
+
+## Composição em grupos na CPU
+
+Sem captura de transparência, a CPU também pode avançar em grupos de 16 pixels quando os dois planos já foram lidos. Os pares permanecem disponíveis até o fim da linha, dispensando uma cópia para o raster da GPU. Alterações na paleta, nas camadas, na largura, na intensidade ou na exibição encerram o grupo e compõem somente os pixels cuja posição já passou. Uma leitura de pixels ou um save também resolve o trecho pendente. A captura de transparência na CPU conserva a composição pixel a pixel.
+
+Em Sonic The Hedgehog (USA, Europe), a mediana local caiu de 4,428 para 3,362 ms por quadro (24,1% menos tempo). O teste usou uma cópia temporária de `tests/CoreBenchmark.cpp` em Release, somente a medição de vídeo com áudio, sem janela, filtros ou descarte de quadros. Foram três rodadas de 360 quadros de aquecimento e 240 medidos por versão. A comparação final executou a versão otimizada antes da base `62f4006`. Ambas terminaram com 8.258.741 instruções e o hash de estado `43585a9dcc2117bf`. O trecho é automático e não corresponde ao teste manual com TAB em Green Hill.
