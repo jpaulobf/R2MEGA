@@ -290,6 +290,7 @@ namespace R2MEGA::Core
         }
         if (!raster_)
         {
+            finishCapture();
             raster_ = std::make_unique<VideoRaster>();
             for (unsigned y = 0; y < height; ++y)
                 std::copy_n(pixels_.data() + y * width, width, raster_->fallback[y].begin());
@@ -372,6 +373,16 @@ namespace R2MEGA::Core
             captureY_ = line_;
             captureWidth_ = visibleWidth();
             selectRasterSchedule();
+        }
+        // A CPU usa diretamente os pares já lidos. Só a GPU precisa
+        // conservar cópias depois que começar a próxima linha.
+        if (!raster_)
+        {
+            captured_ += 16;
+            return true;
+        }
+        if (!x)
+        {
             working_.palette = rgbPalette_;
             working_.scroll = lineHorizontalScroll_;
             working_.flags = ((registers_[7] & 63) << 8) | ((registers_[12] & 8) << 11) | layerMask_;
@@ -389,6 +400,32 @@ namespace R2MEGA::Core
         return true;
     }
 
+    void VDP::composeCpuPrefix(unsigned y, unsigned count) const
+    {
+        auto &samples = dithering_->samples[y];
+        auto &sprites = dithering_->visibleSprites[y];
+        sprites.reset();
+        std::fill(samples.begin() + count, samples.end(), BackgroundSample{});
+        auto *out = pixels_.data() + y * width;
+        const unsigned backdrop = registers_[7] & 63;
+        if (!displayEnabled())
+        {
+            const auto color = rgbPalette_[backdrop] | 0xff000000u;
+            std::fill_n(samples.begin(), count, BackgroundSample{color});
+            std::fill_n(out, count, color);
+            return;
+        }
+        for (unsigned x = 0; x < count; ++x)
+        {
+            const auto sample = renderSample<false>(x, true, nullptr, planes_.pairs, lineHorizontalScroll_,
+                                                    rgbPalette_, backdrop, registers_[12] & 8, spriteLine_[x], renderLayers_);
+            samples[x] = sample.background;
+            if (sample.spriteColor)
+                sprites.set(x);
+            out[x] = sample.spriteColor ? sample.spriteColor : sample.background.color | 0xff000000u;
+        }
+    }
+
     void VDP::finishCapture() const
     {
         if (!captured_)
@@ -400,6 +437,13 @@ namespace R2MEGA::Core
             captured_ = std::min(captured_, (elapsed + period - 1) / period);
         }
         const auto y = captureY_;
+        if (!raster_)
+        {
+            composeCpuPrefix(y, captured_);
+            captured_ = captureWidth_ = 0;
+            selectRasterSchedule();
+            return;
+        }
         auto &line = raster_->lines[y];
         if (captured_ < width)
         {
@@ -448,9 +492,9 @@ namespace R2MEGA::Core
 
     void VDP::materialize() const
     {
+        finishCapture();
         if (!raster_)
             return;
-        finishCapture();
         if (pendingLines_.any())
             for (unsigned y = 0; y < height; ++y)
                 if (pendingLines_[y])
@@ -476,10 +520,10 @@ namespace R2MEGA::Core
         const auto x = h40 ? offset / h40MasterCyclesPerDot : offset / masterCyclesPerDot;
         if (planes_.next < 4 + 2 * (x >> 4))
             advancePlanes(activeStart + offset + 1);
+        if ((raster_ || !transparency_) && (!x || captured_) && captureGroup(x, showDisplay))
+            return;
         if (raster_)
         {
-            if (captureGroup(x, showDisplay))
-                return;
             auto &line = raster_->lines[line_];
             if (x < line.count)
             {

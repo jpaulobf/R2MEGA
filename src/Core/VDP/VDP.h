@@ -365,6 +365,7 @@ namespace R2MEGA::Core
         mutable unsigned captureWidth_ = 0, captured_ = 0, captureY_ = 0;
         mutable VideoRaster::Line working_{};
         void finishCapture() const;
+        void composeCpuPrefix(unsigned y, unsigned count) const;
         void materialize() const;
         void materializeLine(unsigned y) const;
         void capturePair(unsigned group);

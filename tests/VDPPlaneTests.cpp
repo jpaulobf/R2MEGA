@@ -29,8 +29,11 @@ static void writeVsram(VDP &vdp, unsigned index, std::uint16_t value)
 static void testDeferredComposition()
 {
     auto cpu = std::make_unique<VDP>();
+    // A captura de transparência na CPU mantém a composição dot a dot.
+    // Compare os pixels brutos antes de aplicar qualquer filtro.
+    auto reference = std::make_unique<VDP>();
     auto direct = std::make_unique<VDP>();
-    for (auto *vdp : {cpu.get(), direct.get()})
+    for (auto *vdp : {cpu.get(), direct.get(), reference.get()})
     {
         vdp->reset();
         setRegister(*vdp, 1, 0x44);
@@ -40,10 +43,11 @@ static void testDeferredComposition()
         for (unsigned address = 0; address < 32; address += 2)
             writeVram(*vdp, address, 0x1111);
     }
+    reference->beginTransparencyCapture();
     for (unsigned mode : {1u, 0u, 9u, 8u})
     {
         require(direct->deferComposition(true));
-        for (auto *vdp : {cpu.get(), direct.get()})
+        for (auto *vdp : {cpu.get(), direct.get(), reference.get()})
         {
             setRegister(*vdp, 12, mode);
             while (vdp->cycleInLine() < 1500)
@@ -61,17 +65,21 @@ static void testDeferredComposition()
             until(2);
             vdp->setRenderLayers({false, false, false, false});
             until(3);
+            setRegister(*vdp, 12, mode ^ 1);
             setRegister(*vdp, 7, 1);
             while (vdp->line() < 4 || vdp->cycleInLine() < 1800)
                 vdp->clock();
         }
+        require(cpu->pixels() == reference->pixels());
         require(cpu->pixels() == direct->pixels());
-        for (auto *vdp : {cpu.get(), direct.get()})
+        for (auto *vdp : {cpu.get(), direct.get(), reference.get()})
             clockFrame(*vdp);
         direct->deferComposition(false);
+        require(cpu->pixels() == reference->pixels());
         require(cpu->pixels() == direct->pixels());
+        require(cpu->filteredPixels() == reference->filteredPixels());
         require(cpu->filteredPixels() == direct->filteredPixels());
-        for (auto *vdp : {cpu.get(), direct.get()})
+        for (auto *vdp : {cpu.get(), direct.get(), reference.get()})
         {
             setRegister(*vdp, 7, 0);
             vdp->setRenderLayers({});
