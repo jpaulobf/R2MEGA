@@ -18,6 +18,7 @@ namespace R2MEGA::Systems
 
 namespace R2MEGA::Core
 {
+    struct VideoRaster;
     enum class ConsoleRegion : std::uint8_t;
 }
 
@@ -89,6 +90,7 @@ namespace R2MEGA::Window
             std::function<void(Core::ConsoleRegion)> setConsoleRegion;
             std::function<Common::AudioSettings()> audioSettings;
             std::function<void(const Common::AudioSettings &)> setAudioSettings;
+            std::function<const Core::VideoRaster *(bool)> raster;
             std::function<void(bool)> setDitheringFilter;
             std::function<void(bool)> setTransparencyFilter;
             std::function<void(const Common::RenderLayers &)> setRenderLayers;
@@ -129,7 +131,7 @@ namespace R2MEGA::Window
         std::uint64_t refreshPeriod() const;
         // Após copiar o vídeo e consultar o estado da emulação, permite sobrepor a apresentação.
         // O callback não é chamado quando o debugger precisa consultar a placa.
-        void render(const std::function<void()> &afterVideoUpload = {});
+        void render(const std::function<void()> &afterVideoUpload = {}, std::uint64_t *presentNs = nullptr);
 
     private:
         struct Impl;

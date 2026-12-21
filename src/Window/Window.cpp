@@ -1,5 +1,6 @@
 #include "Window/Window.h"
 #include "Systems/Input.h"
+#include "Systems/VDPGPU.h"
 #include "Window/DisplayMenu.h"
 #include "Window/ProfileMenu.h"
 #include <iostream>
@@ -56,9 +57,11 @@ namespace R2MEGA::Window
         SDL_Window *window = nullptr;
         SDL_Renderer *renderer = nullptr;
         SDL_Texture *videoTexture = nullptr;
+        std::unique_ptr<Systems::VDPGPU> gpu;
         unsigned textureWidth = 0, textureHeight = 0;
 #ifdef _WIN32
-        NtscShaderPipeline shaderPipeline;
+        std::unique_ptr<NtscShaderPipeline> shaderPipeline;
+        bool directShader = false;
         std::string_view loadedPreset;
         std::vector<std::uint32_t> shaderPixels;
 #endif
@@ -97,7 +100,7 @@ namespace R2MEGA::Window
         bool cpuOverclockEnabled = false;
         int cpuClockPercent = 100;
         Common::RewindSettings rewindSettings;
-        bool vsyncActive = false;
+        bool vsyncActive = false, fastSwapchain = false;
         std::uint64_t refreshPeriod = 0;
         explicit Impl(OpenHandler handler, VideoProvider video,
                       RunningProvider running, VideoStatusProvider status, InputCallbacks input,
@@ -132,7 +135,8 @@ namespace R2MEGA::Window
         {
             Profile p;
             p.display = displaySettings;
-            p.renderer = displaySettings.activeRenderer ? static_cast<int>(*displaySettings.activeRenderer) : -1;
+            p.renderer = gpu ? gpuRenderer : displaySettings.activeRenderer ? static_cast<int>(*displaySettings.activeRenderer)
+                                                                            : -1;
             p.scale = pendingWindowScale ? pendingWindowScale : std::clamp(std::lround(displayedWindowScale), 1L, 5L);
             p.fullscreen = fullscreen.mode();
             p.resolution = fullscreen.resolution();
@@ -342,24 +346,35 @@ namespace R2MEGA::Window
         }
 
         bool drawShader(const char *preset, const std::uint32_t *pixels, unsigned pitch, unsigned width,
-                        const SDL_FRect &destination, std::string &error)
+                        const SDL_FRect &destination, std::string &error, SDL_Texture **direct = nullptr)
         {
-            if (loadedPreset != preset)
+            if (loadedPreset != preset || directShader != (direct != nullptr))
             {
                 const auto *base = SDL_GetBasePath();
                 auto path = std::filesystem::u8path(base ? base : ".") / "shaders" / preset;
                 std::error_code ec;
                 if (!std::filesystem::exists(path, ec))
                     path = std::filesystem::path("shaders") / preset;
-                if (!shaderPipeline.initialize(path, error))
+                auto candidate = std::make_unique<NtscShaderPipeline>();
+                if (!candidate->initialize(path, error, direct ? renderer : nullptr))
                     return false;
+                shaderPipeline = std::move(candidate);
+                directShader = direct != nullptr;
                 loadedPreset = preset;
             }
             const ShaderPassSize output{std::max(1, static_cast<int>(std::lround(destination.w))),
                                         std::max(1, static_cast<int>(std::lround(destination.h)))};
+            if (direct)
+            {
+                auto *result = shaderPipeline->renderDirect(*direct, output, error);
+                if (!result)
+                    return false;
+                *direct = result;
+                return true;
+            }
             // H32 usa 256 pixels visíveis, mas a VDP mantém 320 pixels por linha.
-            if (!shaderPipeline.render(pixels, pitch / sizeof(*pixels), {static_cast<int>(width), frameHeight},
-                                       output, shaderPixels, error))
+            if (!shaderPipeline->render(pixels, pitch / sizeof(*pixels), {static_cast<int>(width), frameHeight},
+                                        output, shaderPixels, error))
                 return false;
             for (auto &pixel : shaderPixels)
                 pixel |= 0xff000000u;
@@ -494,7 +509,27 @@ namespace R2MEGA::Window
 
         bool createRenderer(const char *driver)
         {
-            renderer = SDL_CreateRenderer(window, driver);
+            const bool requestGPU = driver && std::string_view(driver) == SDL_GPU_RENDERER;
+            if (requestGPU)
+            {
+#ifdef _WIN32
+                const auto props = SDL_CreateProperties();
+                if (!props)
+                    return false;
+                SDL_SetPointerProperty(props, SDL_PROP_RENDERER_CREATE_WINDOW_POINTER, window);
+                SDL_SetStringProperty(props, SDL_PROP_RENDERER_CREATE_NAME_STRING, SDL_GPU_RENDERER);
+                SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "direct3d12");
+                renderer = SDL_CreateRendererWithProperties(props);
+                SDL_DestroyProperties(props);
+                gpu = std::make_unique<Systems::VDPGPU>();
+                if (!renderer || !gpu->initialize(renderer))
+                    return false;
+#else
+                return SDL_SetError("Direct3D 12 is required");
+#endif
+            }
+            else
+                renderer = SDL_CreateRenderer(window, driver);
             if (!renderer)
                 return false;
             const auto *selected = SDL_GetRendererName(renderer);
@@ -505,12 +540,20 @@ namespace R2MEGA::Window
             rendererReady = ImGui_ImplSDLRenderer3_Init(renderer);
             if (!rendererReady)
                 return SDL_SetError("Unable to initialize the ImGui renderer backend.");
-            displaySettings.activeRenderer = rendererIndex(name);
+            displaySettings.gpuActive = requestGPU;
+            if (!requestGPU)
+                displaySettings.activeRenderer = rendererIndex(name);
             return true;
         }
 
         void destroyRenderer()
         {
+#ifdef _WIN32
+            shaderPipeline.reset();
+            loadedPreset = {};
+#endif
+            gpu.reset();
+            displaySettings.gpuActive = false;
             if (rendererReady)
                 ImGui_ImplSDLRenderer3_Shutdown();
             if (platformReady)
@@ -523,7 +566,7 @@ namespace R2MEGA::Window
             if (renderer)
                 SDL_DestroyRenderer(renderer);
             renderer = nullptr;
-            vsyncActive = false;
+            vsyncActive = fastSwapchain = false;
         }
 
         void fallbackToSoftware(std::string_view requested)
@@ -723,9 +766,11 @@ namespace R2MEGA::Window
             s.centerWindow();
         if (const auto requested = std::exchange(s.pendingRenderer, std::nullopt); s.running && requested)
         {
-            const auto *driver = *requested < 0 ? nullptr : renderBackends[*requested].driver;
+            const bool direct = *requested == gpuRenderer;
+            const auto *driver = direct ? SDL_GPU_RENDERER : *requested < 0 ? nullptr
+                                                                            : renderBackends[*requested].driver;
             s.displaySettings.rendererNotice.clear();
-            if (!driver || s.displaySettings.activeRenderer != static_cast<std::size_t>(*requested))
+            if (direct ? !s.gpu : (s.gpu || !driver || s.displaySettings.activeRenderer != static_cast<std::size_t>(*requested)))
             {
                 s.destroyRenderer();
                 s.replaceRenderWindow();
@@ -787,6 +832,19 @@ namespace R2MEGA::Window
                 s.displaySettings.vsyncEnabled = false;
             }
         }
+        // The SDL GPU renderer normally picks MAILBOX for VSync off. On DXGI
+        // that can still block Present until the desktop refresh. Only fast
+        // forward opts into IMMEDIATE (possible tearing). Keep one frame in flight.
+        if (s.gpu && s.fastSwapchain != fastForward)
+        {
+            auto *device = SDL_GetGPURendererDevice(s.renderer);
+            const auto mode = fastForward ? SDL_GPU_PRESENTMODE_IMMEDIATE : SDL_GPU_PRESENTMODE_MAILBOX;
+            // SDL already restored its own swapchain mode when VSync was enabled.
+            if (!s.vsyncActive && SDL_WindowSupportsGPUPresentMode(device, s.window, mode) &&
+                !SDL_SetGPUSwapchainParameters(device, s.window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode))
+                SDL_Log("VDPGPU: %s", SDL_GetError());
+            s.fastSwapchain = fastForward;
+        }
         return s.vsyncActive;
     }
 
@@ -795,7 +853,7 @@ namespace R2MEGA::Window
         return impl_->refreshPeriod;
     }
 
-    void Window::render(const std::function<void()> &afterVideoUpload)
+    void Window::render(const std::function<void()> &afterVideoUpload, std::uint64_t *presentNs)
     {
         auto &s = *impl_;
         if (!s.rendererReady)
@@ -875,6 +933,12 @@ namespace R2MEGA::Window
                                                           s.emulationCallbacks.setRenderLayers);
             if (displaySelection.windowScale)
                 s.requestWindowScale(displaySelection.windowScale);
+            if (displaySelection.toggleGPU)
+            {
+                s.pendingRenderer = !s.gpu ? gpuRenderer : s.displaySettings.activeRenderer ? static_cast<int>(*s.displaySettings.activeRenderer)
+                                                                                            : -1;
+                s.persistRenderer = false;
+            }
             if (displaySelection.renderer)
             {
                 s.pendingRenderer = static_cast<int>(*displaySelection.renderer);
@@ -999,13 +1063,17 @@ namespace R2MEGA::Window
             ImGui::EndMainMenuBar();
         }
         s.files.draw();
-        const auto *pixels = s.videoProvider ? s.videoProvider() : nullptr;
+        const auto &settings = s.displaySettings;
+        const bool direct = s.gpu != nullptr;
+        const auto *raster = s.emulationCallbacks.raster ? s.emulationCallbacks.raster(direct) : nullptr;
+        const auto *pixels = !raster && s.videoProvider ? s.videoProvider() : nullptr;
+        const bool hasVideo = raster || pixels;
         const auto *viewport = ImGui::GetMainViewport();
         auto *background = ImGui::GetBackgroundDrawList();
-        const auto status = pixels && s.videoStatusProvider ? s.videoStatusProvider() : VideoStatus{};
-        const unsigned videoWidth = pixels ? std::clamp(status.width, 1u, Impl::frameStride)
-                                           : (s.windowVideoWidth ? s.windowVideoWidth : Impl::frameStride);
-        if (s.debugVisible && pixels && s.videoStatusProvider)
+        const auto status = hasVideo && s.videoStatusProvider ? s.videoStatusProvider() : VideoStatus{};
+        const unsigned videoWidth = hasVideo ? std::clamp(status.width, 1u, Impl::frameStride)
+                                             : (s.windowVideoWidth ? s.windowVideoWidth : Impl::frameStride);
+        if (s.debugVisible && hasVideo && s.videoStatusProvider)
         {
             char counter[96];
             std::snprintf(counter, sizeof(counter), "Quadro: %llu  |  PC: $%06X",
@@ -1076,7 +1144,7 @@ namespace R2MEGA::Window
                                 ImVec2(position.x + 8.0f, position.y + 8.0f), IM_COL32_WHITE,
                                 message.c_str(), nullptr, wrapWidth);
         }
-        else if (!pixels)
+        else if (!hasVideo)
         {
             const char *prompt = fullscreen ? "Use Ctrl+O para carregar uma ROM."
                                             : "Use File > Open... (Ctrl+O) para carregar uma ROM.";
@@ -1117,7 +1185,7 @@ namespace R2MEGA::Window
         s.updateTitle();
         ImGui::Render();
         const float menuHeight = fullscreen ? 0 : std::ceil(ImGui::GetFrameHeight() * ImGui::GetIO().DisplayFramebufferScale.y);
-        if (!fullscreen && (pixels || s.pendingWindowScale))
+        if (!fullscreen && (hasVideo || s.pendingWindowScale))
             s.fitWindowToVideo(videoWidth, menuHeight);
         if (!SDL_SetRenderDrawColor(s.renderer, 0, 0, 0, 255) || !SDL_RenderClear(s.renderer))
             throw std::runtime_error(SDL_GetError());
@@ -1130,22 +1198,69 @@ namespace R2MEGA::Window
         if (!fullscreen)
             s.displayedWindowScale = scale;
         const bool debuggerOpen = s.debugger->isOpen();
-        const bool drawVideo = pixels && outputWidth > 0 && availableHeight > 0;
+        const bool drawVideo = hasVideo && outputWidth > 0 && availableHeight > 0;
         const SDL_FRect destination = fullscreenMode == FullscreenMode::Stretched
                                           ? SDL_FRect{0, 0, static_cast<float>(outputWidth), availableHeight}
                                           : SDL_FRect{std::floor((outputWidth - videoWidth * scale) * 0.5f),
                                                       menuHeight + std::floor((availableHeight - videoHeight * scale) * 0.5f),
                                                       videoWidth * scale, videoHeight * scale};
-        if (drawVideo)
+        bool released = false;
+        const auto releaseVideo = [&]
+        {
+            if (hasVideo && afterVideoUpload && !debuggerOpen && !released)
+            {
+                released = true;
+                afterVideoUpload();
+            }
+        };
+        SDL_Texture *texture = nullptr;
+        if (drawVideo && raster && s.gpu)
+        {
+            texture = s.gpu->present(*raster, {videoWidth, settings.scanlinesEnabled ? settings.scanlineLevel : 0u, settings.ditheringFilter},
+                                     releaseVideo);
+            if (!texture)
+            {
+                // After handoff the worker may already be modifying the board.
+                // In that case recover on the next frame, never read it concurrently.
+                if (!released)
+                {
+                    s.emulationCallbacks.raster(false);
+                    pixels = s.videoProvider();
+                }
+                s.pendingRenderer = settings.activeRenderer ? static_cast<int>(*settings.activeRenderer) : -1;
+            }
+            else
+            {
+                if (!SDL_SetTextureScaleMode(texture, settings.scaleMode))
+                    throw std::runtime_error(SDL_GetError());
+#ifdef _WIN32
+                if (const auto *preset = s.shaderPreset(videoWidth))
+                {
+                    std::string error;
+                    if (!s.drawShader(preset, nullptr, 0, videoWidth, destination, error, &texture))
+                    {
+                        s.displaySettings.shader = DisplayShader::None;
+                        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Shaders", error.c_str(), s.window);
+                    }
+                }
+#endif
+            }
+        }
+        if (drawVideo && !texture && pixels)
+        {
             s.uploadVideo(pixels, videoWidth, destination);
-        // A partir daqui a thread de emulação pode reutilizar o framebuffer da VDP.
-        if (pixels && afterVideoUpload && !debuggerOpen)
-            afterVideoUpload();
-        if (drawVideo && !SDL_RenderTexture(s.renderer, s.videoTexture, nullptr, &destination))
+            texture = s.videoTexture;
+        }
+        // CPU composition and frames without a GPU upload release the board here.
+        releaseVideo();
+        if (texture && !SDL_RenderTexture(s.renderer, texture, nullptr, &destination))
             throw std::runtime_error(SDL_GetError());
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), s.renderer);
+        const auto startPresent = presentNs ? SDL_GetTicksNS() : 0;
         if (!SDL_RenderPresent(s.renderer))
             throw std::runtime_error(SDL_GetError());
+        if (presentNs)
+            *presentNs = SDL_GetTicksNS() - startPresent;
         if (const auto mode = std::exchange(s.profileFullscreen, std::nullopt))
         {
             if (*mode != FullscreenMode::Off || s.fullscreen.mode() != FullscreenMode::Off)

@@ -26,6 +26,8 @@ namespace R2MEGA::Window
         softwareRenderer, RenderBackend{"DirectX", "direct3d11"},
         RenderBackend{"OpenGL", "opengl"}, RenderBackend{"Vulkan", "vulkan"}};
 
+    inline constexpr int gpuRenderer = static_cast<int>(renderBackends.size());
+
     enum class DisplayShader
     {
         None,
@@ -54,6 +56,7 @@ namespace R2MEGA::Window
         std::optional<std::size_t> activeRenderer;
         std::array<bool, renderBackends.size()> availableRenderers{};
         std::string rendererNotice;
+        bool gpuActive = false;
     };
 
     struct DisplayMenuSelection
@@ -61,6 +64,7 @@ namespace R2MEGA::Window
         unsigned windowScale = 0;
         FullscreenMode fullscreen = FullscreenMode::Off;
         std::optional<std::size_t> renderer;
+        bool toggleGPU = false;
     };
 
     DisplayMenuSelection drawDisplayMenu(SDL_Window *window, DisplaySettings &settings, FullscreenController &fullscreen,

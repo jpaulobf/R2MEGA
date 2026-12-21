@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include "Common/RenderLayers.h"
+#include "VideoRaster.h"
 #include "Core/Memory/VRAM.h"
 #include "Core/Memory/CRAM.h"
 #include "Core/Memory/VSRAM.h"
@@ -35,11 +36,19 @@ namespace R2MEGA::Core
         // Controla apenas a produção de pixels. O estado visível ao jogo continua avançando.
         void setVideoOutputEnabled(bool enabled)
         {
+            if (captured_ && !enabled)
+                finishCapture();
             videoOutputEnabled_ = enabled;
             selectRasterSchedule();
         }
         // Máscara de apresentação aplicada na composição, após a avaliação dos sprites.
-        void setRenderLayers(const Common::RenderLayers &layers) { renderLayers_ = layers; }
+        void setRenderLayers(const Common::RenderLayers &layers)
+        {
+            if (captured_)
+                finishCapture();
+            renderLayers_ = layers;
+            layerMask_ = (layers.sprites << 15) | (layers.planeA << 16) | (layers.planeB << 17) | (layers.window << 18);
+        }
         void setSpriteUnlimited(bool enabled) { spriteUnlimited_ = enabled; }
 
         std::uint32_t cycleInLine() const { return cycleInLine_; }
@@ -87,7 +96,12 @@ namespace R2MEGA::Core
         unsigned visibleWidth() const { return (registers_[12] & 1) ? width : h32Width; }
         // Em entrelaçamento, o buffer contém um campo de 224 linhas por vez.
         using Pixels = std::array<std::uint32_t, width * height>;
-        const Pixels &pixels() const { return pixels_; }
+        const Pixels &pixels() const
+        {
+            materialize();
+            return pixels_;
+        }
+        const VideoRaster *deferComposition(bool enable, bool smooth = false);
         const Pixels &filteredPixels() const;
         // A captura fica disponível após produzir um quadro completo.
         void beginTransparencyCapture();
@@ -112,7 +126,7 @@ namespace R2MEGA::Core
         bool hasPendingTransfer() const { return fifoCount_ != 0 || dmaActive_ || readPending(); }
         // Consome até maxRasterBatch ciclos sem transferências nesse intervalo.
         static constexpr unsigned dotFlag = 0x80;
-        void selectRasterSchedule();
+        void selectRasterSchedule() const;
         void advanceRaster(unsigned cycles)
         {
             while (cycles != 0)
@@ -146,6 +160,7 @@ namespace R2MEGA::Core
         static constexpr unsigned horizontalScrollWidth = 1024;
         static constexpr unsigned verticalScrollRange = 2048;
         Common::RenderLayers renderLayers_;
+        unsigned layerMask_ = 15u << 15;
         bool spriteUnlimited_ = true;
 
         struct PlanePixel
@@ -160,17 +175,11 @@ namespace R2MEGA::Core
             std::uint8_t color = 0;
             bool priority = false;
         };
-        struct PlanePair
-        {
-            std::array<std::uint32_t, 2> pattern{};
-            std::array<std::uint16_t, 2> attribute{};
-            std::uint16_t sourceY = 0;
-            bool window = false;
-        };
+        using PlanePair = VideoRaster::Pair;
         struct PlanePipeline
         {
             // O par zero fornece a parte da coluna à esquerda com scroll fino.
-            std::array<std::array<PlanePair, width / 16 + 1>, 2> pairs{};
+            VideoRaster::Pairs pairs{};
             unsigned next = 0, stage = 0;
             bool scrollReady = false;
         };
@@ -232,7 +241,7 @@ namespace R2MEGA::Core
             Copy
         };
         template <unsigned plane, bool window = false>
-        PlanePixel planePixel(unsigned x) const;
+        static PlanePixel planePixel(unsigned x, const VideoRaster::Pairs &tiles, const VideoRaster::Scroll &scrolls);
         void fetchPlaneNames(PlanePair &pair, unsigned plane, unsigned group, bool h40);
         std::uint32_t fetchPattern(unsigned attribute, unsigned y) const;
         void advancePlanes(unsigned until);
@@ -271,8 +280,10 @@ namespace R2MEGA::Core
         bool displayEnabled() const { return (registers_[1] & 0x40) != 0; }
         void seedDisplayHistory() { displayHistory_ = displayEnabled() ? 0xffff : 0; }
         template <bool capture>
-        RasterSample renderSample(unsigned x, bool showDisplay, TransparencySample *transparency);
-        BackgroundSample backgroundSample(PlanePixel pixel, unsigned plane) const;
+        static RasterSample renderSample(unsigned x, bool showDisplay, TransparencySample *transparency,
+                                         const VideoRaster::Pairs &tiles, const VideoRaster::Scroll &scrolls,
+                                         const VideoRaster::Palette &palette, unsigned backdropIndex,
+                                         bool shadowHighlight, SpritePixel sprite, const Common::RenderLayers &layers);
         static std::uint32_t composeSprite(std::uint32_t background, bool shadow,
                                            bool shadowHighlight, SpritePixel sprite, std::uint32_t spriteColor);
         void blendBackgroundDithering(unsigned line, unsigned visible,
@@ -281,8 +292,6 @@ namespace R2MEGA::Core
                                             const std::array<DitheringColumns, 4> &columns) const;
         void paintDithering(unsigned line, unsigned x, unsigned count, std::uint32_t rgb,
                             bool preserveBlended = false) const;
-        std::uint32_t paletteColor(unsigned index) const { return 0xff000000u | rgbPalette_[index]; }
-        std::uint32_t backdropColor() const;
         void startDma(DmaMode mode);
         using AccessDistances = std::array<std::uint8_t, masterCyclesPerLine>;
         static constexpr AccessDistances makeAccessDistances(bool h40, bool active);
@@ -324,7 +333,7 @@ namespace R2MEGA::Core
         void finishDma();
         void queueDataWrite(std::uint16_t value);
         void writeDataAt(std::uint32_t address, std::uint8_t code, std::uint16_t value);
-        const std::uint8_t *rasterSchedule_ = nullptr;
+        mutable const std::uint8_t *rasterSchedule_ = nullptr;
         std::uint32_t cycleInLine_ = 0;
         std::uint32_t line_ = 0;
         std::uint64_t frame_ = 0;
@@ -350,7 +359,16 @@ namespace R2MEGA::Core
         CRAM cram_;
         std::array<std::uint32_t, CRAM::size()> rgbPalette_{};
         VSRAM vsram_;
-        Pixels pixels_{};
+        mutable Pixels pixels_{};
+        std::unique_ptr<VideoRaster> raster_;
+        mutable std::bitset<height> pendingLines_;
+        mutable unsigned captureWidth_ = 0, captured_ = 0, captureY_ = 0;
+        mutable VideoRaster::Line working_{};
+        void finishCapture() const;
+        void materialize() const;
+        void materializeLine(unsigned y) const;
+        void capturePair(unsigned group);
+        bool captureGroup(unsigned x, bool showDisplay);
         struct DitheringFrame
         {
             std::array<BackgroundRow, height> samples{};

@@ -53,6 +53,7 @@ namespace R2MEGA::Core
         const Moto68000 &m68k() const { return cpu_; }
         // Inspeciona código sem acionar periféricos ou transferências do barramento.
         std::optional<std::uint16_t> peekM68KInstructionWord(std::uint32_t address) const;
+        const VideoRaster *deferComposition(bool enabled, bool smooth = false) { return vdp_.deferComposition(enabled, smooth); }
         const VDP &vdp() const { return vdp_; }
         const Z80 &z80() const { return z80_; }
         const SN76489 &psg() const { return sn76489_; }

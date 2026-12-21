@@ -57,13 +57,18 @@ namespace R2MEGA::Window
         if (ImGui::BeginMenu("Render"))
         {
             for (std::size_t i = 0; i < renderBackends.size(); ++i)
-                if (ImGui::MenuItem(renderBackends[i].label, nullptr, settings.activeRenderer == i,
+                if (ImGui::MenuItem(renderBackends[i].label, nullptr, !settings.gpuActive && settings.activeRenderer == i,
                                     settings.availableRenderers[i]))
                     selection.renderer = i;
             if (!settings.rendererNotice.empty())
                 ImGui::TextDisabled("%s", settings.rendererNotice.c_str());
             ImGui::EndMenu();
         }
+#ifdef _WIN32
+        selection.toggleGPU = ImGui::MenuItem("Render with GPU", nullptr, settings.gpuActive);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Requires Direct3D 12.");
+#endif
         ImGui::Separator();
         ImGui::MenuItem("Integer Scaling", nullptr, &settings.integerScaling);
         ImGui::Separator();
