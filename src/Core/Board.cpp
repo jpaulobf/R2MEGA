@@ -118,7 +118,8 @@ namespace R2MEGA::Core
             m68kBusWait_ = vdpWrite ? 0 : 2;
         }
         // O RESET emitido pelo 68000 chega ao conector pela rede /VRES.
-        driveCartridgeVres(pins.resetAsserted);
+        if (pins.resetAsserted != cartridgeVresAsserted_)
+            driveCartridgeVres(pins.resetAsserted);
     }
 
     bool Board::m68kBusReady()
@@ -144,9 +145,58 @@ namespace R2MEGA::Core
 
     bool Board::advanceToM68KEdge(unsigned &remaining)
     {
-        if (scheduler_.m68kClockPercent_ == Scheduler::normalClockPercent)
+        constexpr unsigned period = Scheduler::M68KDivider;
+        static_assert(period < Scheduler::Z80Divider && period <= VDP::maxRasterBatch);
+        if (scheduler_.m68kClockPercent_ != Scheduler::normalClockPercent)
+            return advanceToM68KEdgeAtSpeed<true>(remaining);
+
+        // Um intervalo completo entre bordas do 68000 contém no máximo uma
+        // borda do Z80. Orçamentos curtos, fases parciais e transferências da
+        // VDP ainda precisam do avanço até o próximo evento individual.
+        const unsigned phase = scheduler_.fixedPhase_;
+        if (remaining < period || phase % period != 0 || vdp_.hasPendingTransfer())
             return advanceToM68KEdgeAtSpeed<false>(remaining);
-        return advanceToM68KEdgeAtSpeed<true>(remaining);
+
+        const unsigned first = Scheduler::fixedEdges[phase].cycles;
+        const bool joint = phase + period == Scheduler::fixedClockPeriod;
+        remaining -= period;
+        if (first < period)
+        {
+            scheduler_.masterCycles_ += first;
+            scheduler_.fixedPhase_ = phase + first;
+            // O Z80 acessa o PSG, mas não altera a agenda de vídeo.
+            // Se não há evento no período, uma consulta cobre as duas partes.
+            const auto finishInterval = [&]
+            {
+                clockZ80();
+                scheduler_.masterCycles_ += period - first;
+                scheduler_.fixedPhase_ = phase + period;
+            };
+            if (vdp_.canSkipRaster(period))
+            {
+                vdp_.cycleInLine_ += first;
+                finishInterval();
+                vdp_.cycleInLine_ += period - first;
+            }
+            else
+            {
+                vdp_.advanceRaster(first);
+                finishInterval();
+                vdp_.advanceRaster(period - first);
+            }
+        }
+        else
+        {
+            scheduler_.masterCycles_ += period;
+            scheduler_.fixedPhase_ = joint ? 0 : phase + period;
+            vdp_.advanceRaster(period);
+        }
+        // Quando as bordas coincidem, o Z80 vem depois do 68000.
+        clockYM2612();
+        clockM68K();
+        if (joint)
+            clockZ80();
+        return true;
     }
 
     template <bool overclock>
@@ -226,7 +276,7 @@ namespace R2MEGA::Core
         if (!z80ResetAsserted_)
         {
             z80_.setIRQ(vdp_.z80InterruptAsserted());
-            z80_.tick();
+            z80_.tickWithoutObserver();
         }
     }
 
@@ -419,6 +469,11 @@ namespace R2MEGA::Core
     {
         if (!m68kBusReady())
             return false;
+        if (address <= Cartridge::windowEnd && !(address & 1))
+        {
+            value = cartridge_.readWord(address);
+            return true;
+        }
         address = decodeVdpAddress(address);
         if ((address & ~7u) == 0xc00010)
             return false;
