@@ -44,6 +44,9 @@ static void testAdvanceToM68KEdge(const std::filesystem::path &rom)
             require(grouped->advanceToM68KEdge(budget) == singleEdge);
             require(originalBudget - budget == used);
             require(single->masterCycles() == grouped->masterCycles());
+            require(single->vdp().cycleInLine() == grouped->vdp().cycleInLine());
+            require(single->vdp().line() == grouped->vdp().line());
+            require(single->vdp().z80InterruptAsserted() == grouped->vdp().z80InterruptAsserted());
             require(single->vdp().dmaRemaining() == grouped->vdp().dmaRemaining());
             require(single->vdp().dataAddress() == grouped->vdp().dataAddress());
             require(single->m68k().state().cycles == grouped->m68k().state().cycles);
@@ -237,6 +240,20 @@ static void testAdvanceToM68KEdge(const std::filesystem::path &rom)
         require(grouped->vdp().interruptLevel() != 6 && grouped->vdp().z80InterruptAsserted());
         require(!(grouped->readWord(0xc00004) & 0x80));
     }
+
+    // Clock normal com Z80 ativo. Compare cada borda do 68000 ao longo
+    // das 15 fases, inclusive a borda comum no ciclo mestre 105.
+    for (auto *board : {single.get(), grouped.get()})
+    {
+        board->reset();
+        board->writeByte(0xa00000, 0x04); // INC B
+        board->writeByte(0xa00001, 0x18); // JR -3
+        board->writeByte(0xa00002, 0xfd);
+        board->writeByte(0xa11200, 1);
+    }
+    for (unsigned i = 0; i < Scheduler::Z80Divider; ++i)
+        compare(Scheduler::M68KDivider);
+    require(grouped->z80().state().cycles == Scheduler::M68KDivider);
 
     // Mantém a DMA pendente durante toda a exibição, VBlank e início do quadro seguinte.
     const auto compareFill = [&](unsigned speed, unsigned h40)
@@ -433,6 +450,34 @@ static void testSaveState(const std::filesystem::path &directory, const std::fil
     board->setConsoleRegion(ConsoleRegion::Japan);
     board->insertCartridge(Cartridge::load(path));
     require(board->readByte(0xa10001) == 0x20 && board->readWord(0xa10000) == 0x0020);
+    {
+        // Salva depois de S0/S1 e volta durante outra leitura da fila.
+        auto live = board->restoredState(board->saveState());
+        const auto nextFetch = [&]
+        {
+            for (unsigned i = 0; i < 1000; ++i)
+            {
+                if (!live->clock())
+                    continue;
+                const auto &p = live->m68k().pins();
+                if (p.active && !p.write && !p.phase && p.functionCode == 6)
+                    return p.address;
+            }
+            throw std::runtime_error("Pré-busca não encontrada");
+        };
+        const auto address = nextFetch();
+        auto resumed = live->restoredState(live->saveState());
+        for (unsigned i = 0; i < 3 * Scheduler::M68KDivider; ++i)
+            require(live->clock() == resumed->clock());
+        require(live->saveState() == resumed->saveState());
+        std::vector<std::uint8_t> rewind;
+        live->captureRewindState(rewind, false, false);
+        require(nextFetch() != address);
+        live->restoreRewindState(rewind);
+        for (unsigned i = 0; i < 1000; ++i)
+            require(live->clock() == resumed->clock());
+        require(live->saveState() == resumed->saveState());
+    }
     constexpr std::uint8_t z80Program[]{0x21, 0x00, 0x01, 0x34, 0x18, 0xfd}; // LD HL,$100; INC (HL); JR $3
     for (unsigned i = 0; i < sizeof(z80Program); ++i)
         board->writeMemory(static_cast<std::uint16_t>(i), z80Program[i]);
