@@ -127,6 +127,10 @@ namespace R2MEGA::Core
         // Consome até maxRasterBatch ciclos sem transferências nesse intervalo.
         static constexpr unsigned dotFlag = 0x80;
         void selectRasterSchedule() const;
+        bool canSkipRaster(unsigned cycles) const
+        {
+            return (rasterSchedule_[cycleInLine_] & (dotFlag - 1)) >= cycles;
+        }
         void advanceRaster(unsigned cycles)
         {
             while (cycles != 0)
