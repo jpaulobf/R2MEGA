@@ -38,7 +38,7 @@ namespace R2MEGA::Window
             field("planeA", layers.planeA);
             field("planeB", layers.planeB);
             field("window", layers.window);
-            field("renderer", p.renderer, -1, renderBackends.size() - 1);
+            field("renderer", p.renderer, -1, gpuRenderer);
             field("scale", p.scale, 1, 5);
             field("shader", shader, 0, static_cast<int>(DisplayShader::ScaleFX));
             field("fullscreen", p.fullscreen, 0, 2);

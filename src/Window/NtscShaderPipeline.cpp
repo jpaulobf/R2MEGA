@@ -4,6 +4,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include "DirectShaderPasses.h"
 #include <windows.h>
 #include <d3d11.h>
 #include <d3dcompiler.h>
@@ -114,6 +115,7 @@ namespace R2MEGA::Window
 
     struct NtscShaderPipeline::Impl
     {
+        std::unique_ptr<DirectShaderPasses> direct;
         // O dispositivo é independente do renderer SDL da janela principal.
         Com<ID3D11Device> device;
         Com<ID3D11DeviceContext> context;
@@ -166,6 +168,8 @@ namespace R2MEGA::Window
                 throw std::runtime_error("Invalid LUT dimensions");
             std::vector<uint8_t> rgba(static_cast<size_t>(width) * height * 4);
             require(converter->CopyPixels(nullptr, width * 4, static_cast<UINT>(rgba.size()), rgba.data()), "Read LUT pixels");
+            if (direct)
+                return direct->uploadLookup(width, height, rgba);
             D3D11_TEXTURE2D_DESC desc{};
             desc.Width = width;
             desc.Height = height;
@@ -264,6 +268,34 @@ namespace R2MEGA::Window
                     throw std::runtime_error("Shader compilation failed for " + pass.source.string() + ": " +
                                              (diagnostics.get() ? static_cast<const char *>(diagnostics->GetBufferPointer()) : "unknown error"));
             };
+            if (direct)
+            {
+                // SDL GPU DXBC uses separate descriptor spaces per stage. Generate the
+                // same four vertices as the D3D11 strip without a vertex buffer.
+                source += R"(
+out_vertex quad(uint id : SV_VertexID) {
+    float2 uv = float2(id & 1, id >> 1);
+    float4 pos = float4(uv.x * 2 - 1, 1 - uv.y * 2, 0, 1);
+)";
+                source += legacy ? "return main_vertex(pos, uv, float4(1,1,1,1)); }\n"
+                                 : "in_vertex v = {pos, uv, float2(0,0)}; return main_vertex(v); }\n";
+                source = std::regex_replace(source, std::regex(R"(SamplerState\s+(LinearSampler|PointSampler)\s*\{[^}]*\};)"),
+                                            "SamplerState $1 : register(s0);");
+                replaceAll(source, "uniform COMPAT_Texture2D(decal) : TEXUNIT0;", "Texture2D decal : register(t0);");
+                replaceAll(source, "PointSampler : register(s0)", "PointSampler : register(s1)");
+                replaceAll(source, "uniform COMPAT_Texture2D(decal);", "Texture2D decal : register(t0);");
+                source = std::regex_replace(source, std::regex(R"(uniform\s+COMPAT_Texture2D\(LUT\)\s*:\s*TEXUNIT1;)"),
+                                            "Texture2D LUT : register(t1);");
+                replaceAll(source, "register(b0)", "register(b0, space1)");
+                replaceAll(source, "register(b1)", "register(b1, space1)");
+                runCompiler("quad", "vs_5_1", vs);
+                replaceAll(source, "space1)", "space3)");
+                source = std::regex_replace(source, std::regex(R"(register\(([ts][01])\))"), "register($1, space2)");
+                runCompiler("main_fragment", "ps_5_1", ps);
+                direct->add(pass, &pass == &passes.back(), previousDistance, program->explicitPointSampling,
+                            vs->GetBufferPointer(), vs->GetBufferSize(), ps->GetBufferPointer(), ps->GetBufferSize());
+                return;
+            }
             runCompiler("main_vertex", "vs_4_0", vs);
             runCompiler("main_fragment", "ps_4_0", ps);
             require(device->CreateVertexShader(vs->GetBufferPointer(), vs->GetBufferSize(), nullptr, program->vertex.put()), "CreateVertexShader");
@@ -301,6 +333,15 @@ namespace R2MEGA::Window
                     passes[0].source.filename() != "crt-lottes.cg")
                     throw std::runtime_error("Unsupported shader parameter: " + parameter.first);
                 parameterDefaults[parameter.first] = parameter.second;
+            }
+            if (direct)
+            {
+                direct->prepare(passes.size());
+                if (!lookup.empty())
+                    loadLookup(lookup);
+                for (const auto &pass : passes)
+                    compile(pass);
+                return;
             }
             D3D_FEATURE_LEVEL level;
             HRESULT hr = D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,
@@ -456,12 +497,14 @@ namespace R2MEGA::Window
 
     NtscShaderPipeline::NtscShaderPipeline() = default;
     NtscShaderPipeline::~NtscShaderPipeline() = default;
-    bool NtscShaderPipeline::initialize(const std::filesystem::path &preset, std::string &error)
+    bool NtscShaderPipeline::initialize(const std::filesystem::path &preset, std::string &error, SDL_Renderer *renderer)
     {
         try
         {
             // Preserva uma pipeline já inicializada se a nova preparação falhar.
             auto candidate = std::make_unique<Impl>();
+            if (renderer)
+                candidate->direct = std::make_unique<DirectShaderPasses>(renderer);
             candidate->initialize(preset);
             impl = std::move(candidate);
             error.clear();
@@ -473,12 +516,30 @@ namespace R2MEGA::Window
             return false;
         }
     }
+    SDL_Texture *NtscShaderPipeline::renderDirect(SDL_Texture *input, ShaderPassSize viewport, std::string &error)
+    {
+        try
+        {
+            if (!input || !impl || !impl->direct)
+                throw std::runtime_error("Missing direct shader input or pipeline");
+            auto *result = impl->direct->render(input, viewport, impl->passes, impl->frame);
+            ++impl->frame;
+            error.clear();
+            return result;
+        }
+        catch (const std::exception &e)
+        {
+            error = e.what();
+            return nullptr;
+        }
+    }
+
     bool NtscShaderPipeline::render(const uint32_t *pixels, int pitch, ShaderPassSize source, ShaderPassSize viewport,
                                     std::vector<uint32_t> &output, std::string &error)
     {
         try
         {
-            if (!impl)
+            if (!impl || impl->direct)
                 throw std::runtime_error("Shader pipeline is not initialized");
             impl->render(pixels, pitch, source, viewport, output);
             error.clear();
@@ -501,10 +562,15 @@ namespace R2MEGA::Window
     };
     NtscShaderPipeline::NtscShaderPipeline() = default;
     NtscShaderPipeline::~NtscShaderPipeline() = default;
-    bool NtscShaderPipeline::initialize(const std::filesystem::path &, std::string &error)
+    bool NtscShaderPipeline::initialize(const std::filesystem::path &, std::string &error, SDL_Renderer *)
     {
         error = "NTSC shader backend is only available on Windows";
         return false;
+    }
+    SDL_Texture *NtscShaderPipeline::renderDirect(SDL_Texture *, ShaderPassSize, std::string &error)
+    {
+        error = "Direct shader backend is only available on Windows";
+        return nullptr;
     }
     bool NtscShaderPipeline::render(const uint32_t *, int, ShaderPassSize, ShaderPassSize, std::vector<uint32_t> &, std::string &error)
     {

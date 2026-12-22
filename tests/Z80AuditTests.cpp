@@ -286,6 +286,52 @@ namespace
               "EI consecutivos devem adiar INT; DI deve cancelar a habilitacao");
     }
 
+    void directBranches()
+    {
+        for (unsigned count : {0u, 1u, 2u})
+        {
+            Bus bus;
+            Z80 cpu(bus);
+            Z80::State state;
+            state.b = static_cast<std::uint8_t>(count);
+            state.wz = 0x1234;
+            state.f = 0xa5;
+            cpu.setState(state);
+            bus.memory[0] = 0x10; // DJNZ -3
+            bus.memory[1] = 0xfd;
+            cpu.runCycles(7);
+            check(cpu.state().b == count && cpu.state().pc == 1 && bus.reads.size() == 1,
+                  "DJNZ decremented B before the displacement read");
+            check(cpu.tick() == (count == 1) && cpu.state().b == std::uint8_t(count - 1) &&
+                      cpu.state().pc == 2 && cpu.state().wz == state.wz && cpu.state().f == state.f,
+                  "DJNZ must decide the branch at T8");
+            if (count == 1)
+                continue;
+            bus.memory[1] = 0;
+            cpu.runCycles(4);
+            check(cpu.state().pc == 2 && cpu.tick() && cpu.state().pc == 0xffff &&
+                      cpu.state().wz == 0xffff && bus.reads.size() == 2,
+                  "DJNZ must use the latched displacement at T13");
+        }
+
+        for (unsigned flags : {0u, 0x80u})
+        {
+            Bus bus;
+            Z80 cpu(bus);
+            Z80::State state;
+            state.f = static_cast<std::uint8_t>(flags);
+            cpu.setState(state);
+            bus.memory[0] = 0xf2; // JP P,1234h
+            bus.memory[1] = 0x34;
+            bus.memory[2] = 0x12;
+            cpu.runCycles(9);
+            bus.memory[1] = 0;
+            check(cpu.state().pc == 2 && cpu.tick() && cpu.state().pc == (flags ? 3 : 0x1234) &&
+                      cpu.state().wz == 0x1234 && bus.reads.size() == 3,
+                  "JP cc must update WZ even if the condition fails");
+        }
+    }
+
     void relativeBranches()
     {
         for (unsigned opcode : {0x18, 0x20, 0x28, 0x30, 0x38})
@@ -463,6 +509,48 @@ namespace
               "A NMI retida deve ser aceita apos a instrucao prefixada");
     }
 
+    // O caminho da placa dispensa somente a notificação clock(). Os pinos
+    // e os efeitos físicos devem coincidir a cada T-state, inclusive em WAIT.
+    void unobservedTicks()
+    {
+        Bus observed, direct;
+        Z80 reference(observed), cpu(direct);
+        const Program program{"LD A,(HL); LD (HL),A; OUT; IN; EI; HALT",
+                              {0x7e, 0x77, 0xd3, 0x11, 0xdb, 0x12, 0xfb, 0x76},
+                              {}};
+        for (auto *machine : {&reference, &cpu})
+        {
+            prepare(machine == &reference ? observed : direct, *machine, program);
+            auto state = machine->state();
+            state.im = 1;
+            machine->setState(state);
+        }
+        for (unsigned t = 0; t < 120; ++t)
+        {
+            for (auto *machine : {&reference, &cpu})
+            {
+                machine->setWAIT(t == 1 || t == 2);
+                machine->setBusRequest(t >= 6 && t < 10);
+                machine->setIRQ(t >= 64 && t < 80);
+                machine->setNMI(t == 90);
+            }
+            check(reference.tick() == cpu.tickWithoutObserver(), "Z80 instruction boundary mismatch");
+            const auto &a = reference.pins();
+            const auto &b = cpu.pins();
+            check(a.address == b.address && a.signals == b.signals && a.data == b.data &&
+                      a.addressValid == b.addressValid && a.dataValid == b.dataValid,
+                  "Z80 pin mismatch without clock observer");
+            check(observed.reads == direct.reads && observed.writes == direct.writes &&
+                      observed.portReads == direct.portReads && observed.portWrites == direct.portWrites &&
+                      observed.acknowledgements == direct.acknowledgements,
+                  "Z80 transfer mismatch without clock observer");
+        }
+        check(observed.ticks == 120 && !direct.ticks && observed.acknowledgements == 1 &&
+                  observed.portReads.size() == 1 && observed.portWrites.size() == 1 &&
+                  cpu.state().cycles == reference.state().cycles && architecture(cpu.state()) == architecture(reference.state()),
+              "Unexpected Z80 clock observer effects");
+    }
+
     // WAIT deve adiar a transferência, sem duplicar efeitos ao liberar a linha ou restaurar a fase pendente.
     void waitAndSnapshots()
     {
@@ -475,6 +563,8 @@ namespace
         };
         const WaitCase cases[] = {{"Prefix M1", {0xdd, 0x21, 0x34, 0x12}, 6, 14},
                                   {"JR taken", {0x18, 0xfe}, 6, 12},
+                                  {"LD H,(HL)", {0x66}, 6, 7},
+                                  {"JP P,nn", {0xf2, 0x34, 0x12}, 9, 10},
                                   {"DJNZ taken", {0x10, 0x00}, 7, 13},
                                   {"Memory write", {0x32, 0x00, 0x40}, 12, 13},
                                   {"OUT", {0xd3, 0x40}, 10, 11},
@@ -544,8 +634,10 @@ int main(int argc, char **argv)
             interruptSequences();
             firstFetch();
             finishM1();
+            directBranches();
             relativeBranches();
             sequentialReads();
+            unobservedTicks();
             prefixStateBoundary();
         }
         if (group == "all" || group == "wait")

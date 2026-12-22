@@ -1,4 +1,5 @@
 #include "Systems/Engine.h"
+#include "Systems/EmulationWorker.h"
 #include "Common/Hash.h"
 #include "Systems/Audio.h"
 #include "Systems/FrameCounter.h"
@@ -11,18 +12,15 @@
 #include "Core/Board.h"
 #include <algorithm>
 #include <array>
-#include <condition_variable>
 #include <cstdio>
 #include <exception>
 #include <future>
 #include <iomanip>
 #include <iostream>
 #include <memory>
-#include <mutex>
 #include <set>
 #include <sstream>
 #include <string_view>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -30,59 +28,6 @@ namespace R2MEGA::Systems
 {
     namespace
     {
-        class EmulationWorker
-        {
-        public:
-            EmulationWorker() : thread_([this]
-                                        { run(); }) {}
-
-            ~EmulationWorker()
-            {
-                {
-                    std::lock_guard lock(mutex_);
-                    stopping_ = true;
-                }
-                ready_.notify_one();
-                thread_.join();
-            }
-
-            // A thread principal recolhe o resultado antes de despachar outro lote.
-            std::future<void> submit(std::packaged_task<void()> job)
-            {
-                auto result = job.get_future();
-                {
-                    std::lock_guard lock(mutex_);
-                    job_ = std::move(job);
-                }
-                ready_.notify_one();
-                return result;
-            }
-
-        private:
-            void run()
-            {
-                for (;;)
-                {
-                    std::packaged_task<void()> job;
-                    {
-                        std::unique_lock lock(mutex_);
-                        ready_.wait(lock, [this]
-                                    { return stopping_ || job_.valid(); });
-                        if (!job_.valid())
-                            return;
-                        job = std::move(job_);
-                    }
-                    job();
-                }
-            }
-
-            std::mutex mutex_;
-            std::condition_variable ready_;
-            std::packaged_task<void()> job_;
-            bool stopping_ = false;
-            std::thread thread_;
-        };
-
         const char *consoleRegionName(Core::ConsoleRegion region)
         {
             return region == Core::ConsoleRegion::Japan ? "Japan (NTSC-J)" : "USA (NTSC-U)";
@@ -367,6 +312,10 @@ namespace R2MEGA::Systems
                 audioSettings = settings;
                 if (board)
                     board->setAudioSettings(audioSettings);
+            };
+            emulationCallbacks.raster = [&board, &ditheringFilter](bool enabled)
+            {
+                return board ? board->deferComposition(enabled, ditheringFilter) : nullptr;
             };
             emulationCallbacks.setDitheringFilter = [&ditheringFilter](bool enabled)
             { ditheringFilter = enabled; };

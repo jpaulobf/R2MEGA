@@ -192,6 +192,14 @@ namespace R2MEGA::Core
         vram_.archiveState(ar);
         cram_.archiveState(ar);
         vsram_.archiveState(ar);
+        if (ar.reading())
+        {
+            raster_.reset();
+            pendingLines_.reset();
+            captured_ = captureWidth_ = 0;
+        }
+        else
+            materialize();
         ar(rgbPalette_, pixels_);
         for (auto &row : dithering_->samples)
             for (auto &sample : row)

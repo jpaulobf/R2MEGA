@@ -306,9 +306,22 @@ namespace
             std::ofstream("resources/renderer.ini") << "software\n";
             std::array<std::uint32_t, 320 * 224> pixels{};
             Window::VideoStatus status;
+            auto raster = std::make_unique<R2MEGA::Core::VideoRaster>();
+            bool direct = false;
+            EmulationCallbacks callbacks;
+            bool smooth = false;
+            callbacks.setDitheringFilter = [&](bool enabled)
+            { smooth = enabled; };
+            callbacks.setTransparencyFilter = [&](bool enabled)
+            { raster->transparencyReady = enabled; };
+            callbacks.raster = [&](bool enabled)
+            {
+                direct = enabled;
+                return enabled ? raster.get() : nullptr;
+            };
             Window window({}, [&]
-                          { return pixels.data(); }, {}, [&]
-                          { return status; });
+                          { require(!direct, "GPU requested CPU framebuffer"); return pixels.data(); }, {}, [&]
+                          { return status; }, {}, std::move(callbacks));
             window.open();
             const auto openRenderMenu = [&]
             {
@@ -339,6 +352,70 @@ namespace
             };
 #ifdef _WIN32
             testShaderMenu(window, status, pixels, hardware);
+            if (hardware)
+            {
+                for (unsigned y = 0; y < 224; ++y)
+                    std::copy_n(pixels.data() + 320 * y, 320, raster->fallback[y].begin());
+                activateMenu(window, "Render with GPU", "Display");
+                require(window.processEvents(), "Window closed on GPU activation");
+                window.render();
+                require(direct, "GPU composition did not start");
+                for (auto item : {"Smooth Dithering", "Enable Transparency", "Smooth Dithering", "Smooth Dithering"})
+                {
+                    activateMenu(window, item, "Display");
+                    require(window.processEvents(), "Window closed on filter switch");
+                    window.render();
+                    require(direct, "Filter disabled GPU composition");
+                }
+                require(smooth && raster->transparencyReady, "GPU filters did not activate");
+                for (int repeat = 0; repeat < 2; ++repeat)
+                {
+                    require(!window.synchronizeVSync(true), "GPU fast-forward kept VSync");
+                    window.render();
+                    require(window.synchronizeVSync(false), "GPU did not restore VSync");
+                    window.render();
+                }
+                activateMenu(window, "VSync", "Display");
+                require(window.processEvents() && !window.synchronizeVSync(false), "VSync preference stayed on");
+                require(!window.synchronizeVSync(true), "Fast-forward with VSync off failed");
+                window.render();
+                require(!window.synchronizeVSync(false), "GPU changed disabled VSync preference");
+                window.render();
+                activateMenu(window, "VSync", "Display");
+                require(window.processEvents() && window.synchronizeVSync(false), "GPU VSync toggle failed");
+                unsigned handoffs = 0;
+                window.render([&]
+                              { ++handoffs; });
+                require(handoffs == 1, "GPU frame must release the board exactly once");
+                for (unsigned w : {256u, 320u})
+                {
+                    status.width = w;
+                    for (auto *name : {"Gauss Scanlines", "HQ2", "CRT", "CRT 3D", "ScaleFX"})
+                    {
+                        activateMenu(window, "Shaders", "Display");
+                        auto *menu = ImGui::FindWindowByName("###Menu_01");
+                        require(menu && menu->Active, "Shaders submenu missing");
+                        ImGui::ActivateItemByID(menu->GetID(name));
+                        window.render();
+                        require(window.processEvents() && direct, "Shader disabled GPU");
+                        handoffs = 0;
+                        window.render([&]
+                                      { ++handoffs; });
+                        require(handoffs == 1, "Shader frame must release the board exactly once");
+                    }
+                }
+                activateMenu(window, "Render with GPU", "Display");
+                require(window.processEvents(), "Window closed on GPU deactivation");
+                window.render();
+                require(!direct && std::string_view(SDL_GetRendererName(SDL_GetRenderer(mainWindow()))) == "software",
+                        "Previous renderer was not restored");
+                activateMenu(window, "Shaders", "Display");
+                auto *menu = ImGui::FindWindowByName("###Menu_01");
+                require(menu && menu->Active, "Missing shader menu");
+                ImGui::ActivateItemByID(menu->GetID("None"));
+                window.render();
+                window.processEvents();
+            }
 #endif
             // Optional desktop test. The default CTest run uses the dummy video driver.
             if (hardware)

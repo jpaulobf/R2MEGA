@@ -49,7 +49,10 @@ You can find the packages on the [R2MEGA releases page](https://github.com/jpaul
   (**F5**) to save your progress and **File > Load State** (**F6**) to resume
   from that slot. This build accepts only version 14 save states.
 - To speed up the game, turn on **Hacks > Enable Fast-Forward** and hold **Tab**
-  or the gamepad's **R2** (right trigger).
+  or the gamepad's **R2** (right trigger). With **Render with GPU** enabled,
+  fast-forward requests immediate presentation on supported devices. This may
+  cause screen tearing until you release the button. Normal play keeps your
+  VSync preference.
 - To reduce CPU-bound slowdown, turn on **Hacks > Enable CPU Overclock** and set
   **CPU Clock** from 100% to 200% in 1% steps. The setting is off by default and
   speeds up the 68000 while preserving video and audio clocks. Some games may
@@ -131,8 +134,13 @@ original keys in the dialog.
 - **Shaders (Windows).** In **Display > Shaders**, choose **Gauss Scanlines**,
   **HQ2**, **CRT**, **CRT 3D** or **ScaleFX**. Choose **None** (the default)
   to turn the shader off. Gauss Scanlines adapts to 256- and 320-pixel games.
-  Shaders use Direct3D 11 independently of the selected SDL renderer. Keep
-  the `shaders` folder next to `R2MEGA.exe`.
+  Shaders use Direct3D 12 with direct GPU composition and Direct3D 11
+  with CPU composition. Keep the `shaders` folder next to `R2MEGA.exe`.
+- **Render with GPU (Windows, experimental).** Enable this option under
+  **Display** for H32 and H40 composition on Direct3D 12. It defaults to off.
+  Smooth Dithering and Enable Transparency can run independently or together
+  on the GPU, before scanlines and the five shader presets. See the
+  [VDP GPU notes](docs/VDPGPU.md) for testing and limitations.
 - **VSync.** **Display > VSync** is on by default and helps prevent screen
   tearing during movement.
 - **Renderer.** **Display > Render** switches between Software, DirectX 11,

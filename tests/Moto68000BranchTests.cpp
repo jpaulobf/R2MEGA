@@ -32,6 +32,53 @@ static void tick(Moto68000 &cpu, unsigned cycles)
         cpu.clock();
 }
 
+static void testByteAndBranch()
+{
+    struct PollBus : Bus
+    {
+        unsigned waits = 2;
+        std::uint8_t value = 0x80;
+        bool tryReadByte(std::uint32_t address, std::uint8_t &result) override
+        {
+            require(address == 0xffff81);
+            if (waits)
+            {
+                --waits;
+                return false;
+            }
+            reads.push_back(address);
+            result = value;
+            return true;
+        }
+    } bus;
+    bus.words[4] = 0x4a38; // TST.B ($FF81).W
+    bus.words[5] = 0xff81;
+    bus.words[6] = 0x66fa; // BNE.S para 8
+    bus.words[7] = 0x7001;
+    bus.words[8] = 0x4e71;
+    Moto68000 cpu(bus);
+    Moto68000::State state{};
+    state.pc = 8;
+    state.sr = 0x0017;
+    state.prefetch = {bus.words[4], bus.words[5]};
+    cpu.restoreInstructionBoundary(state, 0x1000, 0x2000);
+    tick(cpu, 8);
+    require(cpu.pins().waiting && cpu.pins().functionCode == 1 && cpu.pins().lowerDataStrobe &&
+            !cpu.pins().upperDataStrobe && cpu.state().sr == 0x0017);
+    cpu.clock();
+    bus.value = 0; // A primeira leitura já foi confirmada. Só a segunda deve ver zero.
+    tick(cpu, 5);
+    require(cpu.atInstructionBoundary() && cpu.state().pc == 12 && cpu.state().sr == 0x0018);
+    tick(cpu, 10);
+    require(cpu.atInstructionBoundary() && cpu.state().pc == 8);
+    tick(cpu, 12);
+    require(cpu.atInstructionBoundary() && cpu.state().pc == 12 && cpu.state().sr == 0x0014);
+    tick(cpu, 8);
+    require(cpu.atInstructionBoundary() && cpu.state().pc == 14 && cpu.state().instructions == 4);
+    require(cpu.state().prefetch[0] == 0x7001 && cpu.state().prefetch[1] == 0x4e71);
+    require(bus.reads == std::vector<std::uint32_t>{12, 0xffff81, 14, 8, 10, 12, 0xffff81, 14, 16});
+}
+
 static void delayedBranchPrefetch()
 {
     struct DelayedBus : Bus
@@ -79,6 +126,7 @@ static void delayedBranchPrefetch()
 
 int main()
 {
+    testByteAndBranch();
     delayedBranchPrefetch();
     // Valores esperados com C=V=0 para N, Z e resultado positivo não nulo.
     constexpr std::array<unsigned, 3> conditions{

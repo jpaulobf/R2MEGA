@@ -5,11 +5,14 @@
 #include <string>
 #include <vector>
 
+struct SDL_Renderer;
+struct SDL_Texture;
+
 namespace R2MEGA::Window
 {
     // Executa os passes dos presets de vídeo em sequência. O nome é histórico:
     // além do NTSC, a implementação atende aos outros presets integrados.
-    // Atualmente o backend usa Direct3D 11 no Windows; nas demais plataformas
+    // Usa Direct3D 11 ou SDL GPU no Windows; nas demais plataformas
     // initialize e render informam que o backend não está disponível.
     class NtscShaderPipeline
     {
@@ -20,7 +23,9 @@ namespace R2MEGA::Window
         // Lê o .cgp, prepara os recursos e compila os shaders. Retorna false
         // com o diagnóstico em error se alguma etapa falhar. Uma nova
         // inicialização só substitui a pipeline anterior quando tem sucesso.
-        bool initialize(const std::filesystem::path &preset, std::string &error);
+        bool initialize(const std::filesystem::path &preset, std::string &error, SDL_Renderer *renderer = nullptr);
+        // Textura emprestada, válida até a próxima renderização ou destruição da pipeline.
+        SDL_Texture *renderDirect(SDL_Texture *input, ShaderPassSize viewport, std::string &error);
 
         // Processa uma imagem ARGB8888. pixels aponta para o primeiro pixel
         // da área de origem e pitchPixels é a distância entre linhas em pixels,

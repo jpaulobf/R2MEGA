@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <utility>
+#include <type_traits>
 
 namespace R2MEGA::Core
 {
@@ -79,6 +80,9 @@ namespace R2MEGA::Core
 
     void VDP::reset()
     {
+        raster_.reset();
+        pendingLines_.reset();
+        captured_ = captureWidth_ = 0;
         cycleInLine_ = 0;
         line_ = 0;
         frame_ = 0;
@@ -134,21 +138,22 @@ namespace R2MEGA::Core
         clockRaster();
     }
 
-    void VDP::selectRasterSchedule()
+    void VDP::selectRasterSchedule() const
     {
         static_assert(verticalScrollCycle < activeStart && verticalInterruptCycleH40 < activeStart);
         static_assert(h40MasterCyclesPerDot <= masterCyclesPerDot);
         // O bit alto marca um dot que pode ser processado diretamente.
         // Os demais bits indicam quantos clocks o scheduler pode pular.
         static_assert(maxRasterBatch < dotFlag);
-        constexpr auto makeDistances = [](bool visible, bool firstVBlank, bool h40, bool video = true)
+        constexpr auto makeDistances = [](bool visible, bool firstVBlank, bool h40, unsigned step = 1)
         {
             std::array<std::uint8_t, masterCyclesPerLine> result{};
             unsigned distance = 0, flag = 0;
             for (unsigned cycle = masterCyclesPerLine; cycle-- != 0;)
             {
+                const unsigned period = step * (h40 ? h40MasterCyclesPerDot : masterCyclesPerDot);
                 const bool dot = visible && (cycle == activeStart ||
-                                             (video && cycle > activeStart && atRasterDot(cycle - activeStart, h40)));
+                                             (period && cycle > activeStart && (cycle - activeStart) % period == 0));
                 const bool event = dot || cycle == activeStart - 1 ||
                                    (visible && cycle == verticalScrollCycle) ||
                                    cycle == (h40 ? horizontalInterruptCycleH40 : horizontalInterruptCycle) ||
@@ -173,9 +178,13 @@ namespace R2MEGA::Core
         static constexpr auto vblank40 = makeDistances(false, false, true);
 
         // Em H32, mesmo sem saída, os dots mantêm o atraso do bit de exibição.
-        static constexpr auto headless40 = makeDistances(true, false, true, false);
+        static constexpr auto headless40 = makeDistances(true, false, true, 0);
+        static constexpr auto groups32 = makeDistances(true, false, false, 16);
+        static constexpr auto groups40 = makeDistances(true, false, true, 16);
         const bool h40 = (registers_[12] & 1) != 0;
-        if (line_ < visibleLines)
+        if (captureWidth_)
+            rasterSchedule_ = (h40 ? groups40 : groups32).data();
+        else if (line_ < visibleLines)
             rasterSchedule_ = (!h40 ? h32Distances : videoOutputEnabled_ ? h40Distances
                                                                          : headless40)
                                   .data();
@@ -237,6 +246,8 @@ namespace R2MEGA::Core
         }
         if (++cycleInLine_ != masterCyclesPerLine)
             return;
+        if (captured_)
+            finishCapture();
         if (line_ < visibleLines || line_ == linesPerFrame - 1)
         {
             advanceSprites(masterCyclesPerLine);
@@ -269,8 +280,232 @@ namespace R2MEGA::Core
         ++frame_;
     }
 
+    const VideoRaster *VDP::deferComposition(bool enable, bool smooth)
+    {
+        if (!enable)
+        {
+            materialize();
+            raster_.reset();
+            return nullptr;
+        }
+        if (!raster_)
+        {
+            finishCapture();
+            raster_ = std::make_unique<VideoRaster>();
+            for (unsigned y = 0; y < height; ++y)
+                std::copy_n(pixels_.data() + y * width, width, raster_->fallback[y].begin());
+        }
+        finishCapture();
+        raster_->transparencyReady = transparency_ && !interlaceMode2() && frame_ >= transparency_->firstCompleteFrame;
+        // A rewind snapshot can contain the final filtered image without its layer history.
+        const unsigned visible = visibleWidth();
+        if (transparency_ && !raster_->transparencyReady &&
+            transparency_->outputPosition == std::array<std::uint64_t, 5>{frame_, line_, cycleInLine_, visible, smooth})
+            return nullptr;
+        if (smooth || raster_->transparencyReady)
+        {
+            for (unsigned y = 0; y < height; ++y)
+            {
+                auto &row = raster_->lines[y];
+                if (row.count >= visible)
+                    continue;
+                if (raster_->suffix.empty())
+                    raster_->suffix.resize(width * height);
+                for (unsigned x = row.count; x < visible; ++x)
+                {
+                    auto &dst = raster_->suffix[y * width + x];
+                    const auto &bg = dithering_->samples[y][x];
+                    dst = {};
+                    dst.background = bg.color;
+                    dst.flags = (unsigned(bg.sourceX) << 16) | (dithering_->visibleSprites[y][x] ? 32768u : 0u);
+                    if (!row.count && bg.fromPlane())
+                        row.scroll[bg.plane()] = (x - bg.sourceX) & 1023;
+                    if (!raster_->transparencyReady)
+                        continue;
+                    const auto &src = transparency_->samples[y][x];
+                    for (unsigned p = 0; p < 2; ++p)
+                    {
+                        const auto &layer = src.planes[p];
+                        const auto &dot = layer.pixel;
+                        dst.geometry[p] = dot.color | (dot.priority << 6) | (layer.fromPlane << 7) |
+                                          (unsigned(dot.sourceX) << 8) | (unsigned(dot.sourceY) << 18);
+                        dst.colors[p] = layer.color;
+                        if (!row.count && layer.fromPlane)
+                            row.scroll[p] = (x - dot.sourceX) & 1023;
+                    }
+                    dst.flags |= src.spriteIndex | (src.spritePriority << 6) | (src.shadowHighlight << 14);
+                    dst.sprite = src.sprite;
+                    dst.backdrop = src.backdrop;
+                }
+            }
+        }
+        return raster_.get();
+    }
+
+    void VDP::capturePair(unsigned group)
+    {
+        // Pattern fetch already applied the tile address, flips and source Y.
+        // Keep only composition inputs so identical plane rows can share an offset.
+        for (unsigned p = 0; p < 2; ++p)
+        {
+            const auto &src = planes_.pairs[p][group];
+            auto &dst = working_.pairs[p][group];
+            dst.pattern = src.pattern;
+            dst.attribute[0] = src.attribute[0] & 0xe000;
+            dst.attribute[1] = src.attribute[1] & 0xe000;
+            dst.sourceY = transparency_ ? src.sourceY : 0;
+            dst.window = src.window;
+        }
+    }
+
+    bool VDP::captureGroup(unsigned x, bool showDisplay)
+    {
+        if (x != captured_ || planes_.next < 4 + 2 * (x >> 4))
+        {
+            finishCapture();
+            return false;
+        }
+        if (!x)
+        {
+            // H32 can only skip dots while the 16-bit display delay is stable.
+            if (visibleWidth() == h32Width && displayHistory_ != (displayEnabled() ? 0xffff : 0))
+                return false;
+            captureY_ = line_;
+            captureWidth_ = visibleWidth();
+            selectRasterSchedule();
+        }
+        // A CPU usa diretamente os pares já lidos. Só a GPU precisa
+        // conservar cópias depois que começar a próxima linha.
+        if (!raster_)
+        {
+            captured_ += 16;
+            return true;
+        }
+        if (!x)
+        {
+            working_.palette = rgbPalette_;
+            working_.scroll = lineHorizontalScroll_;
+            working_.flags = ((registers_[7] & 63) << 8) | ((registers_[12] & 8) << 11) | layerMask_;
+            capturePair(0);
+        }
+        capturePair(1 + (x >> 4));
+        // Sprite fetch completed before activeStart. Only display state can
+        // change within this group. A write trims the speculative suffix.
+        for (unsigned i = x; i < x + 16; ++i)
+        {
+            const auto sprite = spriteLine_[i];
+            working_.dots[i] = std::uint8_t(sprite.color | (sprite.priority << 6) | (showDisplay << 7));
+        }
+        captured_ += 16;
+        return true;
+    }
+
+    void VDP::composeCpuPrefix(unsigned y, unsigned count) const
+    {
+        auto &samples = dithering_->samples[y];
+        auto &sprites = dithering_->visibleSprites[y];
+        sprites.reset();
+        std::fill(samples.begin() + count, samples.end(), BackgroundSample{});
+        auto *out = pixels_.data() + y * width;
+        const unsigned backdrop = registers_[7] & 63;
+        if (!displayEnabled())
+        {
+            const auto color = rgbPalette_[backdrop] | 0xff000000u;
+            std::fill_n(samples.begin(), count, BackgroundSample{color});
+            std::fill_n(out, count, color);
+            return;
+        }
+        for (unsigned x = 0; x < count; ++x)
+        {
+            const auto sample = renderSample<false>(x, true, nullptr, planes_.pairs, lineHorizontalScroll_,
+                                                    rgbPalette_, backdrop, registers_[12] & 8, spriteLine_[x], renderLayers_);
+            samples[x] = sample.background;
+            if (sample.spriteColor)
+                sprites.set(x);
+            out[x] = sample.spriteColor ? sample.spriteColor : sample.background.color | 0xff000000u;
+        }
+    }
+
+    void VDP::finishCapture() const
+    {
+        if (!captured_)
+            return;
+        if (cycleInLine_ < masterCyclesPerLine)
+        {
+            const unsigned period = captureWidth_ == width ? h40MasterCyclesPerDot : masterCyclesPerDot;
+            const unsigned elapsed = cycleInLine_ - activeStart;
+            captured_ = std::min(captured_, (elapsed + period - 1) / period);
+        }
+        const auto y = captureY_;
+        if (!raster_)
+        {
+            composeCpuPrefix(y, captured_);
+            captured_ = captureWidth_ = 0;
+            selectRasterSchedule();
+            return;
+        }
+        auto &line = raster_->lines[y];
+        if (captured_ < width)
+        {
+            // H32 mantém a margem do quadro anterior. Uma pausa pode cortar qualquer linha.
+            if (pendingLines_[y] && captured_ < line.count)
+                materializeLine(y);
+            std::fill(dithering_->samples[y].begin() + captured_, dithering_->samples[y].end(), BackgroundSample{});
+            dithering_->visibleSprites[y].reset();
+            if (transparency_)
+                std::fill(transparency_->samples[y].begin() + captured_, transparency_->samples[y].end(), TransparencySample{});
+            std::copy(pixels_.begin() + y * width + captured_, pixels_.begin() + (y + 1) * width,
+                      raster_->fallback[y].begin() + captured_);
+        }
+        working_.count = captured_;
+        line = working_;
+        pendingLines_.set(y);
+        captured_ = captureWidth_ = 0;
+        selectRasterSchedule();
+    }
+
+    void VDP::materializeLine(unsigned y) const
+    {
+        const auto &line = raster_->lines[y];
+        auto &samples = dithering_->samples[y];
+        auto &sprites = dithering_->visibleSprites[y];
+        const auto flags = line.flags;
+        const Common::RenderLayers layers{bool(flags & 32768), bool(flags & 65536), bool(flags & 131072), bool(flags & 262144)};
+        for (unsigned x = 0; x < line.count; ++x)
+        {
+            const auto d = line.dots[x];
+            auto *target = transparency_ ? &transparency_->samples[y][x] : nullptr;
+            if (target)
+                *target = {};
+            const auto render = [&](auto capture)
+            {
+                return renderSample<decltype(capture)::value>(x, d & 128, target, line.pairs, line.scroll,
+                                                              line.palette, (flags >> 8) & 63, flags & 16384, {std::uint8_t(d & 63), bool(d & 64)}, layers);
+            };
+            const auto sample = target ? render(std::true_type{}) : render(std::false_type{});
+            samples[x] = sample.background;
+            sprites[x] = sample.spriteColor != 0;
+            pixels_[y * width + x] = sample.spriteColor ? sample.spriteColor : sample.background.color | 0xff000000u;
+        }
+        pendingLines_.reset(y);
+    }
+
+    void VDP::materialize() const
+    {
+        finishCapture();
+        if (!raster_)
+            return;
+        if (pendingLines_.any())
+            for (unsigned y = 0; y < height; ++y)
+                if (pendingLines_[y])
+                    materializeLine(y);
+    }
+
     void VDP::clockDot(unsigned offset, bool h40)
     {
+        // Single-cycle clocks bypass the event table used by advanceRaster.
+        if (captureWidth_ && offset % (16 * (h40 ? h40MasterCyclesPerDot : masterCyclesPerDot)))
+            return;
         bool showDisplay = displayEnabled();
         if (!h40)
         {
@@ -285,6 +520,19 @@ namespace R2MEGA::Core
         const auto x = h40 ? offset / h40MasterCyclesPerDot : offset / masterCyclesPerDot;
         if (planes_.next < 4 + 2 * (x >> 4))
             advancePlanes(activeStart + offset + 1);
+        if ((raster_ || !transparency_) && (!x || captured_) && captureGroup(x, showDisplay))
+            return;
+        if (raster_)
+        {
+            auto &line = raster_->lines[line_];
+            if (x < line.count)
+            {
+                if (pendingLines_[line_])
+                    materializeLine(line_);
+                std::copy_n(pixels_.data() + line_ * width + x, width - x, raster_->fallback[line_].begin() + x);
+                line.count = x;
+            }
+        }
         auto &samples = dithering_->samples[line_];
         auto &visibleSprites = dithering_->visibleSprites[line_];
         auto *transparencyRow = transparency_ ? &transparency_->samples[line_] : nullptr;
@@ -295,12 +543,18 @@ namespace R2MEGA::Core
             if (transparencyRow)
                 transparencyRow->fill({});
         }
-        const auto sample = transparencyRow ? renderSample<true>(x, showDisplay, &(*transparencyRow)[x])
-                                            : renderSample<false>(x, showDisplay, nullptr);
+        const auto render = [&](auto capture)
+        {
+            return renderSample<decltype(capture)::value>(x, showDisplay, transparencyRow ? &(*transparencyRow)[x] : nullptr,
+                                                          planes_.pairs, lineHorizontalScroll_, rgbPalette_, registers_[7] & 63, registers_[12] & 8, spriteLine_[x], renderLayers_);
+        };
+        const auto sample = transparencyRow ? render(std::true_type{}) : render(std::false_type{});
         samples[x] = sample.background;
         visibleSprites[x] = sample.spriteColor != 0;
         pixels_[line_ * width + x] = sample.spriteColor ? sample.spriteColor
                                                         : sample.background.color | 0xff000000u;
+        if (raster_)
+            raster_->fallback[line_][x] = pixels_[line_ * width + x];
     }
 
     std::uint16_t VDP::readStatus()
@@ -501,12 +755,12 @@ namespace R2MEGA::Core
     }
 
     template <unsigned plane, bool window>
-    VDP::PlanePixel VDP::planePixel(unsigned x) const
+    VDP::PlanePixel VDP::planePixel(unsigned x, const VideoRaster::Pairs &tiles, const VideoRaster::Scroll &scrolls)
     {
-        const unsigned scroll = window ? 0 : lineHorizontalScroll_[plane];
+        const unsigned scroll = window ? 0 : scrolls[plane];
         const unsigned sourceX = (x - scroll) & (horizontalScrollWidth - 1);
         unsigned group = (x + 16 - (scroll & 15)) >> 4;
-        const auto &pairs = planes_.pairs[plane];
+        const auto &pairs = tiles[plane];
         // Ao sair da Window à esquerda, o primeiro par de A se repete
         // na parte deslocada porque o par anterior pertence à Window.
         if (!plane && !window && pairs[group].window)
@@ -707,32 +961,37 @@ namespace R2MEGA::Core
     }
 
     template <bool capture>
-    VDP::RasterSample VDP::renderSample(unsigned x, bool showDisplay, TransparencySample *transparency)
+    VDP::RasterSample VDP::renderSample(unsigned x, bool showDisplay, TransparencySample *transparency,
+                                        const VideoRaster::Pairs &tiles, const VideoRaster::Scroll &scrolls,
+                                        const VideoRaster::Palette &palette, unsigned backdropIndex,
+                                        bool shadowHighlight, SpritePixel sprite, const Common::RenderLayers &layers)
     {
+        const auto paletteColor = [&](unsigned index)
+        { return palette[index] | 0xff000000u; };
+        const auto backdrop = paletteColor(backdropIndex);
         if (!showDisplay)
-            return {{backdropColor()}};
-        const bool shadowHighlight = (registers_[12] & 8) != 0;
-        const auto sprite = renderLayers_.sprites ? spriteLine_[x] : SpritePixel{};
+            return {{backdrop}};
+        if (!layers.sprites)
+            sprite = {};
         const auto spriteColor = sprite.color ? paletteColor(sprite.color) : 0;
-        const bool window = planes_.pairs[0][1 + (x >> 4)].window;
+        const bool window = tiles[0][1 + (x >> 4)].window;
         PlanePixel a;
         if (window)
         {
-            if (renderLayers_.window)
-                a = planePixel<0, true>(x);
+            if (layers.window)
+                a = planePixel<0, true>(x, tiles, scrolls);
         }
-        else if (renderLayers_.planeA)
-            a = planePixel<0>(x);
+        else if (layers.planeA)
+            a = planePixel<0>(x, tiles, scrolls);
         PlanePixel b;
         // A captura precisa de B mesmo sob pixels opacos de A com prioridade alta.
-        if (renderLayers_.planeB && (capture || !(a.color && a.priority)))
-            b = planePixel<1>(x);
+        if (layers.planeB && (capture || !(a.color && a.priority)))
+            b = planePixel<1>(x, tiles, scrolls);
 
-        const auto backdrop = backdropColor();
         if constexpr (capture)
         {
-            transparency->planes[0] = {a.color ? paletteColor(a.color) : 0, a, !window && renderLayers_.planeA};
-            transparency->planes[1] = {b.color ? paletteColor(b.color) : 0, b, renderLayers_.planeB};
+            transparency->planes[0] = {a.color ? paletteColor(a.color) : 0, a, !window && layers.planeA};
+            transparency->planes[1] = {b.color ? paletteColor(b.color) : 0, b, layers.planeB};
             transparency->sprite = spriteColor;
             transparency->spriteIndex = sprite.color;
             transparency->spritePriority = sprite.priority;
@@ -745,7 +1004,7 @@ namespace R2MEGA::Core
         BackgroundSample background{backdrop};
         if (plane.color)
             background = useA && window ? BackgroundSample{paletteColor(plane.color)}
-                                        : backgroundSample(plane, useA ? 0 : 1);
+                                        : BackgroundSample{palette[plane.color] | ((1u + !useA + 2u * plane.priority) << 24), plane.sourceX};
         // A prioridade dos planos afeta a intensidade mesmo nos pixels transparentes.
         const bool shadow = shadowHighlight && !a.priority && !b.priority;
         if (shadow)
@@ -773,13 +1032,6 @@ namespace R2MEGA::Core
         return spriteColor;
     }
 
-    VDP::BackgroundSample VDP::backgroundSample(PlanePixel pixel, unsigned plane) const
-    {
-        // Usa o byte alto para guardar plano e prioridade. Janela e backdrop ficam com $FF.
-        const auto source = 1u + plane + 2u * pixel.priority;
-        return {rgbPalette_[pixel.color] | (source << 24), pixel.sourceX};
-    }
-
     void VDP::DitheringColumns::index(const BackgroundRow &row, unsigned visible)
     {
         for (auto &plane : columns)
@@ -791,6 +1043,7 @@ namespace R2MEGA::Core
 
     void VDP::beginTransparencyCapture()
     {
+        materialize();
         transparency_ = std::make_unique<TransparencyFrame>();
         transparency_->firstCompleteFrame = frame_ + ((line_ == 0 && cycleInLine_ == 0) ? 1 : 2);
     }
@@ -1074,6 +1327,7 @@ namespace R2MEGA::Core
 
     const VDP::Pixels &VDP::transparencyPixels(bool smoothDithering) const
     {
+        materialize();
         if (!transparency_ || interlaceMode2())
             return smoothDithering ? filteredPixels() : pixels_;
 
@@ -1124,6 +1378,7 @@ namespace R2MEGA::Core
 
     const VDP::Pixels &VDP::filteredPixels() const
     {
+        materialize();
         const auto visible = visibleWidth();
         const std::array<std::uint64_t, 4> position{frame_, line_, cycleInLine_, visible};
         auto &frame = *dithering_;
@@ -1319,11 +1574,6 @@ namespace R2MEGA::Core
         }
     }
 
-    std::uint32_t VDP::backdropColor() const
-    {
-        return paletteColor(registers_[7] & 0x3f);
-    }
-
     unsigned VDP::writeControl(std::uint16_t value)
     {
         // Mesmo a primeira metade do comando substitui a seleção anterior.
@@ -1346,6 +1596,10 @@ namespace R2MEGA::Core
                     if (index == 0 && (enabled & 0x02))
                         latchedHv_ = readHvCounter();
                     advancePlanes(cycleInLine_);
+                    if (captured_ && ((index == 1 && ((oldValue ^ value) & 64)) ||
+                                      (index == 7 && ((oldValue ^ value) & 63)) ||
+                                      (index == 12 && ((oldValue ^ value) & 9))))
+                        finishCapture();
                     registers_[index] = std::uint8_t(value);
                     // Evita perder a borda ao sair de H40 no intervalo entre
                     // os dois disparos. As travas impedem um segundo disparo.
@@ -1496,6 +1750,8 @@ namespace R2MEGA::Core
             const auto red = ((value >> 1) & 7) * 36u;
             const auto green = ((value >> 5) & 7) * 36u;
             const auto blue = ((value >> 9) & 7) * 36u;
+            if (captured_)
+                finishCapture();
             rgbPalette_[index] = (red << 16) | (green << 8) | blue;
             break;
         }

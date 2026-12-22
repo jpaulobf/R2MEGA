@@ -81,6 +81,7 @@ namespace R2MEGA::Core
         TransferResult transfer(std::uint32_t address, bool byte, bool write,
                                 std::uint16_t value, unsigned functionCode,
                                 bool clockAddressError = false);
+        TransferResult sampleTransfer(std::uint32_t address, bool byte, bool write, std::uint16_t value);
         TransferResult readWordCycle(std::uint32_t address, unsigned functionCode,
                                      bool clockAddressError = false);
         void beginException(unsigned vector, std::uint32_t savedPc, bool longFrame,
@@ -90,6 +91,9 @@ namespace R2MEGA::Core
         void clockException();
         void clockPrefetch();
         void continuePrefetch();
+        void beginBranch(unsigned condition, int displacement, bool wordDisplacement);
+        void clockBranch();
+        void clockTestByteAbsolute();
         void clockInterruptAcknowledge();
         void clockReturn();
         void writeStatusRegister(std::uint16_t value);
@@ -120,6 +124,15 @@ namespace R2MEGA::Core
         unsigned resetRead_ = 6;
         unsigned startupCycles_ = 0;
         unsigned busPhase_ = 0;
+        // Dados derivados da instrução. Ao carregar um estado parcial,
+        // a própria instrução retoma a transferência em busPhase_.
+        struct
+        {
+            std::uint32_t address;
+            std::uint16_t value;
+            bool byte;
+            bool active;
+        } transferLatch_{};
         std::uint16_t pendingWord_ = 0;
         M68KPins pins_;
         bool branchActive_ = false;
