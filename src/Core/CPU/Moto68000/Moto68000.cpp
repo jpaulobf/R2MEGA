@@ -2,11 +2,15 @@
 #include "Core/State/StateArchive.h"
 #include "Core/Bus/M68KBus.h"
 #include <stdexcept>
+#include <utility>
 
 namespace R2MEGA::Core
 {
     void Moto68000::archiveState(StateArchive &ar)
     {
+        // O sequenciador salvo já contém tudo para retomar qualquer fase.
+        if (ar.reading())
+            transferLatch_.active = false;
         ar(state_.data, state_.address, state_.pc, state_.prefetch, state_.instructions, state_.sr,
            state_.cycles);
         ar(lastException_.serial, lastException_.vector, lastException_.pc, lastException_.opcode,
@@ -159,7 +163,7 @@ namespace R2MEGA::Core
                                (carry ? 0x01 : 0))};
         }
 
-        bool branchCondition(unsigned condition, std::uint16_t sr)
+        constexpr bool evaluateCondition(unsigned condition, std::uint16_t sr)
         {
             const bool n = (sr & 8) != 0, z = (sr & 4) != 0;
             const bool v = (sr & 2) != 0, c = (sr & 1) != 0;
@@ -202,7 +206,21 @@ namespace R2MEGA::Core
             }
         }
 
-        bool validMoveOperands(std::uint16_t opcode)
+        // Bcc, DBcc e Scc dependem apenas dos quatro bits NZVC.
+        bool branchCondition(unsigned condition, std::uint16_t sr)
+        {
+            static constexpr auto conditions = []
+            {
+                std::array<std::array<bool, 16>, 16> table{};
+                for (unsigned cc = 0; cc < 16; ++cc)
+                    for (unsigned flags = 0; flags < 16; ++flags)
+                        table[cc][flags] = evaluateCondition(cc, flags);
+                return table;
+            }();
+            return conditions[condition][sr & 15];
+        }
+
+        constexpr bool validMoveOperands(std::uint16_t opcode)
         {
             const bool byte = (opcode >> 12) == 1;
             const unsigned sourceMode = (opcode >> 3) & 7, sourceReg = opcode & 7;
@@ -219,6 +237,210 @@ namespace R2MEGA::Core
             return (registerSource || memorySource || immediate) &&
                    (registerTarget || memoryTarget);
         }
+
+        enum class OpcodeGroup : std::uint8_t
+        {
+            Common,
+            Move,
+            System,
+            ExceptionReturn,
+            Trap,
+            Rts,
+            Link,
+            Jump,
+            ShortBranch,
+            WordBranch,
+            Bsr,
+            Dbcc,
+            Scc,
+            QuickRegister,
+            Quick,
+            Chk,
+            MultiplyDivide,
+            Pea,
+            Lea,
+            Cmpm,
+            Unary,
+            TestByteAbsolute,
+            TestClearCompare,
+            Status,
+            Movep,
+            Movem,
+            Bit,
+            MoveUsp,
+            Register,
+            Shift,
+            ImmediateStatus,
+            ImmediateCompare,
+            ImmediateLogic,
+            Decimal,
+            Logic,
+            ImmediateArithmetic,
+            ExtendedArithmetic,
+            Arithmetic,
+            Illegal,
+        };
+
+        // A primeira máscara correspondente tem prioridade sobre as mais gerais.
+        constexpr OpcodeGroup decodeOpcode(std::uint16_t opcode)
+        {
+            if (opcode == 0x4a38)
+                return OpcodeGroup::TestByteAbsolute;
+            if (opcode == 0x4e71 || (opcode & 0xf100) == 0x7000)
+                return OpcodeGroup::Common;
+            const auto family = opcode >> 12;
+            if (family >= 1 && family <= 3)
+                return validMoveOperands(opcode) ? OpcodeGroup::Move : OpcodeGroup::Illegal;
+            if (opcode == 0x4e70 || opcode == 0x4e72 || opcode == 0x4e76)
+                return OpcodeGroup::System;
+            if (opcode == 0x4e73 || opcode == 0x4e77)
+                return OpcodeGroup::ExceptionReturn;
+            if ((opcode & 0xfff0) == 0x4e40 ||
+                opcode == 0x4afa || opcode == 0x4afb || opcode == 0x4afc ||
+                (opcode & 0xf000) == 0xa000 || (opcode & 0xf000) == 0xf000)
+                return OpcodeGroup::Trap;
+            if (opcode == 0x4e75)
+                return OpcodeGroup::Rts;
+            if ((opcode & 0xfff8) == 0x4e50 || (opcode & 0xfff8) == 0x4e58)
+                return OpcodeGroup::Link;
+            if ((opcode & 0xffc0) == 0x4e80 || (opcode & 0xffc0) == 0x4ec0)
+                return OpcodeGroup::Jump;
+            if ((opcode & 0xff00) == 0x6100)
+                return OpcodeGroup::Bsr;
+            if ((opcode & 0xf000) == 0x6000)
+                return (opcode & 0xff) ? OpcodeGroup::ShortBranch : OpcodeGroup::WordBranch;
+            if ((opcode & 0xf0f8) == 0x50c8)
+                return OpcodeGroup::Dbcc;
+            if ((opcode & 0xf0c0) == 0x50c0)
+                return OpcodeGroup::Scc;
+            if ((opcode & 0xf000) == 0x5000 && (opcode & 0x0038) == 0 &&
+                ((opcode >> 6) & 3) != 3)
+                return OpcodeGroup::QuickRegister;
+            if ((opcode & 0xf000) == 0x5000 && ((opcode >> 6) & 3) != 3)
+                return OpcodeGroup::Quick;
+            if ((opcode & 0xf1c0) == 0x4180)
+                return OpcodeGroup::Chk;
+            if ((opcode & 0xf1c0) == 0xc0c0 ||
+                (opcode & 0xf1c0) == 0xc1c0 ||
+                (opcode & 0xf1c0) == 0x80c0 ||
+                (opcode & 0xf1c0) == 0x81c0)
+                return OpcodeGroup::MultiplyDivide;
+            if ((opcode & 0xffc0) == 0x4840 && ((opcode >> 3) & 7) != 0)
+                return OpcodeGroup::Pea;
+            if ((opcode & 0xf1c0) == 0x41c0)
+                return OpcodeGroup::Lea;
+            if ((opcode & 0xf138) == 0xb108 && ((opcode >> 6) & 3) != 3)
+                return OpcodeGroup::Cmpm;
+            if ((opcode & 0xffc0) == 0x4800 ||
+                (((opcode & 0xff00) == 0x4000 ||
+                  (opcode & 0xff00) == 0x4400 ||
+                  (opcode & 0xff00) == 0x4600) &&
+                 ((opcode >> 6) & 3) != 3))
+                return OpcodeGroup::Unary;
+            if (((opcode & 0xffc0) == 0x4ac0) ||
+                ((((opcode & 0xff00) == 0x4a00 ||
+                   (opcode & 0xff00) == 0x4200) &&
+                  ((opcode >> 6) & 3) != 3) ||
+                 ((opcode & 0xf000) == 0xb000 &&
+                  (((opcode >> 6) & 7) <= 3 || ((opcode >> 6) & 7) == 7))))
+                return OpcodeGroup::TestClearCompare;
+            if ((opcode & 0xffc0) == 0x40c0 ||
+                (opcode & 0xffc0) == 0x44c0 ||
+                (opcode & 0xffc0) == 0x46c0 ||
+                (opcode & 0xffc0) == 0x42c0)
+                return OpcodeGroup::Status;
+            if ((opcode & 0xf138) == 0x0108)
+                return OpcodeGroup::Movep;
+            if (((opcode & 0xff80) == 0x4c80 ||
+                 (opcode & 0xff80) == 0x4880) &&
+                ((opcode >> 3) & 7) >= 2)
+                return OpcodeGroup::Movem;
+            if ((opcode & 0xff00) == 0x0800 ||
+                ((opcode & 0xf100) == 0x0100 &&
+                 ((opcode >> 3) & 7) != 1))
+                return OpcodeGroup::Bit;
+            if ((opcode & 0xfff0) == 0x4e60)
+                return OpcodeGroup::MoveUsp;
+            if ((opcode & 0xfff8) == 0x4840 ||
+                (opcode & 0xfff8) == 0x4880 ||
+                (opcode & 0xfff8) == 0x48c0 ||
+                (opcode & 0xf1f8) == 0xc140 ||
+                (opcode & 0xf1f8) == 0xc148 ||
+                (opcode & 0xf1f8) == 0xc188)
+                return OpcodeGroup::Register;
+            if ((opcode & 0xf000) == 0xe000)
+                return OpcodeGroup::Shift;
+            if (opcode == 0x003c || opcode == 0x007c ||
+                opcode == 0x023c || opcode == 0x027c ||
+                opcode == 0x0a3c || opcode == 0x0a7c)
+                return OpcodeGroup::ImmediateStatus;
+            if ((opcode & 0xff00) == 0x0c00 &&
+                ((opcode >> 6) & 3) != 3)
+                return OpcodeGroup::ImmediateCompare;
+            if (((opcode & 0xff00) == 0x0000 ||
+                 (opcode & 0xff00) == 0x0200 ||
+                 (opcode & 0xff00) == 0x0a00) &&
+                ((opcode >> 6) & 3) != 3 &&
+                (opcode & 0x003f) != 0x003c)
+                return OpcodeGroup::ImmediateLogic;
+            if ((opcode & 0xf1f0) == 0xc100 || (opcode & 0xf1f0) == 0x8100)
+                return OpcodeGroup::Decimal;
+            if (((opcode & 0xf000) == 0x8000 ||
+                 (opcode & 0xf000) == 0xc000 ||
+                 (opcode & 0xf000) == 0xb000) &&
+                (((opcode >> 6) & 7) <= 2 ||
+                 (((opcode >> 6) & 7) >= 4 && ((opcode >> 6) & 7) <= 6)) &&
+                ((opcode & 0xf000) != 0xb000 || ((opcode >> 6) & 7) >= 4) &&
+                (((opcode >> 6) & 7) < 4 || (opcode & 0xf000) == 0xb000 ||
+                 ((opcode >> 3) & 7) >= 2))
+                return OpcodeGroup::Logic;
+            if (((opcode & 0xff00) == 0x0600 ||
+                 (opcode & 0xff00) == 0x0400) &&
+                ((opcode >> 6) & 3) != 3)
+                return OpcodeGroup::ImmediateArithmetic;
+            if (((opcode & 0xf130) == 0xd100 ||
+                 (opcode & 0xf130) == 0x9100) &&
+                ((opcode >> 6) & 3) != 3)
+                return OpcodeGroup::ExtendedArithmetic;
+            if (((opcode & 0xf000) == 0xd000 ||
+                 (opcode & 0xf000) == 0x9000) &&
+                (((opcode >> 6) & 7) <= 3 || ((opcode >> 6) & 7) == 7 ||
+                 (((opcode >> 6) & 7) >= 4 &&
+                  ((opcode >> 3) & 7) >= 2)))
+                return OpcodeGroup::Arithmetic;
+            return OpcodeGroup::Illegal;
+        }
+
+        // Uma página por byte alto limita o trabalho de cada avaliação constexpr.
+        template <std::size_t Page>
+        constexpr auto decodePage()
+        {
+            std::array<OpcodeGroup, 256> page{};
+            for (unsigned i = 0; i < page.size(); ++i)
+                page[i] = decodeOpcode(static_cast<std::uint16_t>(Page * 256 + i));
+            return page;
+        }
+
+        template <std::size_t Page>
+        constexpr auto opcodePage = decodePage<Page>();
+
+        template <std::size_t... Pages>
+        constexpr auto makeOpcodeTable(std::index_sequence<Pages...>)
+        {
+            return std::array{opcodePage<Pages>...};
+        }
+
+        constexpr auto opcodeTable = makeOpcodeTable(std::make_index_sequence<256>{});
+        static_assert(sizeof(opcodeTable) == 65536);
+
+        // Máscaras sobrepostas precisam preservar a instrução mais específica.
+        static_assert(opcodeTable[0x61][0xfe] == OpcodeGroup::Bsr);
+        static_assert(opcodeTable[0x66][0x00] == OpcodeGroup::WordBranch);
+        static_assert(opcodeTable[0x66][0xff] == OpcodeGroup::ShortBranch);
+        static_assert(opcodeTable[0x50][0xc8] == OpcodeGroup::Dbcc);    // antes de Scc
+        static_assert(opcodeTable[0x01][0x08] == OpcodeGroup::Movep);   // antes de Bit
+        static_assert(opcodeTable[0x4a][0xfc] == OpcodeGroup::Trap);    // antes de TAS
+        static_assert(opcodeTable[0x10][0x08] == OpcodeGroup::Illegal); // MOVE.B A0,D0
 
         unsigned moveExtensionWords(unsigned mode, unsigned reg, unsigned size)
         {
@@ -314,6 +536,10 @@ namespace R2MEGA::Core
             return TransferResult::Fault;
         }
 
+        // Preserve o endereço lógico para BERR e o valor antes de selecionar
+        // a via de dados. TAS tem temporização própria dos strobes.
+        if (busPhase_ == 0 && !pins_.readModifyWrite)
+            transferLatch_ = {address, value, byte, true};
         pins_.active = true;
         pins_.phase = busPhase_;
         pins_.address = busAddress;
@@ -330,33 +556,8 @@ namespace R2MEGA::Core
         pins_.upperDataStrobe = dataStrobe && (!byte || !(busAddress & 1));
         pins_.lowerDataStrobe = dataStrobe && (!byte || (busAddress & 1));
 
-        // DTACK pode prolongar S4/S5, ou S16/S17 na escrita de TAS.
         if (busPhase_ == 2)
-        {
-            try
-            {
-                const bool ready = write
-                                       ? (byte ? bus_.tryWriteByte(busAddress, static_cast<std::uint8_t>(value))
-                                               : bus_.tryWriteWord(busAddress, value))
-                                       : (byte ? bus_.tryReadByte(busAddress, pendingByte_)
-                                               : bus_.tryReadWord(busAddress, pendingWord_));
-                if (!ready)
-                {
-                    pins_.waiting = true;
-                    bus_.observe(pins_);
-                    return TransferResult::Waiting;
-                }
-            }
-            catch (const M68KBusError &)
-            {
-                bus_.observe(pins_);
-                if ((exceptionActive_ && exceptionLongFrame_) || !resetComplete())
-                    halted_ = true;
-                else
-                    beginFault(2, address, write, functionCode);
-                return TransferResult::Fault;
-            }
-        }
+            return sampleTransfer(address, byte, write, value);
         if (busPhase_ != 3)
         {
             ++busPhase_;
@@ -372,6 +573,39 @@ namespace R2MEGA::Core
         bus_.observe(pins_);
         busPhase_ = 0;
         return TransferResult::Complete;
+    }
+
+    // DTACK pode prolongar S4/S5, ou S16/S17 na escrita de TAS.
+    Moto68000::TransferResult Moto68000::sampleTransfer(std::uint32_t address, bool byte, bool write, std::uint16_t value)
+    {
+        const auto busAddress = pins_.address;
+        try
+        {
+            const bool ready = write
+                                   ? (byte ? bus_.tryWriteByte(busAddress, static_cast<std::uint8_t>(value))
+                                           : bus_.tryWriteWord(busAddress, value))
+                                   : (byte ? bus_.tryReadByte(busAddress, pendingByte_)
+                                           : bus_.tryReadWord(busAddress, pendingWord_));
+            if (ready)
+            {
+                transferLatch_.active = false;
+                busPhase_ = 3;
+            }
+            else
+                pins_.waiting = true;
+        }
+        catch (const M68KBusError &)
+        {
+            transferLatch_.active = false;
+            bus_.observe(pins_);
+            if ((exceptionActive_ && exceptionLongFrame_) || !resetComplete())
+                halted_ = true;
+            else
+                beginFault(2, address, write, pins_.functionCode);
+            return TransferResult::Fault;
+        }
+        bus_.observe(pins_);
+        return TransferResult::Waiting;
     }
 
     Moto68000::TransferResult Moto68000::readWordCycle(std::uint32_t address, unsigned functionCode,
@@ -1087,6 +1321,49 @@ namespace R2MEGA::Core
                 return;
             }
         }
+    }
+
+    // TST.B (xxx).W mantém as três transferências e o mesmo estado parcial
+    // de TestClearCompare, inclusive ao restaurar entre duas fases.
+    void Moto68000::clockTestByteAbsolute()
+    {
+        auto &op = testClearCompare_;
+        const bool supervisor = (state_.sr & 0x2000) != 0;
+        const unsigned programCode = supervisor ? 6 : 2;
+        if (op.fetchesLeft)
+        {
+            if (readWordCycle(state_.pc + 4, programCode) == TransferResult::Complete)
+            {
+                op.nextOpcode = pendingWord_;
+                ++op.streamIndex;
+                op.fetchesLeft = 0;
+            }
+            return;
+        }
+        if (!op.reads)
+        {
+            op.phase = TestClearCompare::Phase::Read;
+            op.address = static_cast<std::uint32_t>(signedWord(op.extension[0]));
+            op.addressReady = true;
+            if (transfer(op.address, true, false, 0, supervisor ? 5 : 1) == TransferResult::Complete)
+            {
+                op.value = pendingByte_;
+                op.reads = 1;
+                op.phase = TestClearCompare::Phase::Prefetch;
+            }
+            return;
+        }
+        if (readWordCycle(state_.pc + 6, programCode) != TransferResult::Complete)
+            return;
+        op.nextFollowing = pendingWord_;
+        state_.sr = (state_.sr & ~std::uint16_t(0x0f)) |
+                    (op.value & 0x80 ? 0x08 : 0) | (op.value == 0 ? 0x04 : 0);
+        state_.prefetch = {op.nextOpcode, op.nextFollowing};
+        state_.pc += 4;
+        ++state_.instructions;
+        memoryOp_ = MemoryOp::None;
+        tracePending_ = traceInstruction_;
+        traceInstruction_ = false;
     }
 
     void Moto68000::clockTestClearCompare()
@@ -2757,6 +3034,7 @@ namespace R2MEGA::Core
         resetRead_ = 0;
         startupCycles_ = 0;
         busPhase_ = 0;
+        transferLatch_.active = false;
         pendingWord_ = 0;
         pins_ = {};
         branchActive_ = false;
@@ -2838,10 +3116,36 @@ namespace R2MEGA::Core
     void Moto68000::clock()
     {
         ++state_.cycles;
+        // Endereço, direção e FC permanecem nos pinos até DTACK.
+        // Na fase 3 a instrução volta a conduzir o ciclo.
+        if (transferLatch_.active)
+        {
+            pins_.phase = busPhase_;
+            if (busPhase_ == 1)
+            {
+                pins_.addressStrobe = true;
+                pins_.dataValid = pins_.write;
+                pins_.upperDataStrobe = !transferLatch_.byte || !(pins_.address & 1);
+                pins_.lowerDataStrobe = !transferLatch_.byte || (pins_.address & 1);
+                busPhase_ = 2;
+                bus_.observe(pins_);
+            }
+            else
+            {
+                pins_.waiting = false;
+                sampleTransfer(transferLatch_.address, transferLatch_.byte, pins_.write, transferLatch_.value);
+            }
+            return;
+        }
         pins_ = {};
         if (halted_)
         {
             bus_.observe(pins_);
+            return;
+        }
+        if (branchActive_)
+        {
+            clockBranch();
             return;
         }
         if (exceptionActive_)
@@ -2868,7 +3172,10 @@ namespace R2MEGA::Core
             clockCombinedMove();
             return;
         case MemoryOp::TestClearCompare:
-            clockTestClearCompare();
+            if (state_.prefetch[0] == 0x4a38)
+                clockTestByteAbsolute();
+            else
+                clockTestClearCompare();
             return;
         case MemoryOp::Arithmetic:
             clockArithmetic();
@@ -2909,7 +3216,7 @@ namespace R2MEGA::Core
         }
         // A instrução já foi decodificada. A amostragem de trace e IPL
         // permanece no limite entre instruções, em clockPrefetch().
-        if (busPhase_ || branchActive_ || quickLongActive_ || memoryOp_ == MemoryOp::Lea)
+        if (busPhase_ || quickLongActive_ || memoryOp_ == MemoryOp::Lea)
             continuePrefetch();
         else
             clockPrefetch();
@@ -2958,21 +3265,18 @@ namespace R2MEGA::Core
             return;
         }
 
-        const auto opcode = state_.prefetch[0];
         if (atBoundary)
-            traceInstruction_ = (state_.sr & 0x8000) != 0;
-        // NOP e MOVEQ terminam na busca comum, sem aguardar uma micro-operação.
-        if (atBoundary && opcode != 0x4e71 && (opcode & 0xf100) != 0x7000)
         {
-            const auto family = opcode >> 12;
-            if (family >= 1 && family <= 3)
+            traceInstruction_ = (state_.sr & 0x8000) != 0;
+            const auto opcode = state_.prefetch[0];
+            switch (opcodeTable[opcode >> 8][opcode & 0xff])
             {
-                if (!validMoveOperands(opcode))
-                {
-                    beginException(4, state_.pc, false);
-                    bus_.observe(pins_);
-                    return;
-                }
+            case OpcodeGroup::Common:
+                // NOP e MOVEQ terminam na busca comum.
+                break;
+            case OpcodeGroup::Move:
+            {
+                const auto family = opcode >> 12;
                 memoryOp_ = MemoryOp::CombinedMove;
                 auto &move = combinedMove_;
                 move = {};
@@ -3009,7 +3313,7 @@ namespace R2MEGA::Core
                 clockCombinedMove();
                 return;
             }
-            if (opcode == 0x4e70 || opcode == 0x4e72 || opcode == 0x4e76)
+            case OpcodeGroup::System:
             {
                 if (opcode != 0x4e76 && !(state_.sr & 0x2000))
                 {
@@ -3026,7 +3330,7 @@ namespace R2MEGA::Core
                 clockSystemInstruction();
                 return;
             }
-            if (opcode == 0x4e73 || opcode == 0x4e77)
+            case OpcodeGroup::ExceptionReturn:
             {
                 if (opcode == 0x4e73 && !(state_.sr & 0x2000))
                 {
@@ -3042,9 +3346,7 @@ namespace R2MEGA::Core
                 clockReturn();
                 return;
             }
-            if ((opcode & 0xfff0) == 0x4e40 ||
-                opcode == 0x4afa || opcode == 0x4afb || opcode == 0x4afc ||
-                (opcode & 0xf000) == 0xa000 || (opcode & 0xf000) == 0xf000)
+            case OpcodeGroup::Trap:
             {
                 const bool trap = (opcode & 0xfff0) == 0x4e40;
                 const unsigned vector = trap ? 32 + (opcode & 15) : (opcode & 0xf000) == 0xa000 ? 10
@@ -3058,7 +3360,7 @@ namespace R2MEGA::Core
                 bus_.observe(pins_);
                 return;
             }
-            if (opcode == 0x4e75)
+            case OpcodeGroup::Rts:
             {
                 controlOp_ = ControlOp::Rts;
                 controlStage_ = controlIdle_ = 0;
@@ -3068,7 +3370,7 @@ namespace R2MEGA::Core
                 clockControl();
                 return;
             }
-            if ((opcode & 0xfff8) == 0x4e50 || (opcode & 0xfff8) == 0x4e58)
+            case OpcodeGroup::Link:
             {
                 auto &op = frame_;
                 op = {};
@@ -3079,7 +3381,7 @@ namespace R2MEGA::Core
                 clockFrame();
                 return;
             }
-            if ((opcode & 0xffc0) == 0x4e80 || (opcode & 0xffc0) == 0x4ec0)
+            case OpcodeGroup::Jump:
             {
                 const unsigned mode = (opcode >> 3) & 7, reg = opcode & 7;
                 if (mode != 2 && mode != 5 && mode != 6 &&
@@ -3102,41 +3404,28 @@ namespace R2MEGA::Core
                 clockControl();
                 return;
             }
-            if ((opcode & 0xf000) == 0x6000)
+            case OpcodeGroup::ShortBranch:
+                beginBranch((opcode >> 8) & 15, int(opcode & 0x7f) - int(opcode & 0x80), false);
+                return;
+            case OpcodeGroup::WordBranch:
+                beginBranch((opcode >> 8) & 15, signedWord(state_.prefetch[1]), true);
+                return;
+            case OpcodeGroup::Bsr:
             {
-                const unsigned condition = (opcode >> 8) & 15;
-                if (condition == 1)
-                {
-                    const bool wordDisplacement = (opcode & 0xff) == 0;
-                    const int displacement = wordDisplacement  ? signedWord(state_.prefetch[1])
-                                             : (opcode & 0x80) ? int(opcode & 0xff) - 0x100
-                                                               : int(opcode & 0xff);
-                    controlOp_ = ControlOp::Bsr;
-                    controlStage_ = 0;
-                    controlIdle_ = 2;
-                    controlExtensionPending_ = false;
-                    controlTarget_ = state_.pc + 2 + displacement;
-                    controlReturn_ = state_.pc + (wordDisplacement ? 4 : 2);
-                    controlIr_ = opcode;
-                    clockControl();
-                    return;
-                }
                 const bool wordDisplacement = (opcode & 0xff) == 0;
-                int displacement = wordDisplacement
-                                       ? int(state_.prefetch[1])
-                                       : int(opcode & 0xff);
-                if (displacement & (wordDisplacement ? 0x8000 : 0x80))
-                    displacement -= wordDisplacement ? 0x10000 : 0x100;
-                branchTaken_ = branchCondition(condition, state_.sr);
-                branchTarget_ = branchTaken_ ? state_.pc + 2 + displacement
-                                             : state_.pc + (wordDisplacement ? 4 : 2);
-                branchReadsNeeded_ = branchTaken_ || wordDisplacement ? 2 : 1;
-                branchIdleNeeded_ = branchTaken_ ? 2 : 4;
-                branchActive_ = true;
-                branchDbccExpired_ = false;
-                branchIdle_ = branchRead_ = 0;
+                const int displacement = wordDisplacement ? signedWord(state_.prefetch[1])
+                                                          : int(opcode & 0x7f) - int(opcode & 0x80);
+                controlOp_ = ControlOp::Bsr;
+                controlStage_ = 0;
+                controlIdle_ = 2;
+                controlExtensionPending_ = false;
+                controlTarget_ = state_.pc + 2 + displacement;
+                controlReturn_ = state_.pc + (wordDisplacement ? 4 : 2);
+                controlIr_ = opcode;
+                clockControl();
+                return;
             }
-            else if ((opcode & 0xf0f8) == 0x50c8)
+            case OpcodeGroup::Dbcc:
             {
                 const unsigned condition = (opcode >> 8) & 15;
                 const unsigned reg = opcode & 7;
@@ -3158,8 +3447,10 @@ namespace R2MEGA::Core
                 branchIdleNeeded_ = satisfied ? 4 : 2;
                 branchActive_ = true;
                 branchIdle_ = branchRead_ = 0;
+                clockBranch();
+                return;
             }
-            else if ((opcode & 0xf0c0) == 0x50c0)
+            case OpcodeGroup::Scc:
             {
                 const unsigned mode = (opcode >> 3) & 7, reg = opcode & 7;
                 if (mode == 1 || (mode == 7 && reg > 1))
@@ -3185,16 +3476,16 @@ namespace R2MEGA::Core
                 clockScc();
                 return;
             }
-            else if ((opcode & 0xf000) == 0x5000 && (opcode & 0x0038) == 0 &&
-                     ((opcode >> 6) & 3) != 3)
+            case OpcodeGroup::QuickRegister:
             {
                 if (((opcode >> 6) & 3) == 2)
                 {
                     quickLongActive_ = true;
                     quickIdle_ = 0;
                 }
+                break;
             }
-            else if ((opcode & 0xf000) == 0x5000 && ((opcode >> 6) & 3) != 3)
+            case OpcodeGroup::Quick:
             {
                 auto &op = arithmetic_;
                 op = {};
@@ -3231,7 +3522,7 @@ namespace R2MEGA::Core
                 clockArithmetic();
                 return;
             }
-            else if ((opcode & 0xf1c0) == 0x4180)
+            case OpcodeGroup::Chk:
             {
                 auto &op = arithmetic_;
                 op = {};
@@ -3257,10 +3548,7 @@ namespace R2MEGA::Core
                 clockArithmetic();
                 return;
             }
-            else if ((opcode & 0xf1c0) == 0xc0c0 ||
-                     (opcode & 0xf1c0) == 0xc1c0 ||
-                     (opcode & 0xf1c0) == 0x80c0 ||
-                     (opcode & 0xf1c0) == 0x81c0)
+            case OpcodeGroup::MultiplyDivide:
             {
                 auto &op = multiplyDivide_;
                 op = {};
@@ -3291,7 +3579,7 @@ namespace R2MEGA::Core
                 clockMultiplyDivide();
                 return;
             }
-            else if ((opcode & 0xffc0) == 0x4840 && ((opcode >> 3) & 7) != 0)
+            case OpcodeGroup::Pea:
             {
                 const unsigned mode = (opcode >> 3) & 7, reg = opcode & 7;
                 if (mode != 2 && mode != 5 && mode != 6 &&
@@ -3313,7 +3601,7 @@ namespace R2MEGA::Core
                 clockControl();
                 return;
             }
-            else if ((opcode & 0xf1c0) == 0x41c0)
+            case OpcodeGroup::Lea:
             {
                 const unsigned mode = (opcode >> 3) & 7, reg = opcode & 7;
                 if (mode != 2 && mode != 5 && mode != 6 && !(mode == 7 && reg <= 3))
@@ -3326,8 +3614,9 @@ namespace R2MEGA::Core
                 memoryStage_ = 0;
                 memoryValue_ = 0;
                 memoryIdle_ = mode == 6 || (mode == 7 && reg == 3) ? 2 : 0;
+                break;
             }
-            else if ((opcode & 0xf138) == 0xb108 && ((opcode >> 6) & 3) != 3)
+            case OpcodeGroup::Cmpm:
             {
                 const unsigned sizeCode = (opcode >> 6) & 3;
                 auto &op = extendedArithmetic_;
@@ -3342,11 +3631,7 @@ namespace R2MEGA::Core
                 clockExtendedArithmetic();
                 return;
             }
-            else if ((opcode & 0xffc0) == 0x4800 ||
-                     (((opcode & 0xff00) == 0x4000 ||
-                       (opcode & 0xff00) == 0x4400 ||
-                       (opcode & 0xff00) == 0x4600) &&
-                      ((opcode >> 6) & 3) != 3))
+            case OpcodeGroup::Unary:
             {
                 auto &op = arithmetic_;
                 op = {};
@@ -3390,12 +3675,20 @@ namespace R2MEGA::Core
                 clockArithmetic();
                 return;
             }
-            else if (((opcode & 0xffc0) == 0x4ac0) ||
-                     ((((opcode & 0xff00) == 0x4a00 ||
-                        (opcode & 0xff00) == 0x4200) &&
-                       ((opcode >> 6) & 3) != 3) ||
-                      ((opcode & 0xf000) == 0xb000 &&
-                       (((opcode >> 6) & 7) <= 3 || ((opcode >> 6) & 7) == 7))))
+            case OpcodeGroup::TestByteAbsolute:
+            {
+                auto &op = testClearCompare_;
+                op = {};
+                op.size = 1;
+                op.mode = 7;
+                op.destination = (opcode >> 9) & 7;
+                op.extensions = op.fetchesLeft = 1;
+                op.extension[0] = state_.prefetch[1];
+                memoryOp_ = MemoryOp::TestClearCompare;
+                clockTestByteAbsolute();
+                return;
+            }
+            case OpcodeGroup::TestClearCompare:
             {
                 auto &op = testClearCompare_;
                 op = {};
@@ -3451,10 +3744,7 @@ namespace R2MEGA::Core
                 clockTestClearCompare();
                 return;
             }
-            else if ((opcode & 0xffc0) == 0x40c0 ||
-                     (opcode & 0xffc0) == 0x44c0 ||
-                     (opcode & 0xffc0) == 0x46c0 ||
-                     (opcode & 0xffc0) == 0x42c0)
+            case OpcodeGroup::Status:
             {
                 const unsigned family = opcode & 0xffc0;
                 const bool fromSr = family == 0x40c0;
@@ -3496,7 +3786,7 @@ namespace R2MEGA::Core
                 clockStatusMove();
                 return;
             }
-            else if ((opcode & 0xf138) == 0x0108)
+            case OpcodeGroup::Movep:
             {
                 auto &op = movep_;
                 op = {};
@@ -3510,9 +3800,7 @@ namespace R2MEGA::Core
                 clockMovep();
                 return;
             }
-            else if (((opcode & 0xff80) == 0x4c80 ||
-                      (opcode & 0xff80) == 0x4880) &&
-                     ((opcode >> 3) & 7) >= 2)
+            case OpcodeGroup::Movem:
             {
                 auto &op = movem_;
                 op = {};
@@ -3539,9 +3827,7 @@ namespace R2MEGA::Core
                 clockMovem();
                 return;
             }
-            else if ((opcode & 0xff00) == 0x0800 ||
-                     ((opcode & 0xf100) == 0x0100 &&
-                      ((opcode >> 3) & 7) != 1))
+            case OpcodeGroup::Bit:
             {
                 auto &op = bitOperation_;
                 op = {};
@@ -3581,7 +3867,7 @@ namespace R2MEGA::Core
                 clockBitOperation();
                 return;
             }
-            else if ((opcode & 0xfff0) == 0x4e60)
+            case OpcodeGroup::MoveUsp:
             {
                 if (!(state_.sr & 0x2000))
                 {
@@ -3594,19 +3880,14 @@ namespace R2MEGA::Core
                 clockRegisterOperation();
                 return;
             }
-            else if ((opcode & 0xfff8) == 0x4840 ||
-                     (opcode & 0xfff8) == 0x4880 ||
-                     (opcode & 0xfff8) == 0x48c0 ||
-                     (opcode & 0xf1f8) == 0xc140 ||
-                     (opcode & 0xf1f8) == 0xc148 ||
-                     (opcode & 0xf1f8) == 0xc188)
+            case OpcodeGroup::Register:
             {
                 memoryOp_ = MemoryOp::RegisterOperation;
                 registerOperation_ = {};
                 clockRegisterOperation();
                 return;
             }
-            else if ((opcode & 0xf000) == 0xe000)
+            case OpcodeGroup::Shift:
             {
                 auto &op = shiftRotate_;
                 op = {};
@@ -3645,9 +3926,7 @@ namespace R2MEGA::Core
                 clockShiftRotate();
                 return;
             }
-            else if (opcode == 0x003c || opcode == 0x007c ||
-                     opcode == 0x023c || opcode == 0x027c ||
-                     opcode == 0x0a3c || opcode == 0x0a7c)
+            case OpcodeGroup::ImmediateStatus:
             {
                 if ((opcode & 0x0040) && !(state_.sr & 0x2000))
                 {
@@ -3662,8 +3941,7 @@ namespace R2MEGA::Core
                 clockStatusImmediate();
                 return;
             }
-            else if ((opcode & 0xff00) == 0x0c00 &&
-                     ((opcode >> 6) & 3) != 3)
+            case OpcodeGroup::ImmediateCompare:
             {
                 auto &op = arithmetic_;
                 op = {};
@@ -3701,11 +3979,7 @@ namespace R2MEGA::Core
                 clockArithmetic();
                 return;
             }
-            else if (((opcode & 0xff00) == 0x0000 ||
-                      (opcode & 0xff00) == 0x0200 ||
-                      (opcode & 0xff00) == 0x0a00) &&
-                     ((opcode >> 6) & 3) != 3 &&
-                     (opcode & 0x003f) != 0x003c)
+            case OpcodeGroup::ImmediateLogic:
             {
                 auto &op = arithmetic_;
                 op = {};
@@ -3737,7 +4011,7 @@ namespace R2MEGA::Core
                 clockArithmetic();
                 return;
             }
-            else if ((opcode & 0xf1f0) == 0xc100 || (opcode & 0xf1f0) == 0x8100)
+            case OpcodeGroup::Decimal:
             {
                 auto &op = extendedArithmetic_;
                 op = {};
@@ -3753,14 +4027,7 @@ namespace R2MEGA::Core
                 clockExtendedArithmetic();
                 return;
             }
-            else if (((opcode & 0xf000) == 0x8000 ||
-                      (opcode & 0xf000) == 0xc000 ||
-                      (opcode & 0xf000) == 0xb000) &&
-                     (((opcode >> 6) & 7) <= 2 ||
-                      (((opcode >> 6) & 7) >= 4 && ((opcode >> 6) & 7) <= 6)) &&
-                     ((opcode & 0xf000) != 0xb000 || ((opcode >> 6) & 7) >= 4) &&
-                     (((opcode >> 6) & 7) < 4 || (opcode & 0xf000) == 0xb000 ||
-                      ((opcode >> 3) & 7) >= 2))
+            case OpcodeGroup::Logic:
             {
                 auto &op = arithmetic_;
                 op = {};
@@ -3807,9 +4074,7 @@ namespace R2MEGA::Core
                 clockArithmetic();
                 return;
             }
-            else if (((opcode & 0xff00) == 0x0600 ||
-                      (opcode & 0xff00) == 0x0400) &&
-                     ((opcode >> 6) & 3) != 3)
+            case OpcodeGroup::ImmediateArithmetic:
             {
                 auto &op = arithmetic_;
                 op = {};
@@ -3840,9 +4105,7 @@ namespace R2MEGA::Core
                 clockArithmetic();
                 return;
             }
-            else if (((opcode & 0xf130) == 0xd100 ||
-                      (opcode & 0xf130) == 0x9100) &&
-                     ((opcode >> 6) & 3) != 3)
+            case OpcodeGroup::ExtendedArithmetic:
             {
                 auto &op = extendedArithmetic_;
                 op = {};
@@ -3859,11 +4122,7 @@ namespace R2MEGA::Core
                 clockExtendedArithmetic();
                 return;
             }
-            else if (((opcode & 0xf000) == 0xd000 ||
-                      (opcode & 0xf000) == 0x9000) &&
-                     (((opcode >> 6) & 7) <= 3 || ((opcode >> 6) & 7) == 7 ||
-                      (((opcode >> 6) & 7) >= 4 &&
-                       ((opcode >> 3) & 7) >= 2)))
+            case OpcodeGroup::Arithmetic:
             {
                 auto &op = arithmetic_;
                 op = {};
@@ -3917,25 +4176,67 @@ namespace R2MEGA::Core
                 clockArithmetic();
                 return;
             }
-            else
+            case OpcodeGroup::Illegal:
             {
                 beginException(4, state_.pc, false);
                 bus_.observe(pins_);
                 return;
             }
+            }
         }
         continuePrefetch();
     }
 
-    void Moto68000::continuePrefetch()
+    void Moto68000::beginBranch(unsigned condition, int displacement, bool wordDisplacement)
     {
-        const auto instructionsBefore = state_.instructions;
-        if (branchActive_ && branchIdle_ < branchIdleNeeded_)
+        branchTaken_ = branchCondition(condition, state_.sr);
+        branchTarget_ = branchTaken_ ? state_.pc + 2 + displacement
+                                     : state_.pc + (wordDisplacement ? 4 : 2);
+        branchReadsNeeded_ = branchTaken_ || wordDisplacement ? 2 : 1;
+        branchIdleNeeded_ = branchTaken_ ? 2 : 4;
+        branchActive_ = true;
+        branchDbccExpired_ = false;
+        branchRead_ = 0;
+        branchIdle_ = 1; // A decodificação já ocupa o primeiro ciclo interno.
+        bus_.observe(pins_);
+    }
+
+    void Moto68000::clockBranch()
+    {
+        if (branchIdle_ < branchIdleNeeded_)
         {
             ++branchIdle_;
             bus_.observe(pins_);
             return;
         }
+
+        // Bcc curto não tomado conserva a palavra já presente na fila.
+        // DBcc expirado descarta a primeira leitura, mas ela pode falhar.
+        const bool sequential = branchReadsNeeded_ == 1;
+        std::uint32_t address = sequential ? state_.pc + 4 : branchTarget_ + branchRead_ * 2;
+        if (branchDbccExpired_)
+            address = branchRead_ == 0 ? state_.pc + 2 + signedWord(state_.prefetch[1])
+                                       : branchTarget_ + (branchRead_ - 1) * 2;
+        if (readWordCycle(address, state_.sr & 0x2000 ? 6 : 2, true) != TransferResult::Complete)
+            return;
+        if (sequential)
+            state_.prefetch = {state_.prefetch[1], pendingWord_};
+        else if (!branchDbccExpired_)
+            state_.prefetch[branchRead_] = pendingWord_;
+        else if (branchRead_ != 0)
+            state_.prefetch[branchRead_ - 1] = pendingWord_;
+        if (++branchRead_ != branchReadsNeeded_)
+            return;
+        state_.pc = branchTarget_;
+        ++state_.instructions;
+        branchActive_ = false;
+        tracePending_ = traceInstruction_;
+        traceInstruction_ = false;
+    }
+
+    void Moto68000::continuePrefetch()
+    {
+        const auto instructionsBefore = state_.instructions;
         if (quickLongActive_ && quickIdle_ < 4)
         {
             ++quickIdle_;
@@ -3950,16 +4251,10 @@ namespace R2MEGA::Core
         }
 
         const std::uint32_t address = !resetComplete()             ? (resetRead_ < 4 ? resetRead_ * 2 : state_.pc + (resetRead_ - 4) * 2)
-                                      : branchActive_              ? branchDbccExpired_
-                                                                         ? (branchRead_ == 0 ? state_.pc + 2 + signedWord(state_.prefetch[1])
-                                                                                             : state_.pc + 4 + (branchRead_ - 1) * 2)
-                                                                         : (branchTaken_ || branchReadsNeeded_ == 2
-                                                                                ? branchTarget_ + branchRead_ * 2
-                                                                                : state_.pc + 4)
                                       : memoryOp_ == MemoryOp::Lea ? state_.pc + 4 + memoryStage_ * 2
                                                                    : state_.pc + 4;
         const unsigned programCode = state_.sr & 0x2000 ? 6 : 2;
-        if (readWordCycle(address, programCode, branchActive_) != TransferResult::Complete)
+        if (readWordCycle(address, programCode) != TransferResult::Complete)
             return;
 
         if (resetRead_ < 4)
@@ -4008,27 +4303,6 @@ namespace R2MEGA::Core
                 state_.pc += 2 + extensions * 2;
                 ++state_.instructions;
                 memoryOp_ = MemoryOp::None;
-            }
-        }
-        else if (branchActive_)
-        {
-            if (branchDbccExpired_)
-            {
-                if (branchRead_ != 0)
-                    state_.prefetch[branchRead_ - 1] = pendingWord_;
-            }
-            else if (branchTaken_ || branchReadsNeeded_ == 2)
-                state_.prefetch[branchRead_] = pendingWord_;
-            else
-            {
-                state_.prefetch[0] = state_.prefetch[1];
-                state_.prefetch[1] = pendingWord_;
-            }
-            if (++branchRead_ == branchReadsNeeded_)
-            {
-                state_.pc = branchTarget_;
-                ++state_.instructions;
-                branchActive_ = false;
             }
         }
         else
