@@ -65,6 +65,8 @@ namespace R2MEGA::Core
 
         // Executa um T-state; sinaliza conclusão de instrução, interrupção, HALT ou lote de prefixos.
         bool tick();
+        // Mesmo T-state e pinos, para barramentos sem observador de clock.
+        bool tickWithoutObserver();
 
         // Retorna os sinais e valores observáveis no T-state mais recente.
         const Z80Pins &pins() const { return pins_; }
@@ -79,6 +81,8 @@ namespace R2MEGA::Core
         std::uint64_t runCycles(std::uint64_t budget);
 
     private:
+        template <bool observe>
+        bool tickImpl();
         enum class CycleKind
         {
             Fetch,
