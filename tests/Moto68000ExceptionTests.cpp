@@ -105,6 +105,38 @@ namespace
 
 int main()
 {
+    // O barramento só vê 24 bits. Após dois ciclos de espera, o erro de
+    // pré-busca ainda precisa registrar o endereço lógico inteiro.
+    for (const bool supervisor : {false, true})
+    {
+        Bus bus;
+        Moto68000 cpu(bus);
+        Moto68000::State initial;
+        initial.pc = 0xab000100;
+        initial.prefetch = {0x4e71, 0x4e71};
+        initial.sr = supervisor ? 0x2700 : 0;
+        cpu.restoreInstructionBoundary(initial, 0x2000, 0x1000);
+        bus.failingAddress = 0x104;
+        bus.waits = 2;
+        run(cpu, 5);
+        check(bus.trace.size() == 5 && bus.reads.empty(), "pré-busca interrompida");
+        for (unsigned i = 0; i < bus.trace.size(); ++i)
+        {
+            const auto &p = bus.trace[i];
+            check(p.active && !p.write && !p.dataValid && p.address == 0x104 &&
+                      p.functionCode == (supervisor ? 6u : 2u) && p.phase == (i < 2 ? i : 2) &&
+                      p.addressStrobe == (i != 0) && p.upperDataStrobe == (i != 0) &&
+                      p.lowerDataStrobe == (i != 0) && p.waiting == (i == 2 || i == 3),
+                  "sinais durante espera e erro de pré-busca");
+        }
+        const auto &fault = cpu.lastException();
+        check(fault.vector == 2 && fault.addressValid && fault.address == 0xab000104 &&
+                  cpu.state().instructions == 0 && cpu.state().prefetch == initial.prefetch,
+              "erro de pré-busca preserva endereço e fila");
+        cpu.clock();
+        check(!cpu.pins().active, "a exceção deve encerrar a busca");
+    }
+
     Bus odd;
     setup(odd, 0x0101, 0x3010); // MOVE.W (A0),D0 em endereço ímpar
     Moto68000 oddCpu(odd);

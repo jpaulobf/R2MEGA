@@ -22,7 +22,11 @@ struct Bus : M68KBus
     }
     bool tryReadByte(std::uint32_t address, std::uint8_t &value) override
     {
-        if (byteReadWait) { --byteReadWait; return false; }
+        if (byteReadWait)
+        {
+            --byteReadWait;
+            return false;
+        }
         value = readByte(address);
         return true;
     }
@@ -36,7 +40,11 @@ struct Bus : M68KBus
     }
     bool tryReadWord(std::uint32_t address, std::uint16_t &value) override
     {
-        if (address == 0xffff02 && readWait) { --readWait; return false; }
+        if (address == 0xffff02 && readWait)
+        {
+            --readWait;
+            return false;
+        }
         value = readWord(address);
         return true;
     }
@@ -47,7 +55,11 @@ struct Bus : M68KBus
     }
     bool tryWriteByte(std::uint32_t address, std::uint8_t value) override
     {
-        if (byteWriteWait) { --byteWriteWait; return false; }
+        if (byteWriteWait)
+        {
+            --byteWriteWait;
+            return false;
+        }
         writeByte(address, value);
         return true;
     }
@@ -60,7 +72,11 @@ struct Bus : M68KBus
     }
     bool tryWriteWord(std::uint32_t address, std::uint16_t value) override
     {
-        if (address == 0xffff02 && writeWait) { --writeWait; return false; }
+        if (address == 0xffff02 && writeWait)
+        {
+            --writeWait;
+            return false;
+        }
         writeWord(address, value);
         return true;
     }
@@ -69,21 +85,26 @@ struct Bus : M68KBus
 
 static void require(bool value)
 {
-    if (!value) throw std::runtime_error("Falha no teste de MOVE.B/L");
+    if (!value)
+        throw std::runtime_error("Falha no teste de MOVE.B/L");
 }
 
 static void tick(Moto68000 &cpu, unsigned count)
 {
-    while (count--) cpu.clock();
+    while (count--)
+        cpu.clock();
 }
 
 int main()
 {
     Bus bytes;
     bytes.rom[3] = 8;
-    bytes.rom[4] = 0x41f8; bytes.rom[5] = 0xff01; // LEA $FF01.W,A0
-    bytes.rom[6] = 0x707f; bytes.rom[7] = 0x5200; // MOVEQ #127 e ADDQ.B #1,D0
-    bytes.rom[8] = 0x1080; bytes.rom[9] = 0x1210; // MOVE.B D0,(A0); MOVE.B (A0),D1
+    bytes.rom[4] = 0x41f8;
+    bytes.rom[5] = 0xff01; // LEA $FF01.W,A0
+    bytes.rom[6] = 0x707f;
+    bytes.rom[7] = 0x5200; // MOVEQ #127 e ADDQ.B #1,D0
+    bytes.rom[8] = 0x1080;
+    bytes.rom[9] = 0x1210; // MOVE.B D0,(A0); MOVE.B (A0),D1
     bytes.rom[10] = bytes.rom[11] = bytes.rom[12] = 0x4e71;
     bytes.byteWriteWait = bytes.byteReadWait = 1;
     Moto68000 byteCpu(bytes);
@@ -101,31 +122,48 @@ int main()
         if (pins.address == 0xffff01 && pins.active)
         {
             require(!pins.upperDataStrobe);
-            if (pins.lowerDataStrobe) sawOddLane = true;
+            if (pins.lowerDataStrobe)
+                sawOddLane = true;
         }
     require(sawOddLane);
 
     Bus even;
     even.rom = bytes.rom;
     even.rom[5] = 0xff00;
+    even.byteWriteWait = 2;
     Moto68000 evenCpu(even);
     evenCpu.reset();
-    tick(evenCpu, 72);
+    tick(evenCpu, 74);
     require(even.ram[0] == 0x80 && evenCpu.state().data[1] == 0x80);
+    require(even.writes == std::vector<std::uint32_t>{0xffff00});
+    unsigned writeCycles = 0;
+    constexpr unsigned phases[] = {0, 1, 2, 2, 2, 3};
     bool sawEvenLane = false;
     for (const auto &pins : even.trace)
         if (pins.address == 0xffff00 && pins.active)
         {
             require(!pins.lowerDataStrobe);
-            if (pins.upperDataStrobe) sawEvenLane = true;
+            if (pins.write)
+            {
+                require(writeCycles < 6 && pins.phase == phases[writeCycles]);
+                require(pins.data == 0x8000 && pins.dataValid == (pins.phase != 0));
+                require(pins.addressStrobe == (pins.phase != 0) && pins.upperDataStrobe == pins.addressStrobe);
+                require(pins.waiting == (writeCycles == 2 || writeCycles == 3));
+                ++writeCycles;
+            }
+            if (pins.upperDataStrobe)
+                sawEvenLane = true;
         }
-    require(sawEvenLane);
+    require(sawEvenLane && writeCycles == 6);
 
     Bus longs;
     longs.rom[3] = 8;
-    longs.rom[4] = 0x41f8; longs.rom[5] = 0xff00;
-    longs.rom[6] = 0x70ff; longs.rom[7] = 0x5080; // MOVEQ #-1,D0; ADDQ.L #8,D0
-    longs.rom[8] = 0x2080; longs.rom[9] = 0x2210; // MOVE.L D0,(A0); MOVE.L (A0),D1
+    longs.rom[4] = 0x41f8;
+    longs.rom[5] = 0xff00;
+    longs.rom[6] = 0x70ff;
+    longs.rom[7] = 0x5080; // MOVEQ #-1,D0; ADDQ.L #8,D0
+    longs.rom[8] = 0x2080;
+    longs.rom[9] = 0x2210; // MOVE.L D0,(A0); MOVE.L (A0),D1
     longs.rom[10] = longs.rom[11] = longs.rom[12] = 0x4e71;
     longs.writeWait = 2;
     longs.readWait = 2;
