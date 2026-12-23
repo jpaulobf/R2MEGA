@@ -54,7 +54,7 @@ namespace R2MEGA::Window
         }
         ImGui::Separator();
         ImGui::MenuItem("VSync", nullptr, &settings.vsyncEnabled);
-        if (ImGui::BeginMenu("Render"))
+        if (ImGui::BeginMenu("Render", !settings.gpuActive))
         {
             for (std::size_t i = 0; i < renderBackends.size(); ++i)
                 if (ImGui::MenuItem(renderBackends[i].label, nullptr, !settings.gpuActive && settings.activeRenderer == i,
