@@ -360,6 +360,11 @@ namespace
                 require(window.processEvents(), "Window closed on GPU activation");
                 window.render();
                 require(direct, "GPU composition did not start");
+                activateMenu(window, "Render", "Display");
+                const auto *render = ImGui::FindWindowByName("###Menu_01");
+                require(!render || !render->Active, "Render must stay disabled during GPU composition");
+                ImGui::ClosePopupToLevel(0, true);
+                window.render();
                 for (auto item : {"Smooth Dithering", "Enable Transparency", "Smooth Dithering", "Smooth Dithering"})
                 {
                     activateMenu(window, item, "Display");
