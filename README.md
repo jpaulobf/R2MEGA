@@ -138,6 +138,8 @@ original keys in the dialog.
   with CPU composition. Keep the `shaders` folder next to `R2MEGA.exe`.
 - **Render with GPU (Windows, experimental).** Enable this option under
   **Display** for H32 and H40 composition on Direct3D 12. It defaults to off.
+  **Display > Render** is disabled while GPU composition is active. Turning
+  GPU composition off restores the previous renderer and re-enables the menu.
   Smooth Dithering and Enable Transparency can run independently or together
   on the GPU, before scanlines and the five shader presets. See the
   [VDP GPU notes](docs/VDPGPU.md) for testing and limitations.
