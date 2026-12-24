@@ -6,6 +6,8 @@
 
 namespace R2MEGA::Core
 {
+    using Event = PeripheralEvent::Kind;
+
     namespace
     {
         constexpr auto m68kBusDelayInterval = 128 * Scheduler::M68KDivider;
@@ -90,6 +92,7 @@ namespace R2MEGA::Core
         z80ResetAsserted_ = true;
         z80Bank_ = 0;
         externalInterruptLevel_ = 0;
+        nextM68KInterruptCheck_ = nextZ80InterruptCheck_ = 0;
         sampleHIntAfter_ = 0;
         sampleVIntAfter_ = 0;
         cpu_.setInterruptLevel(0);
@@ -143,62 +146,6 @@ namespace R2MEGA::Core
 
     bool Board::clock() { return scheduler_.clockTarget(*this); }
 
-    bool Board::advanceToM68KEdge(unsigned &remaining)
-    {
-        constexpr unsigned period = Scheduler::M68KDivider;
-        static_assert(period < Scheduler::Z80Divider && period <= VDP::maxRasterBatch);
-        if (scheduler_.m68kClockPercent_ != Scheduler::normalClockPercent)
-            return advanceToM68KEdgeAtSpeed<true>(remaining);
-
-        // Um intervalo completo entre bordas do 68000 contém no máximo uma
-        // borda do Z80. Orçamentos curtos, fases parciais e transferências da
-        // VDP ainda precisam do avanço até o próximo evento individual.
-        const unsigned phase = scheduler_.fixedPhase_;
-        if (remaining < period || phase % period != 0 || vdp_.hasPendingTransfer())
-            return advanceToM68KEdgeAtSpeed<false>(remaining);
-
-        const unsigned first = Scheduler::fixedEdges[phase].cycles;
-        const bool joint = phase + period == Scheduler::fixedClockPeriod;
-        remaining -= period;
-        if (first < period)
-        {
-            scheduler_.masterCycles_ += first;
-            scheduler_.fixedPhase_ = phase + first;
-            // O Z80 acessa o PSG, mas não altera a agenda de vídeo.
-            // Se não há evento no período, uma consulta cobre as duas partes.
-            const auto finishInterval = [&]
-            {
-                clockZ80();
-                scheduler_.masterCycles_ += period - first;
-                scheduler_.fixedPhase_ = phase + period;
-            };
-            if (vdp_.canSkipRaster(period))
-            {
-                vdp_.cycleInLine_ += first;
-                finishInterval();
-                vdp_.cycleInLine_ += period - first;
-            }
-            else
-            {
-                vdp_.advanceRaster(first);
-                finishInterval();
-                vdp_.advanceRaster(period - first);
-            }
-        }
-        else
-        {
-            scheduler_.masterCycles_ += period;
-            scheduler_.fixedPhase_ = joint ? 0 : phase + period;
-            vdp_.advanceRaster(period);
-        }
-        // Quando as bordas coincidem, o Z80 vem depois do 68000.
-        clockYM2612();
-        clockM68K();
-        if (joint)
-            clockZ80();
-        return true;
-    }
-
     template <bool overclock>
     bool Board::advanceToM68KEdgeAtSpeed(unsigned &remaining)
     {
@@ -228,6 +175,13 @@ namespace R2MEGA::Core
         return false;
     }
 
+    bool Board::advanceToM68KEdgeSlow(unsigned &remaining)
+    {
+        if (scheduler_.m68kClockPercent_ != Scheduler::normalClockPercent)
+            return advanceToM68KEdgeAtSpeed<true>(remaining);
+        return advanceToM68KEdgeAtSpeed<false>(remaining);
+    }
+
     void Board::setM68KInterruptLevel(unsigned level)
     {
         if (level > 7)
@@ -245,6 +199,11 @@ namespace R2MEGA::Core
         const auto instructions = cpu_.state().instructions;
         const auto vdpLevel = vdp_.interruptLevel(instructions >= sampleHIntAfter_, instructions >= sampleVIntAfter_);
         cpu_.driveInterruptLevel(std::max(externalInterruptLevel_, vdpLevel));
+        // Uma habilitação tardia depende de instruções concluídas, não do raster.
+        if (instructions < sampleHIntAfter_ || instructions < sampleVIntAfter_)
+            nextM68KInterruptCheck_ = 0;
+        else
+            nextM68KInterruptCheck_ = masterCycles() + vdp_.cyclesUntilM68KInterruptChange();
     }
 
     bool Board::tryAcknowledgeInterrupt(unsigned level, M68KInterruptResponse &response)
@@ -252,20 +211,19 @@ namespace R2MEGA::Core
         const auto vdpLevel = vdp_.interruptLevel();
         // O VDP reconhece o pedido de maior prioridade quando recebe INTAK.
         if ((level == 6 || level == 4) && vdpLevel >= level)
+        {
+            record(Event::Acknowledge, vdpLevel);
             vdp_.acknowledgeInterrupt(vdpLevel);
+        }
         updateM68KInterruptLevel();
         return M68KBus::tryAcknowledgeInterrupt(level, response);
     }
-    void Board::clockYM2612()
-    {
-        ym2612_.clock();
-    }
-
     void Board::clockM68K()
     {
-        updateM68KInterruptLevel();
+        if (masterCycles() >= nextM68KInterruptCheck_)
+            updateM68KInterruptLevel();
         if (!vdp_.dmaBlocksM68K())
-            cpu_.clock();
+            cpu_.clockBoard();
         else if (scheduler_.masterCycles() >= nextM68KBusDelay_)
             nextM68KBusDelay_ = scheduler_.masterCycles() + m68kBusDelayInterval;
     }
@@ -275,7 +233,11 @@ namespace R2MEGA::Core
         sn76489_.clock();
         if (!z80ResetAsserted_)
         {
-            z80_.setIRQ(vdp_.z80InterruptAsserted());
+            if (masterCycles() >= nextZ80InterruptCheck_)
+            {
+                z80_.setIRQ(vdp_.z80InterruptAsserted());
+                nextZ80InterruptCheck_ = masterCycles() + vdp_.cyclesUntilZ80InterruptChange();
+            }
             z80_.tickWithoutObserver();
         }
     }
@@ -343,7 +305,9 @@ namespace R2MEGA::Core
         if (asserted && !z80ResetAsserted_)
         {
             z80_.reset();
+            nextZ80InterruptCheck_ = 0;
             z80_.setBusRequest(z80BusRequested_);
+            record(Event::YmReset, 0);
             ym2612_.reset();
         }
         z80ResetAsserted_ = asserted;
@@ -439,12 +403,46 @@ namespace R2MEGA::Core
             return (m68kProgramBusWord_ & 0xfeff) | (busAcknowledged ? 0 : 0x0100);
         }
         if (address == 0xc00004 || address == 0xc00006)
-            return (m68kProgramBusWord_ & 0xfc00) | vdp_.readStatus();
+        {
+            const auto status = vdp_.readStatus();
+            record(Event::Status, status);
+            return (m68kProgramBusWord_ & 0xfc00) | status;
+        }
         if (address >= 0xc00008 && address <= 0xc0000e)
             return vdp_.readHvCounter();
         if (address == 0xc00000 || address == 0xc00002)
             return vdp_.readData();
         return (std::uint16_t(readByte(address)) << 8) | readByte(address + 1);
+    }
+
+    bool Board::readVdpData(std::uint16_t &value)
+    {
+        const bool ok = vdp_.tryReadData(value);
+        record(ok ? Event::DataRead : Event::ReadWait, ok ? value : 0);
+        return ok;
+    }
+
+    bool Board::writeVdpData(std::uint16_t value)
+    {
+        const bool ok = vdp_.tryWriteData(value);
+        record(ok ? Event::DataWrite : Event::WriteWait, value);
+        return ok;
+    }
+
+    unsigned Board::writeVdpControl(std::uint16_t value)
+    {
+        // R0/R1 habilitam os pedidos, R10 recarrega H-INT e R12 muda
+        // a posição das duas bordas. A segunda metade de um comando não altera Rn.
+        if (!vdp_.commandPending_ && (value & 0xc000) == 0x8000)
+        {
+            const unsigned reg = (value >> 8) & 31;
+            if (reg == 0 || reg == 1 || reg == 10 || reg == 12)
+                nextM68KInterruptCheck_ = 0;
+            if (reg == 12)
+                nextZ80InterruptCheck_ = 0;
+        }
+        record(Event::Control, value);
+        return vdp_.writeControl(value);
     }
 
     bool Board::tryReadByte(std::uint32_t address, std::uint8_t &value)
@@ -457,7 +455,7 @@ namespace R2MEGA::Core
         if ((port & ~3u) == 0xc00000)
         {
             std::uint16_t word;
-            if (!vdp_.tryReadData(word))
+            if (!readVdpData(word))
                 return false;
             value = (address & 1) ? std::uint8_t(word) : std::uint8_t(word >> 8);
             return true;
@@ -478,7 +476,7 @@ namespace R2MEGA::Core
         if ((address & ~7u) == 0xc00010)
             return false;
         if (address == 0xc00000 || address == 0xc00002)
-            return vdp_.tryReadData(value);
+            return readVdpData(value);
         return M68KBus::tryReadWord(address, value);
     }
 
@@ -501,6 +499,7 @@ namespace R2MEGA::Core
         }
         if (address >= 0xa04000 && address < 0xa06000)
         {
+            record(Event::YmWrite, value, address & 3);
             ym2612_.writePort(address & 3, value);
             return;
         }
@@ -514,7 +513,10 @@ namespace R2MEGA::Core
         if (address >= 0xc00010 && address <= 0xc00017)
         {
             if (address & 1)
+            {
+                record(Event::PsgWrite, value);
                 sn76489_.write(value);
+            }
             return;
         }
         if (address >= 0xa00000 && address <= 0xa03fff)
@@ -575,6 +577,7 @@ namespace R2MEGA::Core
             return;
         if (address >= 0xc00010 && address <= 0xc00016)
         {
+            record(Event::PsgWrite, std::uint8_t(value));
             sn76489_.write(std::uint8_t(value));
             return;
         }
@@ -590,7 +593,7 @@ namespace R2MEGA::Core
         }
         if (address == 0xc00004 || address == 0xc00006)
         {
-            vdp_.writeControl(value);
+            writeVdpControl(value);
             return;
         }
         if (address == 0xc00000 || address == 0xc00002)
@@ -621,7 +624,7 @@ namespace R2MEGA::Core
             return true;
         address = decodeVdpAddress(address);
         if (address >= 0xc00000 && address <= 0xc00003)
-            return vdp_.tryWriteData(vdpDataByte(value));
+            return writeVdpData(vdpDataByte(value));
         writeByte(address, value);
         return true;
     }
@@ -632,10 +635,10 @@ namespace R2MEGA::Core
             return false;
         address = decodeVdpAddress(address);
         if (address == 0xc00000 || address == 0xc00002)
-            return vdp_.tryWriteData(value);
+            return writeVdpData(value);
         if (address == 0xc00004 || address == 0xc00006)
         {
-            const auto enabledLevel = vdp_.writeControl(value);
+            const auto enabledLevel = writeVdpControl(value);
             // A instrução que escreve e a instrução seguinte terminam antes da amostragem.
             if (enabledLevel == 4)
                 sampleHIntAfter_ = cpu_.state().instructions + 2;
@@ -668,6 +671,7 @@ namespace R2MEGA::Core
     {
         if (address >= 0x4000 && address < 0x6000)
         {
+            record(Event::Z80YmWrite, value, address & 3);
             ym2612_.writePort(address & 3, value);
             return;
         }
@@ -695,7 +699,11 @@ namespace R2MEGA::Core
             }
             if (mapped >= 0xc00010 && mapped <= 0xc00017)
             {
-                writeByte(mapped, value);
+                if (mapped & 1)
+                {
+                    record(Event::Z80PsgWrite, value);
+                    sn76489_.write(value);
+                }
                 return;
             }
             notImplemented();
@@ -703,6 +711,7 @@ namespace R2MEGA::Core
         if (address == 0x7f11 || address == 0x7f13 ||
             address == 0x7f15 || address == 0x7f17)
         {
+            record(Event::Z80PsgWrite, value);
             sn76489_.write(value);
             return;
         }

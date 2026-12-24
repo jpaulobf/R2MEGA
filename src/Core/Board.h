@@ -12,6 +12,7 @@
 #include "Core/Memory/AudioRAM.h"
 #include "Core/VDP/VDP.h"
 #include "Core/Scheduler/Scheduler.h"
+#include "Core/PeripheralEvent.h"
 #include <array>
 #include <functional>
 #include <memory>
@@ -102,14 +103,26 @@ namespace R2MEGA::Core
 
     private:
         friend class Scheduler;
+        friend class PeripheralTrace;
+        // A ferramenta de diagnóstico mantém a lista apenas durante a captura.
+        std::vector<PeripheralEvent> *events_ = nullptr;
+        void record(PeripheralEvent::Kind kind, std::uint16_t value, std::uint32_t address = 0) const
+        {
+            if (events_)
+                events_->push_back({masterCycles(), kind, value, address});
+        }
+        bool readVdpData(std::uint16_t &value);
+        bool writeVdpData(std::uint16_t value);
+        unsigned writeVdpControl(std::uint16_t value);
         void archiveState(StateArchive &ar);
         void observe(const M68KPins &pins) override;
         bool m68kBusReady();
         void driveCartridgeVres(bool asserted);
+        bool advanceToM68KEdgeSlow(unsigned &remaining);
         template <bool overclock>
         bool advanceToM68KEdgeAtSpeed(unsigned &remaining);
         void clockVDP() override;
-        void clockYM2612() override;
+        void clockYM2612() override { ym2612_.clock(); }
         void clockM68K() override;
         void updateM68KInterruptLevel();
         void clockZ80() override;
@@ -137,6 +150,8 @@ namespace R2MEGA::Core
         bool z80ResetAsserted_ = true;
         std::uint16_t z80Bank_ = 0;
         unsigned externalInterruptLevel_ = 0;
+        // Prazos derivados, em ciclos mestres. Zero força a próxima amostragem.
+        std::uint64_t nextM68KInterruptCheck_ = 0, nextZ80InterruptCheck_ = 0;
         std::uint64_t sampleHIntAfter_ = 0;
         std::uint64_t sampleVIntAfter_ = 0;
         std::uint64_t nextM68KBusDelay_ = 0;
@@ -148,4 +163,43 @@ namespace R2MEGA::Core
         std::array<std::int64_t, AudioChannels> audioArea_{};
         std::array<double, AudioChannels> audioPreviousInput_{}, audioPreviousOutput_{};
     };
+
+    inline bool Board::advanceToM68KEdge(unsigned &remaining)
+    {
+        constexpr unsigned period = Scheduler::M68KDivider;
+        static_assert(period < Scheduler::Z80Divider && period <= VDP::maxRasterBatch);
+        // Orçamentos curtos, fases parciais, overclock e transferências
+        // do VDP seguem a agenda de eventos individuais.
+        const unsigned phase = scheduler_.fixedPhase_;
+        if (scheduler_.m68kClockPercent_ != Scheduler::normalClockPercent ||
+            phase % period != 0 || remaining < period || vdp_.hasPendingTransfer())
+            return advanceToM68KEdgeSlow(remaining);
+
+        // A 100%, cabe no máximo uma borda do Z80 antes da próxima do 68000.
+        const unsigned first = Scheduler::fixedEdges[phase].cycles;
+        const bool joint = phase + period == Scheduler::fixedClockPeriod;
+        remaining -= period;
+        if (first < period)
+        {
+            scheduler_.masterCycles_ += first;
+            scheduler_.fixedPhase_ = phase + first;
+            vdp_.advanceRaster(first);
+            clockZ80();
+            scheduler_.masterCycles_ += period - first;
+            scheduler_.fixedPhase_ = phase + period;
+            vdp_.advanceRaster(period - first);
+        }
+        else
+        {
+            scheduler_.masterCycles_ += period;
+            scheduler_.fixedPhase_ = joint ? 0 : phase + period;
+            vdp_.advanceRaster(period);
+        }
+        // Quando as bordas coincidem, o Z80 vem depois do 68000.
+        clockYM2612();
+        clockM68K();
+        if (joint)
+            clockZ80();
+        return true;
+    }
 }
