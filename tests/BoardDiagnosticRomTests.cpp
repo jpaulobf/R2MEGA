@@ -64,7 +64,8 @@ namespace
             runUntil(*board, 21);
             check(board->m68k().state().cycles == 128 && board->m68k().state().pc == 0x12c,
                   "A ROM deve chegar ao acesso de RAM depois dos primeiros 128 ciclos");
-            for (unsigned cycle = 129; cycle <= 133; ++cycle)
+            std::unique_ptr<Board> restored;
+            for (unsigned cycle = 129; cycle <= 134; ++cycle)
             {
                 for (unsigned tick = 0; tick < Scheduler::M68KDivider; ++tick)
                     board->clock();
@@ -72,8 +73,21 @@ namespace
                 const bool waiting = cycle == 131 || cycle == 132;
                 check(pins.waiting == waiting && pins.address == 0xffff20 && pins.write == write,
                       "A espera periódica deve segurar o mesmo acesso por dois ciclos");
-                check(board->readWord(0xffff20) == (write && cycle == 133 ? 0x0034 : 0x1234),
+                check(board->readWord(0xffff20) == (write && cycle >= 133 ? 0x0034 : 0x1234),
                       "A escrita só pode chegar à RAM quando DTACK liberar o acesso");
+
+                // Após S0/S1, a placa restaurada reconstrói o acesso pela instrução.
+                // Compare também os pinos durante as esperas, antes de concluir o MOVE.
+                if (cycle == 129)
+                    restored = board->restoredState(board->saveState());
+                else
+                {
+                    unsigned budget = Scheduler::M68KDivider;
+                    check(restored->advanceToM68KEdge(budget) && budget == 0,
+                          "A restauração deve avançar um ciclo do 68000");
+                    check(board->saveState() == restored->saveState(),
+                          "O acesso retomado divergiu durante a transferência de RAM");
+                }
             }
             runUntil(*board, 22);
             check(board->m68k().state().cycles == 138 &&

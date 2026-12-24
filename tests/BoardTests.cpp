@@ -22,6 +22,102 @@ static void requireAt(bool value, int line)
 }
 #define require(value) requireAt((value), __LINE__)
 
+static void testInterruptPrediction(const std::filesystem::path &rom)
+{
+    auto board = std::make_unique<Board>();
+    board->insertCartridge(Cartridge::load(rom));
+    M68KInterruptResponse response;
+    const auto control = [&](std::uint16_t value)
+    { board->writeWord(0xc00004, value); };
+    const auto advance = [&](unsigned cycles)
+    {
+        while (cycles)
+            board->advanceToM68KEdge(cycles);
+    };
+
+    // BRA.S com SR=$2700 mantém as interrupções pendentes até nosso reconhecimento.
+    // Verifica os pinos em cada borda contra os pedidos efetivos do VDP.
+    for (unsigned speed : {100u, 137u, 200u})
+        for (unsigned h40 : {0u, 1u})
+        {
+            board->reset();
+            board->setM68KClockPercent(speed);
+            control(0x8124);
+            control(0x8010);
+            control(0x8c00 | h40);
+            control(0x8a05);
+            board->writeByte(0xa00000, 0x18); // JR -2
+            board->writeByte(0xa00001, 0xfe);
+            board->writeByte(0xa11200, 1);
+            unsigned horizontal = 0, vertical = 0, z80Pulses = 0;
+            const auto duration = (VDP::linesPerFrame + 12) * VDP::masterCyclesPerLine;
+            for (unsigned i = 1; i <= duration; ++i)
+            {
+                const bool edge = board->clock();
+                if (edge)
+                {
+                    const auto level = board->vdp().interruptLevel();
+                    require(board->m68k().interruptLevel() == level);
+                    if (level)
+                    {
+                        horizontal += level == 4;
+                        vertical += level == 6;
+                        require(board->tryAcknowledgeInterrupt(level, response));
+                        require(board->m68k().interruptLevel() == board->vdp().interruptLevel());
+                    }
+                }
+                if (i % Scheduler::Z80Divider == 0)
+                {
+                    require(board->z80().state().irq == board->vdp().z80InterruptAsserted());
+                    z80Pulses += board->z80().state().irq;
+                }
+            }
+            require(horizontal == 40 && vertical == 1);
+            const unsigned trigger = h40 ? VDP::verticalInterruptCycleH40 : VDP::verticalInterruptCycle;
+            require(z80Pulses == VDP::masterCyclesPerLine / Scheduler::Z80Divider - trigger / Scheduler::Z80Divider - 1);
+        }
+
+    board->reset();
+    board->setM68KClockPercent(100);
+    control(0x8104);
+    advance(VDP::masterCyclesPerLine);
+    require(!board->m68k().interruptLevel());
+    // Ao habilitar H-INT pendente pelo barramento da CPU, aguarda duas instruções.
+    const auto after = board->m68k().state().instructions + 2;
+    require(board->tryWriteWord(0xc00004, 0x8010));
+    for (unsigned i = 0; i < 500 && board->m68k().state().instructions < after; ++i)
+    {
+        advance(1);
+        require(!board->m68k().interruptLevel());
+    }
+    advance(Scheduler::M68KDivider);
+    require(board->m68k().interruptLevel() == 4);
+    board->setM68KInterruptLevel(5);
+    require(board->m68k().interruptLevel() == 5);
+    board->setM68KInterruptLevel(0);
+    require(board->m68k().interruptLevel() == 4);
+    control(0x8000);
+    advance(Scheduler::M68KDivider);
+    require(!board->m68k().interruptLevel());
+
+    // A restauração precisa invalidar a previsão antiga, inclusive durante VBlank.
+    board->reset();
+    control(0x8124);
+    board->writeByte(0xa11200, 1);
+    advance(VDP::visibleLines * VDP::masterCyclesPerLine + 610);
+    std::vector<std::uint8_t> rewind;
+    board->captureRewindState(rewind, false, false);
+    advance(VDP::masterCyclesPerLine);
+    require(board->tryAcknowledgeInterrupt(6, response));
+    board->restoreRewindState(rewind);
+    advance(32);
+    require(board->m68k().interruptLevel() == 6 && board->z80().state().irq);
+    board->writeByte(0xa11200, 0);
+    board->writeByte(0xa11200, 1);
+    advance(Scheduler::Z80Divider);
+    require(board->z80().state().irq);
+}
+
 static void testAdvanceToM68KEdge(const std::filesystem::path &rom)
 {
     auto single = std::make_unique<Board>();
@@ -246,6 +342,9 @@ static void testAdvanceToM68KEdge(const std::filesystem::path &rom)
     for (auto *board : {single.get(), grouped.get()})
     {
         board->reset();
+        board->writeByte(0xc00011, 0x82); // Tom 0 do PSG, período 2.
+        board->writeByte(0xc00011, 0x00);
+        board->writeByte(0xc00011, 0x90);
         board->writeByte(0xa00000, 0x04); // INC B
         board->writeByte(0xa00001, 0x18); // JR -3
         board->writeByte(0xa00002, 0xfd);
@@ -254,6 +353,16 @@ static void testAdvanceToM68KEdge(const std::filesystem::path &rom)
     for (unsigned i = 0; i < Scheduler::Z80Divider; ++i)
         compare(Scheduler::M68KDivider);
     require(grouped->z80().state().cycles == Scheduler::M68KDivider);
+
+    // O divisor do PSG muda a saída no ciclo 240, entre as bordas
+    // 238 e 245 do 68000. Restaura com 15 dos 16 clocks já consumidos.
+    compare(238 - 105);
+    require(grouped->psg().sample() < 0);
+    grouped = single->restoredState(single->saveState());
+    compare(Scheduler::M68KDivider);
+    require(grouped->psg().sample() > 0);
+    compare(VDP::masterCyclesPerLine);
+    require(!groupedAudio.empty());
 
     // Mantém a DMA pendente durante toda a exibição, VBlank e início do quadro seguinte.
     const auto compareFill = [&](unsigned speed, unsigned h40)
@@ -932,6 +1041,7 @@ int main(int argc, char **argv)
         require(bool(file));
     }
     testAdvanceToM68KEdge(dmaPath);
+    testInterruptPrediction(dmaPath);
     auto dmaBoardStorage = std::make_unique<Board>();
     Board &dmaBoard = *dmaBoardStorage;
     dmaBoard.insertCartridge(Cartridge::load(dmaPath));

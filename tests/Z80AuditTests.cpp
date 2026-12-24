@@ -112,6 +112,8 @@ namespace
                                     {"LDIR", {0xed, 0xb0}, {4, 4, 3, 5, 5}},
                                     {"INIR", {0xed, 0xb2}, {4, 5, 4, 3, 5}},
                                     {"OTIR", {0xed, 0xb3}, {4, 5, 3, 4, 5}},
+                                    {"LD (HL),D", {0x72}, {4, 3}},
+                                    {"LD (IY+d),H", {0xfd, 0x74, 0x10}, {4, 4, 3, 5, 3}},
                                     {"LD A,(IX+d)", {0xdd, 0x7e, 0x10}, {4, 4, 3, 5, 3}},
                                     {"INC (IX+d)", {0xdd, 0x34, 0x10}, {4, 4, 3, 5, 4, 3}},
                                     {"LD (IX+d),n", {0xdd, 0x36, 0x10, 0x81}, {4, 4, 3, 5, 3}},
@@ -551,6 +553,48 @@ namespace
               "Unexpected Z80 clock observer effects");
     }
 
+    // A memória indexada usa H/L reais, inclusive quando o deslocamento
+    // negativo volta pelo fim do espaço de endereços.
+    void indexedTransfers()
+    {
+        for (const auto prefix : {0xdd, 0xfd})
+        {
+            Bus bus;
+            Z80 cpu(bus);
+            Z80::State state;
+            state.ix = prefix == 0xdd ? 1 : 0x4000;
+            state.iy = prefix == 0xfd ? 1 : 0x4000;
+            state.h = 0xa5;
+            state.l = 0x5a;
+            state.r = 0xfe;
+            state.f = state.q = 0xff;
+            state.eiDelay = 1;
+            cpu.setState(state);
+            bus.memory[0] = bus.memory[3] = static_cast<std::uint8_t>(prefix);
+            bus.memory[1] = 0x74; // LD (IX/IY-2),H
+            bus.memory[4] = 0x6e; // LD L,(IX/IY-2)
+            bus.memory[2] = bus.memory[5] = 0xfe;
+            cpu.runCycles(11);
+            check(cpu.state().pc == 3 && cpu.state().r == 0x80 && cpu.state().wz == 0xffff &&
+                      cpu.state().q == 0 && cpu.state().eiDelay == 1,
+                  "Indexed address timing");
+            for (unsigned t = 0; t < 5; ++t)
+            {
+                cpu.tick();
+                check(cpu.pins().address == 2 && !cpu.pins().signals && bus.writes.empty(),
+                      "Indexed delay must hold displacement address");
+            }
+            check(cpu.step() == 3 && bus.writes.size() == 1 && bus.memory[0xffff] == state.h &&
+                      !cpu.state().eiDelay,
+                  "Indexed store must use H");
+            bus.memory[0xffff] = 0x37;
+            check(cpu.step() == 19 && cpu.state().l == 0x37 && cpu.state().ix == state.ix &&
+                      cpu.state().iy == state.iy && cpu.state().f == state.f &&
+                      bus.reads.size() == 7 && bus.reads.back().first == 0xffff,
+                  "Indexed load must update L and preserve index and flags");
+        }
+    }
+
     // WAIT deve adiar a transferência, sem duplicar efeitos ao liberar a linha ou restaurar a fase pendente.
     void waitAndSnapshots()
     {
@@ -564,6 +608,10 @@ namespace
         const WaitCase cases[] = {{"Prefix M1", {0xdd, 0x21, 0x34, 0x12}, 6, 14},
                                   {"JR taken", {0x18, 0xfe}, 6, 12},
                                   {"LD H,(HL)", {0x66}, 6, 7},
+                                  {"LD (HL),E", {0x73}, 6, 7},
+                                  {"LD (IX+d),D displacement", {0xdd, 0x72, 0x10}, 10, 19},
+                                  {"LD (IX+d),D write", {0xdd, 0x72, 0x10}, 18, 19},
+                                  {"LD L,(IY+d)", {0xfd, 0x6e, 0x10}, 18, 19},
                                   {"JP P,nn", {0xf2, 0x34, 0x12}, 9, 10},
                                   {"DJNZ taken", {0x10, 0x00}, 7, 13},
                                   {"Memory write", {0x32, 0x00, 0x40}, 12, 13},
@@ -637,6 +685,7 @@ int main(int argc, char **argv)
             directBranches();
             relativeBranches();
             sequentialReads();
+            indexedTransfers();
             unobservedTicks();
             prefixStateBoundary();
         }

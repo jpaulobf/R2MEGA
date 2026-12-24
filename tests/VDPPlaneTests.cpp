@@ -87,6 +87,55 @@ static void testDeferredComposition()
     }
 }
 
+static void testPlaneRowComposition(bool h40)
+{
+    auto cpu = std::make_unique<VDP>();
+    auto reference = std::make_unique<VDP>();
+    for (auto *vdp : {cpu.get(), reference.get()})
+    {
+        vdp->reset();
+        setRegister(*vdp, 12, h40);
+        setupBackgroundDithering(*vdp); // Inclui sprites de ambas as prioridades.
+        setRegister(*vdp, 17, 0);       // Sem Window.
+        setRegister(*vdp, 11, 3);       // Rolagem independente por linha.
+        for (unsigned palette = 0; palette < 4; ++palette)
+        {
+            writeCram(*vdp, palette * 16 + 1, 0x000e | (palette << 5));
+            writeCram(*vdp, palette * 16 + 2, 0x0e00 | (palette << 5));
+        }
+        // Mistura tiles opacos e vazados, incluindo empates e inversões.
+        for (unsigned i = 0; i < 32 * 3; ++i)
+        {
+            writeVram(*vdp, 0xc000 + i * 2, ((i & 7) << 13) | (i & 8 ? 0x0800 : 0) | 2);
+            writeVram(*vdp, 0xe000 + i * 2, ((i & 1 ? 5 : 2) << 13) | (i & 2 ? 1 : 2));
+        }
+        for (unsigned y = 0; y < 24; ++y)
+        {
+            writeVram(*vdp, 0xf000 + y * 4, 0x3f0 | (y & 15));
+            writeVram(*vdp, 0xf002 + y * 4, 15 - (y & 15));
+        }
+        clockFrame(*vdp);
+    }
+
+    // A captura força a implementação de referência a compor ponto a ponto.
+    reference->beginTransparencyCapture();
+    const unsigned period = h40 ? VDP::h40MasterCyclesPerDot : VDP::masterCyclesPerDot;
+    const unsigned start = VDP::masterCyclesPerLine - cpu->visibleWidth() * period;
+    unsigned y = 16;
+    for (unsigned count : {1u, 7u, 8u, 9u, 15u, 16u, 17u, cpu->visibleWidth() - 1})
+    {
+        for (auto *vdp : {cpu.get(), reference.get()})
+            while (vdp->line() < y || vdp->cycleInLine() < start + count * period)
+                vdp->clock();
+        require(cpu->pixels() == reference->pixels());
+        ++y;
+    }
+    clockFrame(*cpu);
+    clockFrame(*reference);
+    require(cpu->pixels() == reference->pixels());
+    require(cpu->filteredPixels() == reference->filteredPixels());
+}
+
 static void testH32DisplayBlanking(bool deferred)
 {
     VDP vdp;
@@ -615,6 +664,8 @@ static void testSparseTransparencyGradient()
 int main(int argc, char **argv)
 {
     testDeferredComposition();
+    testPlaneRowComposition(false);
+    testPlaneRowComposition(true);
     testH32DisplayBlanking(false);
     testH32DisplayBlanking(true);
     testPlaneFetches(false);
