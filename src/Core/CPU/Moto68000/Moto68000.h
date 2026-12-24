@@ -57,6 +57,7 @@ namespace R2MEGA::Core
         bool resetComplete() const { return active_ && resetRead_ == 6; }
         bool halted() const { return halted_; }
         bool stopped() const { return stopped_; }
+        unsigned interruptLevel() const { return interruptLevel_; }
 
     private:
         friend class Board;
@@ -81,6 +82,11 @@ namespace R2MEGA::Core
         TransferResult transfer(std::uint32_t address, bool byte, bool write,
                                 std::uint16_t value, unsigned functionCode,
                                 bool clockAddressError = false);
+        void clockInstruction();
+        void clockBoard();
+        template <bool observeWait>
+        void clockCycle();
+        template <bool observeWait = true>
         TransferResult sampleTransfer(std::uint32_t address, bool byte, bool write, std::uint16_t value);
         TransferResult readWordCycle(std::uint32_t address, unsigned functionCode,
                                      bool clockAddressError = false);

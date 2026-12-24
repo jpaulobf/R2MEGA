@@ -576,6 +576,7 @@ namespace R2MEGA::Core
     }
 
     // DTACK pode prolongar S4/S5, ou S16/S17 na escrita de TAS.
+    template <bool observeWait>
     Moto68000::TransferResult Moto68000::sampleTransfer(std::uint32_t address, bool byte, bool write, std::uint16_t value)
     {
         const auto busAddress = pins_.address;
@@ -604,7 +605,8 @@ namespace R2MEGA::Core
                 beginFault(2, address, write, pins_.functionCode);
             return TransferResult::Fault;
         }
-        bus_.observe(pins_);
+        if constexpr (observeWait)
+            bus_.observe(pins_);
         return TransferResult::Waiting;
     }
 
@@ -3113,7 +3115,8 @@ namespace R2MEGA::Core
                controlOp_ == ControlOp::None && memoryOp_ == MemoryOp::None;
     }
 
-    void Moto68000::clock()
+    template <bool observeWait>
+    void Moto68000::clockCycle()
     {
         ++state_.cycles;
         // Endereço, direção e FC permanecem nos pinos até DTACK.
@@ -3128,15 +3131,34 @@ namespace R2MEGA::Core
                 pins_.upperDataStrobe = !transferLatch_.byte || !(pins_.address & 1);
                 pins_.lowerDataStrobe = !transferLatch_.byte || (pins_.address & 1);
                 busPhase_ = 2;
-                bus_.observe(pins_);
+                if constexpr (observeWait)
+                    bus_.observe(pins_);
             }
             else
             {
                 pins_.waiting = false;
-                sampleTransfer(transferLatch_.address, transferLatch_.byte, pins_.write, transferLatch_.value);
+                sampleTransfer<observeWait>(transferLatch_.address, transferLatch_.byte, pins_.write, transferLatch_.value);
             }
             return;
         }
+        clockInstruction();
+    }
+
+    void Moto68000::clockBoard()
+    {
+        // Nas fases 1 e 2 de uma transferência comum, AS já está ativo,
+        // a leitura ainda não entregou dados e RESET não muda. A Board
+        // só precisa dos pinos atualizados, inclusive durante esperas.
+        clockCycle<false>();
+    }
+
+    void Moto68000::clock()
+    {
+        clockCycle<true>();
+    }
+
+    void Moto68000::clockInstruction()
+    {
         pins_ = {};
         if (halted_)
         {
