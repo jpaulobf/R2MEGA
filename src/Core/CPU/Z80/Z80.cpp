@@ -64,8 +64,6 @@ namespace R2MEGA::Core
         s_.nmiLine = nmiLevel_ = asserted;
     }
 
-    void Z80::refresh() { s_.r = (s_.r & 0x80) | ((s_.r + 1) & 0x7f); }
-
     Byte Z80::fetch()
     {
         const auto value = access(CycleKind::Fetch, s_.pc, 4);
@@ -113,8 +111,6 @@ namespace R2MEGA::Core
         ++s_.sp;
         return word(h, l);
     }
-
-    Word Z80::hl() const { return word(s_.h, s_.l); }
 
     void Z80::setHL(Word value)
     {
@@ -222,12 +218,6 @@ namespace R2MEGA::Core
     {
         s_.f = value;
         flagsChanged_ = true;
-    }
-
-    bool Z80::condition(unsigned code) const
-    {
-        const Byte masks[] = {Z, Z, C, C, PV, PV, S, S};
-        return ((s_.f & masks[code]) != 0) == ((code & 1) != 0);
     }
 
     Byte Z80::incDec(Byte value, bool decrement)

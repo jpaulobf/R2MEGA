@@ -23,6 +23,7 @@ namespace R2MEGA::Core
             Relative,
             Djnz,
             LoadHL,
+            StoreHL,
             Jump,
             Port
         };
@@ -43,6 +44,8 @@ namespace R2MEGA::Core
                     table[op] = Following::Prefix;
                 else if ((op & 0xc7) == 0x46) // LD r,(HL), exceto HALT já tratado
                     table[op] = Following::LoadHL;
+                else if ((op & 0xf8) == 0x70) // LD (HL),r
+                    table[op] = Following::StoreHL;
                 else if (op == 0x10)
                     table[op] = Following::Djnz;
                 else if ((op & 0xc7) == 0xc2 || op == 0xc3)
@@ -202,18 +205,51 @@ namespace R2MEGA::Core
         s_.busRequest = busRequestLine_;
     }
 
+    void Z80::beginRegisterTransfer(Byte opcode, Word address)
+    {
+        // Em LD com memória, H e L são os registradores reais mesmo com DD/FD.
+        if (following[opcode] == Following::LoadHL)
+            cycle_ = {CycleKind::Read, address, word(s_.i, s_.r), 0, 0, 0, 3};
+        else
+            cycle_ = {CycleKind::Write, address, word(s_.i, s_.r), reg(opcode & 7, 0, address), 0, 0, 3};
+    }
+
     bool Z80::continueFetch()
     {
         if (completed_[0].kind != CycleKind::Fetch || initial_.prefix)
             return false;
-        const Byte opcode = completed_[0].result;
-        const auto next = following[opcode];
+        Byte opcode = completed_[0].result;
+        auto next = following[opcode];
         if (next == Following::Decode)
             return false;
         if (completedCount_ > 1)
         {
-            // Os ciclos concluídos já contêm os operandos. Apenas LD r,(HL),
-            // JP, JR e DJNZ terminam aqui. Nenhum deles altera os flags.
+            if (opcode == 0xdd || opcode == 0xfd)
+            {
+                // Um único prefixo DD/FD substitui (HL) por (IX/IY+d).
+                // Outras sequências continuam no decodificador geral.
+                const bool ix = opcode == 0xdd;
+                opcode = completed_[1].result;
+                next = following[opcode];
+                if (next != Following::LoadHL && next != Following::StoreHL)
+                    return false;
+                switch (completedCount_)
+                {
+                case 2: // Segundo M1. Busca o deslocamento.
+                    ++s_.pc;
+                    refresh();
+                    cycle_ = {CycleKind::Read, s_.pc, word(s_.i, s_.r), 0, 0, 0, 3};
+                    return true;
+                case 3: // O endereço do deslocamento permanece nos pinos por cinco T-states.
+                    ++s_.pc;
+                    s_.wz = static_cast<Word>((ix ? s_.ix : s_.iy) + static_cast<std::int8_t>(cycle_.result));
+                    cycle_ = {CycleKind::InternalCycle, cycle_.address, word(s_.i, s_.r), 0, 0, 0, 5};
+                    return true;
+                case 4:
+                    beginRegisterTransfer(opcode, s_.wz);
+                    return true;
+                }
+            }
             if (next == Following::LoadHL)
                 setReg((opcode >> 3) & 7, 0, cycle_.address, cycle_.result);
             else if (next == Following::Jump && completedCount_ == 3)
@@ -265,7 +301,7 @@ namespace R2MEGA::Core
                 cycle_ = {CycleKind::Read, s_.pc, word(s_.i, s_.r), 0, 0, 0, 3};
                 return true;
             }
-            else
+            else if (next != Following::StoreHL)
                 return false;
             active_ = false;
             flagsChanged_ = false;
@@ -291,8 +327,8 @@ namespace R2MEGA::Core
         }
         else if (next == Following::Djnz)
             cycle_ = {CycleKind::Internal, cycle_.refreshAddress, word(s_.i, s_.r), 0, 0, 0, 1};
-        else if (next == Following::LoadHL)
-            cycle_ = {CycleKind::Read, hl(), word(s_.i, s_.r), 0, 0, 0, 3};
+        else if (next == Following::LoadHL || next == Following::StoreHL)
+            beginRegisterTransfer(opcode, hl());
         else if (next == Following::Prefix)
         {
             if (opcode == 0xdd || opcode == 0xfd)

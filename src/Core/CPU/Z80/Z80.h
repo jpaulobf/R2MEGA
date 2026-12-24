@@ -107,12 +107,12 @@ namespace R2MEGA::Core
         State s_, initial_;
         Z80Pins pins_, decoderPins_;
 
-        // Transferências concluídas: a retomada usa seus resultados sem repetir efeitos externos.
-        std::array<Cycle, 272> completed_{};
         Cycle cycle_;
         unsigned completedCount_ = 0, cursor_ = 0;
         bool active_ = false, flagsChanged_ = false;
         bool irqLine_ = false, nmiLevel_ = false, nmiPending_ = false, waitLine_ = false, busRequestLine_ = false;
+        // Transferências concluídas: a retomada usa seus resultados sem repetir efeitos externos.
+        std::array<Cycle, 272> completed_{};
         std::jmp_buf yieldPoint_;
 
         // Valida e instala registradores e linhas externas; restore também usa este caminho para fases incompletas.
@@ -123,6 +123,7 @@ namespace R2MEGA::Core
 
         // Conclui M1 ou agenda o próximo ciclo conhecido sem repetir a decodificação.
         bool continueFetch();
+        void beginRegisterTransfer(std::uint8_t opcode, std::uint16_t address);
 
         // Atualiza Q e o atraso de EI ao completar uma instrução sem interrupção.
         void finishInstruction();
@@ -170,10 +171,10 @@ namespace R2MEGA::Core
         std::uint16_t pop();
 
         // Incrementa a porção de atualização de R sem modificar o bit 7.
-        void refresh();
+        void refresh() { s_.r = (s_.r & 0x80) | ((s_.r + 1) & 0x7f); }
 
         // Combina H e L em um endereço de 16 bits.
-        std::uint16_t hl() const;
+        std::uint16_t hl() const { return std::uint16_t((s_.h << 8) | s_.l); }
 
         // Divide um valor entre os registradores H e L.
         void setHL(std::uint16_t value);
@@ -194,7 +195,11 @@ namespace R2MEGA::Core
         void flags(std::uint8_t value);
 
         // Avalia uma das oito condições de salto do Z80.
-        bool condition(unsigned code) const;
+        bool condition(unsigned code) const
+        {
+            static constexpr std::uint8_t masks[] = {Z, Z, C, C, PV, PV, S, S};
+            return ((s_.f & masks[code]) != 0) == ((code & 1) != 0);
+        }
 
         // Calcula INC/DEC de oito bits, preservando carry.
         std::uint8_t incDec(std::uint8_t value, bool decrement);
