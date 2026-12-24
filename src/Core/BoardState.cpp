@@ -81,6 +81,8 @@ namespace R2MEGA::Core
 
     void Board::archiveState(StateArchive &ar)
     {
+        if (ar.reading())
+            nextM68KInterruptCheck_ = nextZ80InterruptCheck_ = 0;
         cpu_.archiveState(ar);
         auto z80 = z80_.snapshot();
         z80.stateArchive(ar);
