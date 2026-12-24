@@ -20,6 +20,7 @@
 *.gg
 *.sav
 *.srm
+*.r2trace
 *.bin
 /roms/
 /bootroms/
@@ -27,3 +28,4 @@ build-linux.sh
 TODO.md
 docs/Z80.md
 docs/M68000_VALIDATION.md
+tools/frame_report.py
