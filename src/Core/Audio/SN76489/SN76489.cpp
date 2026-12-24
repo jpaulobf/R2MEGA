@@ -46,10 +46,8 @@ namespace R2MEGA::Core
         return rate == 3 ? period(2) : 16u << rate;
     }
 
-    void SN76489::clock()
+    void SN76489::clockChannels()
     {
-        if (++divider_ != 16)
-            return;
         divider_ = 0;
         bool outputChanged = false;
         for (unsigned channel = 0; channel < 4; ++channel)
