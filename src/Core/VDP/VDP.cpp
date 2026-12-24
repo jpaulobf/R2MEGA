@@ -194,6 +194,40 @@ namespace R2MEGA::Core
             rasterSchedule_ = (h40 ? vblank40 : vblank32).data();
     }
 
+    unsigned VDP::cyclesUntilVerticalInterrupt() const
+    {
+        const auto trigger = visibleLines * masterCyclesPerLine +
+                             ((registers_[12] & 1) ? verticalInterruptCycleH40 : verticalInterruptCycle) + 1;
+        const auto now = line_ * masterCyclesPerLine + cycleInLine_;
+        // A troca H32 -> H40 não rearma um pulso já disparado nesta linha.
+        return trigger + (now >= trigger || z80Interrupt_ ? linesPerFrame * masterCyclesPerLine : 0) - now;
+    }
+
+    unsigned VDP::cyclesUntilZ80InterruptChange() const
+    {
+        return z80Interrupt_ ? masterCyclesPerLine - cycleInLine_ : cyclesUntilVerticalInterrupt();
+    }
+
+    unsigned VDP::cyclesUntilM68KInterruptChange() const
+    {
+        // Pedidos pendentes só caem no reconhecimento ou por escrita de registrador.
+        unsigned limit = linesPerFrame * masterCyclesPerLine;
+        if ((registers_[1] & 0x20) && !verticalInterruptPending_)
+            limit = cyclesUntilVerticalInterrupt();
+        if ((registers_[0] & 0x10) && !horizontalInterruptPending_)
+        {
+            const unsigned nextLine = line_ + unsigned(verticalAdvanced_);
+            unsigned target = nextLine + horizontalInterruptCounter_;
+            // No VBlank a recarga vem de R10 a cada linha. Reavaliar na borda
+            // que leva à linha zero ou na próxima se essa borda já passou.
+            if (target >= visibleLines)
+                target = std::max(nextLine, linesPerFrame - 1);
+            const auto trigger = (registers_[12] & 1) ? horizontalInterruptCycleH40 : horizontalInterruptCycle;
+            limit = std::min(limit, (target - line_) * masterCyclesPerLine + trigger + 1 - cycleInLine_);
+        }
+        return limit;
+    }
+
     void VDP::advanceVerticalCounter()
     {
         verticalAdvanced_ = true;
@@ -400,6 +434,42 @@ namespace R2MEGA::Core
         return true;
     }
 
+    // Os dois bits de paleta e o de prioridade ocupam os bits 4..6.
+    // Um pixel transparente não disputa prioridade fora do modo sombra/luz.
+    static constexpr auto planePixelPairs = []
+    {
+        std::array<std::array<std::uint8_t, 2>, 8 * 256> table{};
+        for (unsigned index = 0; index < table.size(); ++index)
+        {
+            const unsigned flags = (index >> 8) << 4;
+            const unsigned high = (index >> 4) & 15, low = index & 15;
+            table[index] = {std::uint8_t(high ? high | flags : 0),
+                            std::uint8_t(low ? low | flags : 0)};
+        }
+        return table;
+    }();
+
+    const std::uint8_t *VDP::decodePlaneRow(unsigned plane, unsigned count, PlaneRow &row) const
+    {
+        // O primeiro par contém a sobra da rolagem fina. Os padrões já
+        // incluem as inversões do tile e as escritas ocorridas durante a linha.
+        const unsigned start = 16 - (lineHorizontalScroll_[plane] & 15);
+        for (unsigned offset = start & ~7u; offset < start + count; offset += 8)
+        {
+            const auto &pair = planes_.pairs[plane][offset / 16];
+            const unsigned cell = (offset / 8) & 1;
+            const unsigned base = (pair.attribute[cell] >> 13) << 8;
+            const unsigned pattern = pair.pattern[cell];
+            for (unsigned i = 0; i < 4; ++i)
+            {
+                const auto &pixels = planePixelPairs[base | ((pattern >> (24 - i * 8)) & 255)];
+                row[offset + i * 2] = pixels[0];
+                row[offset + i * 2 + 1] = pixels[1];
+            }
+        }
+        return row.data() + start;
+    }
+
     void VDP::composeCpuPrefix(unsigned y, unsigned count) const
     {
         auto &samples = dithering_->samples[y];
@@ -413,6 +483,40 @@ namespace R2MEGA::Core
             const auto color = rgbPalette_[backdrop] | 0xff000000u;
             std::fill_n(samples.begin(), count, BackgroundSample{color});
             std::fill_n(out, count, color);
+            return;
+        }
+        // A Window pode substituir A e repetir a coluna vizinha na transição.
+        // Com Window, sombra/luz ou camadas desativadas, use a composição geral.
+        const auto &pairs = planes_.pairs[0];
+        if (layerMask_ == (15u << 15) && !(registers_[12] & 8) &&
+            std::none_of(pairs.begin(), pairs.begin() + 1 + (count + 15) / 16,
+                         [](const auto &pair)
+                         { return pair.window; }))
+        {
+            PlaneRow rowA, rowB;
+            const auto *a = decodePlaneRow(0, count, rowA);
+            const auto *b = decodePlaneRow(1, count, rowB);
+            const auto back = rgbPalette_[backdrop] | 0xff000000u;
+            for (unsigned x = 0; x < count; ++x)
+            {
+                // A vence empates. Preserve a origem do fundo mesmo sob um sprite.
+                const bool useB = !a[x] || (a[x] & 64) < (b[x] & 64);
+                const unsigned pixel = useB ? b[x] : a[x];
+                const bool priority = pixel & 64;
+                BackgroundSample bg{back};
+                if (pixel)
+                    bg = {rgbPalette_[pixel & 63] | ((1u + useB + 2u * priority) << 24),
+                          std::uint16_t((x - lineHorizontalScroll_[useB]) & (horizontalScrollWidth - 1))};
+                samples[x] = bg;
+                const auto sprite = spriteLine_[x];
+                if (sprite.color && (!priority || sprite.priority))
+                {
+                    sprites.set(x);
+                    out[x] = rgbPalette_[sprite.color] | 0xff000000u;
+                }
+                else
+                    out[x] = bg.color | 0xff000000u;
+            }
             return;
         }
         for (unsigned x = 0; x < count; ++x)

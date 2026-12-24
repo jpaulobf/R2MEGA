@@ -118,6 +118,9 @@ namespace R2MEGA::Core
         }
         void advanceVerticalCounter();
         void triggerVerticalInterrupt();
+        unsigned cyclesUntilVerticalInterrupt() const;
+        unsigned cyclesUntilM68KInterruptChange() const;
+        unsigned cyclesUntilZ80InterruptChange() const;
         static constexpr unsigned maxRasterBatch = h40MasterCyclesPerDot - 1;
         static constexpr bool atRasterDot(unsigned offset, bool h40)
         {
@@ -127,10 +130,6 @@ namespace R2MEGA::Core
         // Consome até maxRasterBatch ciclos sem transferências nesse intervalo.
         static constexpr unsigned dotFlag = 0x80;
         void selectRasterSchedule() const;
-        bool canSkipRaster(unsigned cycles) const
-        {
-            return (rasterSchedule_[cycleInLine_] & (dotFlag - 1)) >= cycles;
-        }
         void advanceRaster(unsigned cycles)
         {
             while (cycles != 0)
@@ -369,6 +368,8 @@ namespace R2MEGA::Core
         mutable unsigned captureWidth_ = 0, captured_ = 0, captureY_ = 0;
         mutable VideoRaster::Line working_{};
         void finishCapture() const;
+        using PlaneRow = std::array<std::uint8_t, width + 16>;
+        const std::uint8_t *decodePlaneRow(unsigned plane, unsigned count, PlaneRow &row) const;
         void composeCpuPrefix(unsigned y, unsigned count) const;
         void materialize() const;
         void materializeLine(unsigned y) const;
