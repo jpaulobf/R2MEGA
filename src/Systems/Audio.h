@@ -1,4 +1,5 @@
 #pragma once
+#include "AudioSync.h"
 #include <SDL3/SDL.h>
 #include <cstddef>
 #include <vector>
@@ -30,8 +31,9 @@ namespace R2MEGA::Systems
         // Enfileira PCM (count é o número de amostras individuais); sem dispositivo descarta os dados.
         // Aceita mono ou estéreo intercalado L/R. Usa 40 ms de preparação e limite de 120 ms.
         // Recomeça a preparação somente após excesso de fila ou clear; fila vazia não pausa a saída.
+        // A sincronização adapta apenas a taxa da saída SDL, preservando o PCM original.
         // Retorna false em falhas SDL.
-        bool submit(const float *samples, std::size_t count, unsigned channels = 1);
+        bool submit(const float *samples, std::size_t count, unsigned channels = 1, bool adaptiveSync = true);
 
         // Pausa e descarta áudio pendente ao trocar a ROM; não interfere no estado emulado.
         bool clear();
@@ -42,7 +44,12 @@ namespace R2MEGA::Systems
         // Informa se a sessão já liberou o dispositivo para reprodução.
         bool playing() const { return playing_; }
 
+        float playbackRatio() const { return stream_ ? SDL_GetAudioStreamFrequencyRatio(stream_) : 1.0f; }
+
     private:
+        AudioSync sync_;
+        float appliedRatio_ = 1.0f;
+        bool setRatio(float ratio);
         std::vector<float> stereoBuffer_;
         SDL_AudioStream *stream_ = nullptr;
         unsigned sampleRate_ = 0;

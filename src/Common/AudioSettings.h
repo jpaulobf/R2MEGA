@@ -20,5 +20,6 @@ namespace R2MEGA::Common
         std::array<AudioControl, 4> psg{}; // Tone 1–3, Noise
         std::array<AudioControl, 6> fm{};
         AudioControl dac;
+        bool adaptiveSync = true;
     };
 }

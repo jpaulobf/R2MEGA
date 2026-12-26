@@ -39,6 +39,8 @@ namespace R2MEGA::Systems
             SDL_QuitSubSystem(SDL_INIT_AUDIO);
         initialized_ = playing_ = false;
         sampleRate_ = 0;
+        sync_ = {};
+        appliedRatio_ = 1.0f;
     }
 
     std::size_t Audio::queuedSamples() const
@@ -54,10 +56,21 @@ namespace R2MEGA::Systems
         const bool paused = SDL_PauseAudioStreamDevice(stream_);
         const bool cleared = SDL_ClearAudioStream(stream_);
         playing_ = false;
-        return paused && cleared;
+        sync_ = {};
+        return setRatio(1.0f) && paused && cleared;
     }
 
-    bool Audio::submit(const float *samples, std::size_t count, unsigned channels)
+    bool Audio::setRatio(float ratio)
+    {
+        if (ratio == appliedRatio_)
+            return true;
+        if (!SDL_SetAudioStreamFrequencyRatio(stream_, ratio))
+            return false;
+        appliedRatio_ = ratio;
+        return true;
+    }
+
+    bool Audio::submit(const float *samples, std::size_t count, unsigned channels, bool adaptiveSync)
     {
         if (!stream_ || !count)
             return true;
@@ -76,6 +89,13 @@ namespace R2MEGA::Systems
         if (queued + std::min(frames, limit) > limit)
             if (!clear())
                 return false;
+        if (playing_)
+        {
+            if (!adaptiveSync)
+                sync_ = {};
+            if (!setRatio(adaptiveSync ? sync_.update(queued, frames, sampleRate_) : 1.0f))
+                return false;
+        }
         // Um consumidor atrasado não deve acumular segundos de som antigo.
         if (frames > limit)
         {
