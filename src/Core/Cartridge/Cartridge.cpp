@@ -188,6 +188,12 @@ namespace R2MEGA::Core
             return (address & 1) ? eeprom_->data() : openBus;
         if (selectsSaveRam(address))
             return address & 1 ? saveRam_.read((address - saveRamStart_) / 2) : 0xff;
+        const auto offset = romOffset(address);
+        return offset < rom_.size() ? rom_[offset] : 0xff;
+    }
+
+    std::uint32_t Cartridge::romOffset(std::uint32_t address) const
+    {
         auto offset = address & romMask_;
         if (ssf2Mapper_)
             offset = mapperRegisters_[offset / romBankSize] * romBankSize + offset % romBankSize;
@@ -202,7 +208,25 @@ namespace R2MEGA::Core
                 offset = (offset & ~mask) | (bank & mask);
             }
         }
-        return offset < rom_.size() ? rom_[offset] : 0xff;
+        return offset;
+    }
+
+    const std::uint8_t *Cartridge::readPage(unsigned page) const
+    {
+        constexpr unsigned size = 0x10000;
+        const auto start = page * size;
+        // Reserve páginas com dispositivos mesmo quando o software seleciona ROM.
+        // Assim a troca de SRAM/EEPROM nunca deixa um ponteiro direto obsoleto.
+        if ((eeprom_ && (segaEeprom_ ? segaEepromWindow(start) : acclaimEepromWindow(start))) ||
+            (saveRam_.size() && start < saveRamStart_ + 2 * saveRam_.size() && start + size > saveRamStart_))
+            return nullptr;
+
+        // Os mapeadores preservam os 16 bits baixos, exceto o boot Realtec
+        // e os espelhos de ROMs menores que uma página.
+        if (romMask_ < size - 1 || (realtecMapper_ && mapperRegisters_[realtecMode] == realtecBoot))
+            return nullptr;
+        const auto offset = romOffset(start);
+        return offset + size <= rom_.size() ? rom_.data() + offset : nullptr;
     }
 
     std::uint16_t Cartridge::readWord(std::uint32_t address) const

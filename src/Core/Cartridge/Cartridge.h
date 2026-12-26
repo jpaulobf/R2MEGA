@@ -56,6 +56,8 @@ namespace R2MEGA::Core
         void archiveState(StateArchive &ar);
 
         static constexpr std::uint32_t saveRamBase = 0x200000;
+        std::uint32_t romOffset(std::uint32_t address) const;
+        const std::uint8_t *readPage(unsigned page) const;
         bool selectsSaveRam(std::uint32_t address) const;
         bool writeRealtecControl(std::uint32_t address, std::uint8_t value);
         std::filesystem::path path_;
