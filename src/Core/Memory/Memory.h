@@ -12,6 +12,7 @@ namespace R2MEGA::Core
     {
     public:
         static constexpr std::size_t size() { return Size; }
+        const std::uint8_t *data() const { return bytes_.data(); }
         std::uint8_t read(std::size_t offset) const { return bytes_.at(offset); }
         void write(std::size_t offset, std::uint8_t value) { bytes_.at(offset) = value; }
         void clear() { bytes_.fill(0); }
