@@ -959,6 +959,8 @@ namespace R2MEGA::Window
                     changed |= ImGui::SliderInt("Volume", &control.volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
                     ImGui::PopID();
                 };
+                changed |= ImGui::Checkbox("Adaptive Audio Sync", &settings.adaptiveSync);
+                ImGui::SetItemTooltip("Adjust playback speed by up to 0.3%% to stabilize the audio queue.");
                 drawControl("Master", settings.master);
                 if (ImGui::BeginMenu("PSG (SN76489)"))
                 {
