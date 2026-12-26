@@ -90,6 +90,8 @@ namespace R2MEGA::Core
             z80_.restore(z80);
 
         cartridge_.archiveState(ar);
+        if (ar.reading())
+            mapCartridgePages();
         workRam_.archiveState(ar);
         audioRam_.archiveState(ar);
         vdp_.archiveState(ar);

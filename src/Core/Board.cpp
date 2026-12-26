@@ -37,6 +37,13 @@ namespace R2MEGA::Core
             throw std::logic_error("R2MEGA machine emulation is not implemented yet");
         }
 
+        // Uma palavra alinhada nunca cruza a página.
+        inline std::uint16_t pageWord(const std::uint8_t *page, std::uint32_t address)
+        {
+            const auto offset = address & 0xffff;
+            return (std::uint16_t(page[offset]) << 8) | page[offset + 1];
+        }
+
         constexpr std::uint16_t vdpDataByte(std::uint8_t value)
         {
             // Uma escrita de byte na porta de dados entrega o mesmo valor nas duas vias.
@@ -54,10 +61,27 @@ namespace R2MEGA::Core
 
     Board::Board() : cpu_(*this), z80_(*this), scheduler_(*this)
     {
+        static_assert(WorkRAM::size() == 0x10000);
+        std::fill(readPages_.begin() + 0xe0, readPages_.end(), workRam_.data());
         sn76489_.reset();
         vdp_.setDmaReader([this](std::uint32_t address)
                           { return readWord(address); });
     }
+    void Board::mapCartridgePages()
+    {
+        for (unsigned page = 0; page <= (Cartridge::windowEnd >> 16); ++page)
+            readPages_[page] = cartridge_.readPage(page);
+    }
+
+    bool Board::writeMapper(std::uint32_t address, std::uint16_t value, bool word)
+    {
+        const bool handled = word ? cartridge_.writeControlWord(address, value)
+                                  : cartridge_.writeControl(address, std::uint8_t(value));
+        if (handled && (cartridge_.ssf2Mapper_ || cartridge_.realtecMapper_))
+            mapCartridgePages();
+        return handled;
+    }
+
     void Board::insertCartridge(Cartridge cartridge)
     {
         if (cartridge.rom().empty())
@@ -71,6 +95,7 @@ namespace R2MEGA::Core
         if (cartridge_.rom().empty())
             return;
         cartridge_.resetMapper();
+        mapCartridgePages();
         workRam_.clear();
         audioRam_.clear();
         controllers_.reset();
@@ -139,7 +164,10 @@ namespace R2MEGA::Core
             return;
         cartridgeVresAsserted_ = asserted;
         if (asserted)
+        {
             cartridge_.resetMapper();
+            mapCartridgePages();
+        }
         if (cartridgeVresHandler_)
             cartridgeVresHandler_(asserted);
     }
@@ -329,10 +357,10 @@ namespace R2MEGA::Core
             if (offset <= 2)
                 return state.prefetch[offset / 2];
         }
+        if (const auto *page = readPage(address))
+            return pageWord(page, address);
         if (address <= Cartridge::windowEnd)
             return cartridge_.readWord(address);
-        if (address >= 0xe00000)
-            return (std::uint16_t(workRam_.read(address & 0xffff)) << 8) | workRam_.read((address + 1) & 0xffff);
         if (address >= 0xa00000 && address <= 0xa03fff && !z80BusUnavailable(address))
         {
             const auto value = audioRam_.read(address & 0x1fff);
@@ -343,6 +371,8 @@ namespace R2MEGA::Core
 
     std::uint8_t Board::readByte(std::uint32_t address)
     {
+        if (const auto *page = readPage(address))
+            return page[address & 0xffff];
         address = decodeVdpAddress(address);
         // O pré-fetch do 68000 fornece o valor do barramento aberto quando nenhum dispositivo responde.
         if (z80BusUnavailable(address) || (address >= 0x400000 && address <= 0x7fffff) ||
@@ -376,9 +406,6 @@ namespace R2MEGA::Core
             const auto counter = vdp_.readHvCounter();
             return (address & 1) ? std::uint8_t(counter) : std::uint8_t(counter >> 8);
         }
-        // Os 64 KiB físicos aparecem repetidos na faixa E00000-FFFFFF.
-        if (address >= 0xe00000 && address <= 0xffffff)
-            return workRam_.read(address & 0xffff);
         notImplemented();
     }
 
@@ -386,6 +413,8 @@ namespace R2MEGA::Core
     {
         if (address & 1)
             throw std::invalid_argument("Unaligned 68000 word read");
+        if (const auto *page = readPage(address))
+            return pageWord(page, address);
         address = decodeVdpAddress(address);
         if (address <= Cartridge::windowEnd)
             return cartridge_.readWord(address);
@@ -467,9 +496,9 @@ namespace R2MEGA::Core
     {
         if (!m68kBusReady())
             return false;
-        if (address <= Cartridge::windowEnd && !(address & 1))
+        if (const auto *page = readPage(address); page && !(address & 1))
         {
-            value = cartridge_.readWord(address);
+            value = pageWord(page, address);
             return true;
         }
         address = decodeVdpAddress(address);
@@ -490,7 +519,7 @@ namespace R2MEGA::Core
             cartridge_.writeByte(address, value);
             return;
         }
-        if (cartridge_.writeControl(address, value))
+        if (writeMapper(address, value, false))
             return;
         if (address >= 0xc00000 && address <= 0xc00003)
         {
@@ -556,7 +585,7 @@ namespace R2MEGA::Core
         address = decodeVdpAddress(address);
         if (z80BusUnavailable(address) || unusedIoRegisters(address) || edgeModemWindow(address) || memoryModeRegister(address))
             return;
-        if (cartridge_.writeControlWord(address, value))
+        if (writeMapper(address, value, true))
             return;
         if (address <= Cartridge::windowEnd)
         {
@@ -608,8 +637,8 @@ namespace R2MEGA::Core
         }
         if (address >= 0xe00000 && address < 0xffffff)
         {
-            writeByte(address, std::uint8_t(value >> 8));
-            writeByte(address + 1, std::uint8_t(value));
+            workRam_.write(address & 0xffff, std::uint8_t(value >> 8));
+            workRam_.write((address + 1) & 0xffff, std::uint8_t(value));
             return;
         }
         notImplemented();
@@ -660,10 +689,10 @@ namespace R2MEGA::Core
         if (address >= 0x8000)
         {
             const auto mapped = (std::uint32_t(z80Bank_) << 15) | (address & 0x7fff);
+            if (const auto *page = readPage(mapped))
+                return page[mapped & 0xffff];
             if (mapped <= Cartridge::windowEnd)
                 return cartridge_.readByte(mapped, std::uint8_t(cpu_.state().prefetch[1] >> 8));
-            if (mapped >= 0xe00000)
-                return workRam_.read(mapped & 0xffff);
         }
         notImplemented();
     }
@@ -690,7 +719,7 @@ namespace R2MEGA::Core
                 cartridge_.writeByte(mapped, value);
                 return;
             }
-            if (cartridge_.writeControl(mapped, value))
+            if (writeMapper(mapped, value, false))
                 return;
             if (mapped >= 0xe00000)
             {

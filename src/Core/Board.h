@@ -134,6 +134,15 @@ namespace R2MEGA::Core
         void setZ80Reset(bool asserted);
         void writeZ80BankBit(std::uint8_t value);
 
+        void mapCartridgePages();
+        bool writeMapper(std::uint32_t address, std::uint16_t value, bool word);
+        const std::uint8_t *readPage(std::uint32_t address) const
+        {
+            return address <= 0xffffff ? readPages_[address >> 16] : nullptr;
+        }
+
+        // Uma entrada por 64 KiB. nullptr mantém o acesso pelo dispositivo.
+        std::array<const std::uint8_t *, 256> readPages_{};
         Moto68000 cpu_;
         Z80 z80_;
         Cartridge cartridge_;
