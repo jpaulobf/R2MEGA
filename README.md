@@ -151,6 +151,11 @@ original keys in the dialog.
   OpenGL and Vulkan while the game runs. The window is recreated on each
   switch. If a driver fails to start, R2MEGA uses Software and lets you
   retry the driver from the menu.
+- **Adaptive Audio Sync.** Under **Audio**, enable this option to let SDL
+  gradually adjust playback speed by up to 0.3% as the audio queue drifts.
+  Turn it off for fixed pitch and speed. It defaults to on for new sessions.
+  Emulator and game profiles save this setting. Only version 2 profiles
+  can be restored.
 - **Volume.** In the **Audio** menu, adjust the overall volume under
   **Master** or select **Mute**. You can also adjust each channel individually.
 
