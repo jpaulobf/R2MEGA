@@ -2,6 +2,25 @@
 
 **Sonic The Hedgehog (USA, Europe).md**, 524.288 bytes, CRC32 `F9394E97`, FNV-1a 64 `7251c702939975bb`. Medição local em Windows x64, Intel Core Ultra 7 270K Plus e Radeon RX 6600M, com MinGW GCC em Release. Os resultados são específicos desta ROM, destas cenas e desta máquina.
 
+## Mapeamento de memória por páginas
+
+A [Board](src/Core/Board.cpp) divide os 24 bits de endereço em 256 páginas de 64 KiB. O 68000, o DMA e a janela bancária do Z80 compartilham a tabela de leitura. As páginas completas de ROM e os 32 espelhos da Work RAM permitem leitura direta. O [cartucho](src/Core/Cartridge/Cartridge.cpp) mantém o tratamento das páginas parciais, dos espelhos menores que 64 KiB, do boot Realtec e das regiões com SRAM ou EEPROM. A placa continua verificando alinhamento e esperas do barramento. As escritas de palavras na Work RAM atualizam os dois bytes diretamente.
+
+A tabela ocupa 2 KiB em x64. A placa refaz as 64 entradas do cartucho após escritas de controle nos mapeadores SSF2 e Realtec, reset, troca de ROM, carga de estado e rewind. Os ponteiros ficam fora do savestate.
+
+Medimos cada versão com sete rodadas por cena e modo. A tabela usa a repetição de `paired` com a janela já aberta, a mediana das médias de cada rodada e os tempos sem arredondamento no cálculo dos percentuais.
+
+| Cena e modo | Núcleo antes → depois (ms) | Redução | FPS antes → depois | Variação |
+|---|---:|---:|---:|---:|
+| Título · Direct3D 11 | 2,168 → 2,124 | 2,03% | 415,14 → 426,53 | +2,74% |
+| Título · GPU | 2,083 → 2,040 | 2,05% | 428,57 → 437,14 | +2,00% |
+| Green Hill · Direct3D 11 | 2,451 → 2,403 | 1,93% | 372,09 → 378,86 | +1,82% |
+| Green Hill · GPU | 2,351 → 2,303 | 2,02% | 384,75 → 395,29 | +2,74% |
+
+Na primeira passagem de Green Hill em Direct3D 11, os FPS caíram de 317,19 para 313,16. O tempo de apresentação subiu de 0,543 para 0,721 ms enquanto o núcleo caiu de 2,468 para 2,422 ms. As pausas de abertura continuam influenciando essa passagem.
+
+Passaram os 58 testes. Os [testes da placa](tests/BoardTests.cpp) conferem as bordas das páginas, cauda ímpar de ROM, troca de cartucho, espelhos de RAM, bancos do Z80, troca de banco SSF2 e restauração. O comando `check` validou os 720 quadros gravados na inicialização, no título e em Green Hill. A verificação separada de pixels e PCM entre CPU e GPU passou nos 480 quadros das duas cenas.
+
 ## Previsão de interrupções e reprodução de eventos
 
 A [Board](src/Core/Board.cpp) usa os prazos calculados pelo [VDP](src/Core/VDP/VDP.cpp) para reavaliar o nível de interrupção do 68000 e as duas bordas do pulso do Z80. Os chips continuam avançando na ordem original. A previsão horizontal considera o contador, a mudança de linha e a recarga no VBlank. A vertical respeita as posições distintas de H32 e H40. Escritas relevantes, reconhecimento de interrupções e restauração de estado atualizam ou invalidam os prazos. Enquanto a habilitação de um pedido pendente depende de duas instruções concluídas, a placa continua verificando cada borda do 68000. Os prazos são derivados e o formato do savestate permanece na versão 14.
