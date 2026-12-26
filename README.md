@@ -6,6 +6,8 @@
 
 <br>
 
+.Merry Christmas.
+
 **R2MEGA** is a **Sega Mega Drive / Genesis** emulator that lets you revisit
 the console's games on your computer. Play solo or with a friend, use a
 keyboard or gamepad, and adjust the picture and sound to your liking.
