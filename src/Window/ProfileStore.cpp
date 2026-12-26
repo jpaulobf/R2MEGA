@@ -47,7 +47,7 @@ namespace R2MEGA::Window
             if (level % 5 || ((p.resolution.x == 0) != (p.resolution.y == 0)))
                 throw std::runtime_error("Invalid display settings");
 
-            auto &[master, psg, fm, dac] = p.audio;
+            auto &[master, psg, fm, dac, adaptiveSync] = p.audio;
             const auto mixer = [&](const std::string &name, Common::AudioControl &control)
             {
                 field(name + ".muted", control.muted);
@@ -71,6 +71,7 @@ namespace R2MEGA::Window
                         throw std::runtime_error("Invalid profile key");
                 }
             }
+            field("adaptiveAudioSync", adaptiveSync);
         }
 
         template <class Field>
@@ -139,7 +140,7 @@ namespace R2MEGA::Window
                 body << name << '=' << static_cast<double>(target) << '\n';
             };
             // Alterações do perfil não devem invalidar preferências independentes.
-            constexpr int profileVersion = 1;
+            constexpr int profileVersion = 2;
             constexpr int preferencesVersion = 1;
             constexpr int gamePreferencesVersion = 1;
             constexpr int expected = std::is_same_v<T, Profile>              ? profileVersion
