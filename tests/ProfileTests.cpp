@@ -46,6 +46,7 @@ namespace
         Window::ProfileStore store("private");
         const auto path = store.emulatorPath();
         Window::Profile p;
+        p.audio.adaptiveSync = false;
         p.audio.psg[3] = {true, 23};
         p.audio.fm[5] = {false, 31};
         p.audio.dac = {true, 7};
@@ -67,7 +68,7 @@ namespace
         p.clockPercent = 153;
         store.save(path, p);
         auto q = store.restore(path);
-        check(q && q->audio.psg[3].muted && q->audio.fm[5].volume == 31 && q->audio.dac.volume == 7 &&
+        check(q && !q->audio.adaptiveSync && q->audio.psg[3].muted && q->audio.fm[5].volume == 31 && q->audio.dac.volume == 7 &&
                   q->keys == p.keys && q->controllers == p.controllers && q->region == p.region &&
                   q->display.shader == p.display.shader && q->display.scaleMode == SDL_SCALEMODE_LINEAR &&
                   !q->display.renderLayers.window && q->display.ditheringFilter && q->display.transparencyFilter &&
@@ -90,7 +91,16 @@ namespace
         std::ofstream(path, std::ios::app) << "extra";
         check(!store.restore(path), "Corrupt profile accepted");
         store.save(path, {});
-        check(store.restore(path).has_value(), "Explicit save did not repair profile");
+        q = store.restore(path);
+        check(q && q->audio.adaptiveSync, "New profiles should default to adaptive sync");
+        std::ifstream input(path, std::ios::binary);
+        std::string legacy((std::istreambuf_iterator<char>(input)), {});
+        input.close();
+        legacy.resize(legacy.find("adaptiveAudioSync="));
+        legacy.replace(0, 9, "version=1");
+        const auto hash = Common::fnv1a64(reinterpret_cast<const std::uint8_t *>(legacy.data()), legacy.size());
+        std::ofstream(path, std::ios::binary) << legacy << "checksum=" << hash << '\n';
+        check(!store.restore(path), "Version 1 profile accepted");
     }
 
     void stateSlots()

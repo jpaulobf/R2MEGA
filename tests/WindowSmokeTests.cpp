@@ -541,6 +541,10 @@ namespace
         window.processEvents();
 
         auto *menu = openMenu(window, "Audio");
+        require(settings.adaptiveSync, "Adaptive audio sync should default to on");
+        ImGui::ActivateItemByID(menu->GetID("Adaptive Audio Sync"));
+        window.render();
+        require(!settings.adaptiveSync && !settings.master.muted && menu->Active, "Audio sync toggle failed");
         const auto toggleMute = [&](ImGuiWindow *popup, const char *control)
         {
             ImGui::ActivateItemByID(ImHashStr("Mute", 0, ImHashStr(control, 0, popup->ID)));
