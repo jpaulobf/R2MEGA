@@ -507,6 +507,64 @@ static void testVdpPortMirrors()
     }
 }
 
+static void testMemoryPages(const std::filesystem::path &directory)
+{
+    const auto path = directory / "page-boundaries.bin";
+    auto board = std::make_unique<Board>();
+    // Troca de cartucho com páginas completas, cauda ímpar e espelhos menores que 64 KiB.
+    for (unsigned size : {0x400000u, 0x20003u, 0x10000u, 0x2000u})
+    {
+        std::vector<std::uint8_t> bytes(size);
+        for (unsigned i = 0; i < size; ++i)
+            bytes[i] = static_cast<std::uint8_t>((i >> 16) * 7 + i);
+        std::ofstream file(path, std::ios::binary);
+        file.write(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+        file.close();
+        require(bool(file));
+        board->insertCartridge(Cartridge::load(path));
+        for (unsigned page = 0; page < 64; ++page)
+            for (unsigned offset : {0u, 2u, 0x7ffeu, 0x8000u, 0xfffeu})
+            {
+                const unsigned address = (page << 16) | offset;
+                const auto expected = board->cartridge().readWord(address);
+                std::uint16_t value = 0;
+                require(board->readWord(address) == expected);
+                require(board->tryReadWord(address, value) && value == expected);
+                require(board->readByte(address) == expected >> 8);
+                require(board->readByte(address + 1) == (expected & 0xff));
+                for (unsigned bit = 0; bit < 9; ++bit)
+                    board->writeMemory(0x6000, (address >> (15 + bit)) & 1);
+                const auto banked = 0x8000 | (address & 0x7fff);
+                require(board->readMemory(banked) == expected >> 8);
+                require(board->readMemory(banked + 1) == (expected & 0xff));
+            }
+    }
+
+    board->writeWord(0xfffffe, 0x5ac3);
+    board->writeByte(0xe00000, 0x81);
+    for (unsigned page = 0xe0; page <= 0xff; ++page)
+    {
+        const auto address = page << 16;
+        require(board->readByte(address) == 0x81);
+        require(board->readWord(address + 0xfffe) == 0x5ac3);
+        require(board->peekM68KInstructionWord(address + 0xfffe) == 0x5ac3);
+    }
+    auto restored = board->restoredState(board->saveState());
+    board.reset();
+    require(restored->readWord(0xe0fffe) == 0x5ac3);
+    bool rejected = false;
+    try
+    {
+        std::uint16_t word;
+        restored->tryReadWord(0xffffff, word);
+    }
+    catch (const std::invalid_argument &)
+    {
+        rejected = true;
+    }
+    require(rejected);
+}
+
 static void testRealtecMapper(const std::filesystem::path &directory)
 {
     const auto path = directory / "realtec-test.bin";
@@ -721,6 +779,7 @@ int main(int argc, char **argv)
     testSaveState(directory, path);
     testVdpPortMirrors();
     testPendingVdpInterrupts(directory);
+    testMemoryPages(directory);
     testRealtecMapper(directory);
 
     auto boardStorage = std::make_unique<Board>();
@@ -1577,6 +1636,14 @@ int main(int argc, char **argv)
         for (unsigned bit = 0; bit < 9; ++bit)
             board.writeMemory(0x6000, std::uint8_t((0x10 >> bit) & 1));
         require(board.readMemory(0x8200) == 8);
+        std::vector<std::uint8_t> rewind;
+        board.captureRewindState(rewind, false, false);
+        board.writeWord(0xa130f2, 9);
+        require(board.readMemory(0x8200) == 9);
+        board.restoreRewindState(rewind);
+        require(board.readMemory(0x8200) == 8 && board.readWord(0x080200) == 0x08a5);
+        auto restored = board.restoredState(board.saveState());
+        require(restored->readWord(0x080200) == 0x08a5);
         for (unsigned bit = 0; bit < 9; ++bit)
             board.writeMemory(0x6000, std::uint8_t(((0xa130f3 >> 15) >> bit) & 1));
         board.writeMemory(0xb0f3, 9);
