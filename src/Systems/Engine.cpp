@@ -671,7 +671,7 @@ namespace R2MEGA::Systems
                     for (unsigned frame = 0; frame < audioFrames; ++frame)
                     {
                         const auto &samples = frameAudio[frame];
-                        if (!audio.submit(samples.data(), samples.size(), Core::Board::AudioChannels))
+                        if (!audio.submit(samples.data(), samples.size(), Core::Board::AudioChannels, audioSettings.adaptiveSync))
                             disableAudio();
                     }
                 // Entre quadros acelerados, atualiza os comandos para detectar a soltura de Tab ou R2.
