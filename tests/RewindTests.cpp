@@ -52,7 +52,7 @@ namespace
         require(!history.step(board), "Clearing history must discard all snapshots.");
     }
 
-    void testBoardReplay(Core::Board &board, unsigned cpuClockPercent)
+    void testBoardReplay(Core::Board &board, unsigned cpuClockPercent, bool planes, bool sprites)
     {
         const auto runFrame = [&board]
         {
@@ -61,7 +61,7 @@ namespace
         };
         board.setM68KClockPercent(cpuClockPercent);
         board.reset();
-        board.beginTransparencyCapture();
+        board.beginTransparencyCapture(planes, sprites);
         Systems::RewindBuffer history;
         history.configure(Core::Scheduler::MasterClock, cyclesPerFrame, Common::RewindLevel::Normal);
         runFrame();
@@ -115,6 +115,7 @@ int main(int argc, char **argv)
     testHistory(*board, Common::RewindLevel::Light, 6);
     testHistory(*board, Common::RewindLevel::Normal, 3);
     testHistory(*board, Common::RewindLevel::Precise, 2);
-    testBoardReplay(*board, 100);
-    testBoardReplay(*board, 137);
+    testBoardReplay(*board, 100, true, false);
+    testBoardReplay(*board, 100, false, true);
+    testBoardReplay(*board, 137, true, true);
 }

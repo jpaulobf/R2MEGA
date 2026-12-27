@@ -1527,6 +1527,7 @@ int main(int argc, char **argv)
         testRendererMenu();
         testDisplayFilterMenu("Smooth Dithering", &EmulationCallbacks::setDitheringFilter);
         testDisplayFilterMenu("Enable Transparency", &EmulationCallbacks::setTransparencyFilter);
+        testDisplayFilterMenu("Enable Sprites Transparency", &EmulationCallbacks::setSpriteTransparencyFilter);
         testRenderLayerMenu();
         testRomSelection();
         testSaveStates();

@@ -56,7 +56,7 @@ namespace
         p.display.shader = Window::DisplayShader::CRT3D;
         p.display.scaleMode = SDL_SCALEMODE_LINEAR;
         p.display.renderLayers.window = false;
-        p.display.ditheringFilter = p.display.transparencyFilter = true;
+        p.display.ditheringFilter = p.display.transparencyFilter = p.display.spriteTransparencyFilter = true;
         p.display.scanlinesEnabled = true;
         p.display.scanlineLevel = 25;
         p.scale = 5;
@@ -71,7 +71,7 @@ namespace
         check(q && !q->audio.adaptiveSync && q->audio.psg[3].muted && q->audio.fm[5].volume == 31 && q->audio.dac.volume == 7 &&
                   q->keys == p.keys && q->controllers == p.controllers && q->region == p.region &&
                   q->display.shader == p.display.shader && q->display.scaleMode == SDL_SCALEMODE_LINEAR &&
-                  !q->display.renderLayers.window && q->display.ditheringFilter && q->display.transparencyFilter &&
+                  !q->display.renderLayers.window && q->display.ditheringFilter && q->display.transparencyFilter && q->display.spriteTransparencyFilter &&
                   q->display.scanlinesEnabled && q->display.scanlineLevel == 25 && q->scale == 5 &&
                   q->renderer == 3 && q->fullscreen == p.fullscreen && q->resolution.x == 1280 && q->resolution.y == 720 &&
                   q->rewind.enabled && q->rewind.level == p.rewind.level && q->overclock && q->clockPercent == 153,
@@ -96,6 +96,12 @@ namespace
         std::ifstream input(path, std::ios::binary);
         std::string legacy((std::istreambuf_iterator<char>(input)), {});
         input.close();
+        legacy.resize(legacy.find("enableSpritesTransparency="));
+        legacy.replace(0, 9, "version=2");
+        const auto v2Hash = Common::fnv1a64(reinterpret_cast<const std::uint8_t *>(legacy.data()), legacy.size());
+        std::ofstream(path, std::ios::binary) << legacy << "checksum=" << v2Hash << '\n';
+        q = store.restore(path);
+        check(q && !q->display.spriteTransparencyFilter, "Version 2 profile must load with sprite transparency off");
         legacy.resize(legacy.find("adaptiveAudioSync="));
         legacy.replace(0, 9, "version=1");
         const auto hash = Common::fnv1a64(reinterpret_cast<const std::uint8_t *>(legacy.data()), legacy.size());

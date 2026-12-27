@@ -550,6 +550,42 @@ static void testPairedBackgroundDithering()
     require(vdp.transparencyPixels(true)[0] == mixed);
 }
 
+static void testSpriteTransparency()
+{
+    VDP vdp;
+    vdp.beginTransparencyCapture(false, true);
+    vdp.reset();
+    setupCheckerboardTransparency(vdp);
+    clockFrame(vdp);
+    clockFrame(vdp);
+    constexpr auto red = 0xfffc0000u, green = 0xff00fc00u, blue = 0xff0000fcu;
+    constexpr auto redGreen = 0xff7e7e00u, redBlue = 0xff7e007eu;
+    const auto &raw = vdp.pixels();
+    const auto &filtered = vdp.transparencyPixels();
+    require(raw[32] == red && raw[33] == green && raw[35] == blue);
+    require(vdp.filteredPixels()[32] == red && vdp.filteredPixels()[33] == green);
+    for (unsigned y = 0; y < 3; ++y)
+    {
+        const auto start = y * VDP::width + 32;
+        for (unsigned x = 0; x < 7; ++x)
+            require(filtered[start + x] == ((x == 2 || x == 3) ? redBlue : redGreen));
+        require(filtered[start + 7] == 0xfffcfc00);
+    }
+    require(filtered[3 * VDP::width + 32] == redGreen);
+    require(filtered[3 * VDP::width + 37] == 0xfffcfc00);
+    require(filtered[1] == raw[1]); // Plano A sem filtro.
+    require(filtered[48] == 0xff7e0000 && filtered[49] == 0xff7e0000);
+    require(filtered[VDP::width + 48] == 0xff7e0000 && filtered[VDP::width + 49] == 0xff7e0000);
+    require(filtered[50] == raw[50]);
+    require(raw[64] == red && raw[65] == green);
+    require(filtered[64] == redBlue && filtered[65] == redGreen);
+    require(filtered[VDP::width + 64] == redGreen && filtered[VDP::width + 65] == redBlue);
+    require(filtered[66] == green && filtered[VDP::width + 66] == blue);
+    require(raw[87] == red && raw[VDP::width + 87] == green);
+    require(filtered[87] == redBlue && filtered[VDP::width + 87] == redGreen);
+    require(vdp.readStatus() & 0x20); // A sobreposição continua gerando colisão.
+}
+
 static void testCheckerboardTransparency()
 {
     VDP vdp;
@@ -584,6 +620,7 @@ static void testCheckerboardTransparency()
             require(filtered[start + x] == halfBlue);
     }
     require(raw[0] == red && raw[VDP::width] == green);
+    require(filtered[32] == red && filtered[33] == green); // Sprites sem filtro.
 
     setRegister(vdp, 11, 3); // Rolagem horizontal por linha.
     for (unsigned row = 0; row < 4; ++row)
@@ -679,6 +716,7 @@ int main(int argc, char **argv)
     testSparseBackgroundDithering();
     testPairedBackgroundDithering();
     testCheckerboardTransparency();
+    testSpriteTransparency();
     testPairedTransparency();
     testSparseTransparencyGradient();
     VDP vdp;

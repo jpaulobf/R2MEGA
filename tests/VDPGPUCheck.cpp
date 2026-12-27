@@ -69,7 +69,7 @@ static void filterScenes(Systems::VDPGPU &gpu)
 {
     for (auto setup : {setupBackgroundDithering, setupSparseBackgroundDithering, setupPairedBackgroundDithering,
                        setupCheckerboardTransparency, setupPairedTransparency, setupSparseTransparencyGradient})
-        for (unsigned effects : {1u, 2u, 3u})
+        for (unsigned effects : {1u, 2u, 3u, 4u, 5u, 6u, 7u})
         {
             auto cpu = std::make_unique<VDP>();
             auto direct = std::make_unique<VDP>();
@@ -77,8 +77,8 @@ static void filterScenes(Systems::VDPGPU &gpu)
             for (auto *vdp : {cpu.get(), direct.get()})
             {
                 vdp->reset();
-                if (effects & 2)
-                    vdp->beginTransparencyCapture();
+                if (effects & 6)
+                    vdp->beginTransparencyCapture(effects & 2, effects & 4);
                 setup(*vdp);
             }
             direct->deferComposition(true, smooth);
@@ -98,13 +98,14 @@ static void filterScenes(Systems::VDPGPU &gpu)
                 auto *raster = direct->deferComposition(true, smooth);
                 const auto &expected = cpu->transparencyPixels(smooth);
                 if (!raster || raster->transparencyReady != bool(effects & 2) ||
+                    raster->spriteTransparencyReady != bool(effects & 4) ||
                     !gpu.verify(*raster, expected.data(), {cpu->visibleWidth(), 0, smooth}) || gpu.mismatches())
                     throw std::runtime_error("GPU filter mismatch");
                 if (direct->transparencyPixels(smooth) != expected)
                     throw std::runtime_error("Filter reconstruction mismatch");
             }
         }
-    std::puts("72 filter comparisons match");
+    std::puts("168 filter comparisons match");
 }
 
 static void scenes(Systems::VDPGPU &gpu)

@@ -187,6 +187,51 @@ static void setupCheckerboardTransparency(VDP &vdp)
     writeVram(vdp, 0xd008, 128);
     writeVram(vdp, 0xd00c, 0x8005);
     writeVram(vdp, 0xd00e, 129); // Sprite alto à frente de A.
+
+    // Barra vazada sobre fundo multicolorido, com borda sólida e um trecho curto.
+    for (unsigned row = 0; row < 4; ++row)
+    {
+        writeVram(vdp, 192 + row * 4, (row & 1) ? 0x0101 : 0x1010);
+        writeVram(vdp, 194 + row * 4, (row & 1) ? 0x0104 : 0x1014);
+    }
+    writeVram(vdp, 206, 0x0444);
+    writeVram(vdp, 0xe008, 2);
+    writeVram(vdp, 0xd00a, 2);
+    writeVram(vdp, 0xd010, 128);
+    writeVram(vdp, 0xd014, 0x8006);
+    writeVram(vdp, 0xd016, 160);
+    writeVram(vdp, 0xd012, 3);
+    writeVram(vdp, 0xd018, 128);
+    writeVram(vdp, 0xd01c, 0x8004); // Xadrez mínimo de 2×2.
+    writeVram(vdp, 0xd01e, 176);
+
+    // Outro xadrez sobre dois sprites opacos. O primeiro muda de cor sob a malha.
+    writeVram(vdp, 0xd01a, 4);
+    for (unsigned i = 4; i <= 6; ++i)
+    {
+        const unsigned entry = 0xd000 + 8 * i;
+        writeVram(vdp, entry, 128);
+        writeVram(vdp, entry + 2, i == 6 ? 0 : i + 1);
+        writeVram(vdp, entry + 4, i == 4 ? 0x8004 : i == 5 ? 7
+                                                           : 8);
+        writeVram(vdp, entry + 6, 192);
+    }
+    writeVram(vdp, 224, 0x3222);
+    writeVram(vdp, 228, 0x2333);
+    writeVram(vdp, 256, 0x4444);
+    writeVram(vdp, 260, 0x4444);
+
+    // Duas metades espelhadas compartilham x=87. O terceiro sprite fica atrás.
+    writeVram(vdp, 0xd032, 7);
+    for (unsigned i = 7; i <= 9; ++i)
+    {
+        const unsigned entry = 0xd000 + 8 * i;
+        writeVram(vdp, entry, 128);
+        writeVram(vdp, entry + 2, i == 9 ? 0 : i + 1);
+        writeVram(vdp, entry + 4, i == 7 ? 0x8804 : i == 8 ? 0x8004
+                                                           : 7);
+        writeVram(vdp, entry + 6, 128 + (i == 7 ? 80 : 87));
+    }
 }
 
 static void setupPairedTransparency(VDP &vdp)

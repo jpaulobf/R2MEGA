@@ -330,8 +330,36 @@ static void testRasterTiming(bool h40)
     require((vdp.readHvCounter() >> 8) == 0 && vdp.interruptLevel() == 4);
 }
 
+static void testHorizontalReloadAfterVBlank(bool h40)
+{
+    auto vdp = std::make_unique<VDP>();
+    vdp->writeControl(0x8144);
+    vdp->writeControl(h40 ? 0x8c01 : 0x8c00);
+    vdp->writeControl(0x8010);
+    while (vdp->line() != VDP::visibleLines + 1)
+        vdp->clock();
+    vdp->acknowledgeInterrupt(4);
+    vdp->writeControl(0x8a57); // 87 durante o VBlank.
+    while (vdp->readStatus() & 8)
+        vdp->clock();
+    require((vdp->readHvCounter() >> 8) == 0xff);
+    vdp->writeControl(0x8a5f); // 95 para a recarga após o primeiro H-INT.
+    const auto trigger = h40 ? VDP::horizontalInterruptCycleH40 : VDP::horizontalInterruptCycle;
+    for (unsigned line : {86u, 182u})
+    {
+        while (vdp->line() != line || vdp->cycleInLine() != trigger)
+            vdp->clock();
+        require(vdp->interruptLevel() == 0);
+        vdp->clock();
+        require(vdp->interruptLevel() == 4);
+        vdp->acknowledgeInterrupt(4);
+    }
+}
+
 int main()
 {
+    testHorizontalReloadAfterVBlank(false);
+    testHorizontalReloadAfterVBlank(true);
     testWriteSlots(false);
     testWriteSlots(true);
     testRasterTiming(false);
