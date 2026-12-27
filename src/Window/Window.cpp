@@ -185,6 +185,8 @@ namespace R2MEGA::Window
                 cb.setDitheringFilter(p.display.ditheringFilter);
             if (cb.setTransparencyFilter)
                 cb.setTransparencyFilter(p.display.transparencyFilter);
+            if (cb.setSpriteTransparencyFilter)
+                cb.setSpriteTransparencyFilter(p.display.spriteTransparencyFilter);
             if (cb.setRenderLayers)
                 cb.setRenderLayers(p.display.renderLayers);
             if (cb.setSpriteUnlimited)
@@ -930,6 +932,7 @@ namespace R2MEGA::Window
                                                           s.emulationCallbacks.setConsoleRegion,
                                                           s.emulationCallbacks.setDitheringFilter,
                                                           s.emulationCallbacks.setTransparencyFilter,
+                                                          s.emulationCallbacks.setSpriteTransparencyFilter,
                                                           s.emulationCallbacks.setRenderLayers);
             if (displaySelection.windowScale)
                 s.requestWindowScale(displaySelection.windowScale);

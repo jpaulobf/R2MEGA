@@ -93,6 +93,7 @@ namespace R2MEGA::Window
             std::function<const Core::VideoRaster *(bool)> raster;
             std::function<void(bool)> setDitheringFilter;
             std::function<void(bool)> setTransparencyFilter;
+            std::function<void(bool)> setSpriteTransparencyFilter;
             std::function<void(const Common::RenderLayers &)> setRenderLayers;
             std::function<void(unsigned)> saveState;
             std::function<void(unsigned)> loadState;
