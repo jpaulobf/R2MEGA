@@ -17,9 +17,9 @@ namespace R2MEGA::Window
     {
         // Uma única lista define a ordem, os nomes e os limites de leitura e gravação.
         template <class Field>
-        void fields(Profile &p, Field field)
+        void fields(Profile &p, Field field, int version)
         {
-            auto &[shader, vsync, integer, dithering, transparency, filter, scanlines, level, layers] = p.display;
+            auto &[shader, vsync, integer, dithering, transparency, spriteTransparency, filter, scanlines, level, layers] = p.display;
             field("region", p.region, 0, 1);
             field("vsync", vsync);
             field("integerScaling", integer);
@@ -72,6 +72,8 @@ namespace R2MEGA::Window
                 }
             }
             field("adaptiveAudioSync", adaptiveSync);
+            if (version >= 3)
+                field("enableSpritesTransparency", spriteTransparency);
         }
 
         template <class Field>
@@ -140,15 +142,18 @@ namespace R2MEGA::Window
                 body << name << '=' << static_cast<double>(target) << '\n';
             };
             // Alterações do perfil não devem invalidar preferências independentes.
-            constexpr int profileVersion = 2;
+            constexpr int profileVersion = 3;
             constexpr int preferencesVersion = 1;
             constexpr int gamePreferencesVersion = 1;
             constexpr int expected = std::is_same_v<T, Profile>              ? profileVersion
                                      : std::is_same_v<T, ProfilePreferences> ? preferencesVersion
                                                                              : gamePreferencesVersion;
             int version = expected;
-            field("version", version, expected, expected);
-            fields(value, field);
+            field("version", version, std::is_same_v<T, Profile> ? 2 : expected, expected);
+            if constexpr (std::is_same_v<T, Profile>)
+                fields(value, field, version);
+            else
+                fields(value, field);
             const auto bytes = body.str() + checksum(body.str());
             if (reading)
             {
