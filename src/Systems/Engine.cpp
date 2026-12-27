@@ -97,6 +97,7 @@ namespace R2MEGA::Systems
             bool paused = false;
             bool ditheringFilter = false;
             bool transparencyFilter = false;
+            bool spriteTransparencyFilter = false;
             bool resetTiming = true;
             using Clock = FrameCounter::Clock;
             FrameCounter frameCounter;
@@ -263,8 +264,8 @@ namespace R2MEGA::Systems
                 next->setAudioSettings(audioSettings);
                 next->setRenderLayers(renderLayers);
                 next->setSpriteUnlimited(unlimitedSpritesEnabled);
-                if (transparencyFilter)
-                    next->beginTransparencyCapture();
+                if (transparencyFilter || spriteTransparencyFilter)
+                    next->beginTransparencyCapture(transparencyFilter, spriteTransparencyFilter);
                 board = std::move(next);
                 consoleRegion = board->consoleRegion();
                 const bool wasManuallyPaused = manuallyPaused;
@@ -319,16 +320,24 @@ namespace R2MEGA::Systems
             };
             emulationCallbacks.setDitheringFilter = [&ditheringFilter](bool enabled)
             { ditheringFilter = enabled; };
+            const auto updateTransparency = [&]()
+            {
+                if (!board)
+                    return;
+                if (transparencyFilter || spriteTransparencyFilter)
+                    board->beginTransparencyCapture(transparencyFilter, spriteTransparencyFilter);
+                else
+                    board->endTransparencyCapture();
+            };
             emulationCallbacks.setTransparencyFilter = [&](bool enabled)
             {
-                if (board)
-                {
-                    if (enabled)
-                        board->beginTransparencyCapture();
-                    else
-                        board->endTransparencyCapture();
-                }
                 transparencyFilter = enabled;
+                updateTransparency();
+            };
+            emulationCallbacks.setSpriteTransparencyFilter = [&](bool enabled)
+            {
+                spriteTransparencyFilter = enabled;
+                updateTransparency();
             };
             emulationCallbacks.setRenderLayers = [&](const Common::RenderLayers &layers)
             {
@@ -365,8 +374,8 @@ namespace R2MEGA::Systems
                 next->setAudioSettings(audioSettings);
                 next->setRenderLayers(renderLayers);
                 next->setSpriteUnlimited(unlimitedSpritesEnabled);
-                if (transparencyFilter)
-                    next->beginTransparencyCapture();
+                if (transparencyFilter || spriteTransparencyFilter)
+                    next->beginTransparencyCapture(transparencyFilter, spriteTransparencyFilter);
                 board = std::move(next);
                 breakpoints.clear();
                 input.setGameSupportsSixButtons(supportsSixButtons);
@@ -424,12 +433,12 @@ namespace R2MEGA::Systems
             };
             debugCallbacks.clearBreakpoints = [&]()
             { breakpoints.clear(); };
-            Window::Window window(openRom, [&board, &ditheringFilter, &transparencyFilter]() -> const std::uint32_t *
+            Window::Window window(openRom, [&board, &ditheringFilter, &transparencyFilter, &spriteTransparencyFilter]() -> const std::uint32_t *
                                   {
                 if (!board)
                     return nullptr;
                 const auto &vdp = board->vdp();
-                if (transparencyFilter)
+                if (transparencyFilter || spriteTransparencyFilter)
                     return vdp.transparencyPixels(ditheringFilter).data();
                 return (ditheringFilter ? vdp.filteredPixels() : vdp.pixels()).data(); }, [&running]()
                                   { return running; }, [&]()
@@ -574,7 +583,7 @@ namespace R2MEGA::Systems
                             continue;
                         }
                         if (rewindSettings.enabled)
-                            rewind.capture(*board, transparencyFilter, ditheringFilter);
+                            rewind.capture(*board, transparencyFilter || spriteTransparencyFilter, ditheringFilter);
                         // Com rewind, os quadros pulados na apresentação também fornecem pixels ao histórico.
                         board->setVideoOutputEnabled(rewindSettings.enabled || !fastForward || fastFrames + 1 == fastFramesPerPresent);
                         const auto previousFrame = board->vdp().frame();

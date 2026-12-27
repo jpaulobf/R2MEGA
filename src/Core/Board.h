@@ -62,7 +62,7 @@ namespace R2MEGA::Core
         void setVideoOutputEnabled(bool enabled) { vdp_.setVideoOutputEnabled(enabled); }
         void setRenderLayers(const Common::RenderLayers &layers) { vdp_.setRenderLayers(layers); }
         void setSpriteUnlimited(bool enabled) { vdp_.setSpriteUnlimited(enabled); }
-        void beginTransparencyCapture() { vdp_.beginTransparencyCapture(); }
+        void beginTransparencyCapture(bool planes = true, bool sprites = false) { vdp_.beginTransparencyCapture(planes, sprites); }
         void endTransparencyCapture() { vdp_.endTransparencyCapture(); }
 
         // Entrega e consome o PCM estéreo intercalado produzido desde a última chamada.

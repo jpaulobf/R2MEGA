@@ -41,6 +41,18 @@ namespace R2MEGA::Core
         static_assert(sizeof(FilterSample) == 32);
         std::vector<FilterSample> suffix;
         bool transparencyReady = false;
+        bool spriteTransparencyReady = false;
+        // Sprite list position, next opaque dot (index + priority) and its CRAM word.
+        struct SpriteOverlap
+        {
+            std::uint8_t order = 0, behind = 0;
+            std::uint16_t cram = 0;
+        };
+        static_assert(sizeof(SpriteOverlap) == 4);
+        // Each descriptor holds start and end in 8-dot units, then the offset
+        // into overlaps. Rows with no sprites have an empty interval.
+        std::array<std::uint32_t, Height> overlapRows{};
+        std::vector<SpriteOverlap> overlaps;
         // Only the CPU suffix of each line is valid. Keep it out of Line so that
         // committing a fully captured line never copies the fallback pixels.
         std::array<std::array<std::uint32_t, Width>, Height> fallback{};
