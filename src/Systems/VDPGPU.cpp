@@ -20,8 +20,8 @@ namespace R2MEGA::Systems
             Uint32 flagsAndCount, scroll;
         };
         static_assert(sizeof(Row) == 24);
-        constexpr Uint32 maxUpload = VDP::Height * (sizeof(Row) + sizeof(VDP::Palette) +
-                                                    sizeof(VDP::Pairs) + VDP::Width * (sizeof(Uint32) + sizeof(VDP::FilterSample)));
+        constexpr Uint32 maxUpload = VDP::Height * (sizeof(Row) + sizeof(Uint32) + sizeof(VDP::Palette) +
+                                                    sizeof(VDP::Pairs) + VDP::Width * (sizeof(Uint32) + sizeof(VDP::FilterSample) + sizeof(VDP::SpriteOverlap)));
 
         Uint32 packFrame(void *mapped, const VDP &raster, unsigned width, bool filtered)
         {
@@ -34,6 +34,14 @@ namespace R2MEGA::Systems
                 bytes += size;
                 return offset;
             };
+
+            // The resolve shader reads the optional overlap buffer after the row table.
+            if (raster.spriteTransparencyReady)
+            {
+                append(raster.overlapRows.data(), sizeof(raster.overlapRows));
+                if (!raster.overlaps.empty())
+                    append(raster.overlaps.data(), Uint32(raster.overlaps.size() * sizeof(VDP::SpriteOverlap)));
+            }
 
             // Reuse only data already written for this dispatch, never a previous
             // frame: SDL may cycle both the staging and the storage buffer.
@@ -244,7 +252,8 @@ namespace R2MEGA::Systems
         auto &target = targetFor(display);
         if (!target.output && !createTarget(target))
             return false;
-        const Uint32 effects = unsigned(display.smooth) | (unsigned(raster.transparencyReady) << 1);
+        const Uint32 effects = unsigned(display.smooth) | (unsigned(raster.transparencyReady) << 1) |
+                               (unsigned(raster.spriteTransparencyReady) << 2);
         if (effects && !prepareFilters(effects))
             return false;
         auto *mapped = SDL_MapGPUTransferBuffer(device_, upload_, true);
