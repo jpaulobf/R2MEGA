@@ -179,6 +179,8 @@ namespace R2MEGA::Core
 
     void VDP::archiveState(StateArchive &ar)
     {
+        if (!ar.reading())
+            materialize(); // A captura GPU pode ter buscas de planos pendentes.
         ar(cycleInLine_, line_, frame_, videoOutputEnabled_, interlaceMode_, oddField_, verticalInterruptPending_,
            verticalAdvanced_, z80Interrupt_, verticalInterruptFlag_, horizontalInterruptPending_, horizontalInterruptCounter_, registers_,
            lineHorizontalScroll_, lineVerticalScroll_);
@@ -202,8 +204,6 @@ namespace R2MEGA::Core
             pendingLines_.reset();
             captured_ = captureWidth_ = 0;
         }
-        else
-            materialize();
         ar(rgbPalette_, pixels_);
         for (auto &row : dithering_->samples)
             for (auto &sample : row)

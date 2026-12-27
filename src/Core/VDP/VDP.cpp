@@ -188,11 +188,13 @@ namespace R2MEGA::Core
 
         // Em H32, mesmo sem saída, os dots mantêm o atraso do bit de exibição.
         static constexpr auto headless40 = makeDistances(true, false, true, 0);
+        static constexpr auto deferred32 = makeDistances(true, false, false, 0);
         static constexpr auto groups32 = makeDistances(true, false, false, 16);
         static constexpr auto groups40 = makeDistances(true, false, true, 16);
         const bool h40 = (registers_[12] & 1) != 0;
         if (captureWidth_)
-            rasterSchedule_ = (h40 ? groups40 : groups32).data();
+            rasterSchedule_ = raster_ ? (h40 ? headless40 : deferred32).data()
+                                      : (h40 ? groups40 : groups32).data();
         else if (line_ < visibleLines)
             rasterSchedule_ = (!h40 ? h32Distances : videoOutputEnabled_ ? h40Distances
                                                                          : headless40)
@@ -407,23 +409,40 @@ namespace R2MEGA::Core
         return raster_.get();
     }
 
-    void VDP::capturePair(unsigned group)
+    void VDP::captureGpuLine(VideoRaster::Line &line, unsigned count) const
     {
-        // Pattern fetch already applied the tile address, flips and source Y.
-        // Keep only composition inputs so identical plane rows can share an offset.
-        for (unsigned p = 0; p < 2; ++p)
+        const unsigned groups = 1 + (count + 15) / 16;
+        // A escrita que altera a composição fecha a captura antes de mudar
+        // a paleta, o modo ou a exibição. Os sprites já estavam prontos no início.
+        line.count = count;
+        line.palette = rgbPalette_;
+        line.scroll = lineHorizontalScroll_;
+        line.flags = ((registers_[7] & 63) << 8) | ((registers_[12] & 8) << 11) | layerMask_;
+        const unsigned display = displayEnabled() ? 128 : 0;
+        for (unsigned x = 0; x < count; ++x)
         {
-            const auto &src = planes_.pairs[p][group];
-            auto &dst = working_.pairs[p][group];
-            dst.pattern = src.pattern;
-            dst.attribute[0] = src.attribute[0] & 0xe000;
-            dst.attribute[1] = src.attribute[1] & 0xe000;
-            dst.sourceY = transparency_ ? src.sourceY : 0;
-            dst.window = src.window;
+            const auto sprite = spriteLine_[x];
+            line.dots[x] = std::uint8_t(sprite.color | (sprite.priority << 6) | display);
         }
+        if (transparency_ && transparency_->filterSprites)
+            for (unsigned x = 0; x < count; ++x)
+                captureOverlap(x, display != 0);
+
+        // Remova os índices de tile já resolvidos para compartilhar linhas iguais no upload.
+        for (unsigned p = 0; p < 2; ++p)
+            for (unsigned g = 0; g < groups; ++g)
+            {
+                const auto &src = planes_.pairs[p][g];
+                auto &dst = line.pairs[p][g];
+                dst.pattern = src.pattern;
+                dst.attribute[0] = src.attribute[0] & 0xe000;
+                dst.attribute[1] = src.attribute[1] & 0xe000;
+                dst.sourceY = transparency_ ? src.sourceY : 0;
+                dst.window = src.window;
+            }
     }
 
-    void VDP::captureOverlap(unsigned x, bool display)
+    void VDP::captureOverlap(unsigned x, bool display) const
     {
         auto &dot = transparency_->overlaps[line_ * width + x];
         dot = display && renderLayers_.sprites ? spriteOverlaps_[x] : VideoRaster::SpriteOverlap{};
@@ -452,33 +471,14 @@ namespace R2MEGA::Core
             captureWidth_ = visibleWidth();
             selectRasterSchedule();
         }
-        // A CPU usa diretamente os pares já lidos. Só a GPU precisa
-        // conservar cópias depois que começar a próxima linha.
-        if (!raster_)
+        if (raster_)
         {
-            if (transparency_ && transparency_->filterSprites)
-                for (unsigned i = x; i < x + 16; ++i)
-                    captureOverlap(i, showDisplay);
-            captured_ += 16;
+            captured_ = captureWidth_;
             return true;
         }
-        if (!x)
-        {
-            working_.palette = rgbPalette_;
-            working_.scroll = lineHorizontalScroll_;
-            working_.flags = ((registers_[7] & 63) << 8) | ((registers_[12] & 8) << 11) | layerMask_;
-            capturePair(0);
-        }
-        capturePair(1 + (x >> 4));
-        // Sprite fetch completed before activeStart. Only display state can
-        // change within this group. A write trims the speculative suffix.
-        for (unsigned i = x; i < x + 16; ++i)
-        {
-            if (transparency_ && transparency_->filterSprites)
+        if (transparency_ && transparency_->filterSprites)
+            for (unsigned i = x; i < x + 16; ++i)
                 captureOverlap(i, showDisplay);
-            const auto sprite = spriteLine_[i];
-            working_.dots[i] = std::uint8_t(sprite.color | (sprite.priority << 6) | (showDisplay << 7));
-        }
         captured_ += 16;
         return true;
     }
@@ -638,8 +638,18 @@ namespace R2MEGA::Core
             std::copy(pixels_.begin() + y * width + captured_, pixels_.begin() + (y + 1) * width,
                       raster_->fallback[y].begin() + captured_);
         }
-        working_.count = captured_;
-        line = working_;
+        // Uma pausa no meio da linha só deve consumir as buscas que já
+        // ocorreram até o início do último grupo visível de 16 pixels.
+        if (captured_ && planes_.next < 4 + 2 * ((captured_ - 1) >> 4))
+        {
+            const bool h40 = captureWidth_ == width;
+            const auto period = h40 ? h40MasterCyclesPerDot : masterCyclesPerDot;
+            if (captured_ == captureWidth_ && !windowWidth_ && !(registers_[11] & 4))
+                finishPlaneRows(h40);
+            else
+                advancePlanePairs(activeStart + ((captured_ - 1) & ~15u) * period + 1, h40);
+        }
+        captureGpuLine(line, captured_);
         pendingLines_.set(y);
         captured_ = captureWidth_ = 0;
         selectRasterSchedule();
@@ -685,7 +695,7 @@ namespace R2MEGA::Core
     void VDP::clockDot(unsigned offset, bool h40)
     {
         // Single-cycle clocks bypass the event table used by advanceRaster.
-        if (captureWidth_ && offset % (16 * (h40 ? h40MasterCyclesPerDot : masterCyclesPerDot)))
+        if (captureWidth_ && (raster_ || offset % (16 * (h40 ? h40MasterCyclesPerDot : masterCyclesPerDot))))
             return;
         bool showDisplay = displayEnabled();
         if (!h40)
@@ -831,9 +841,8 @@ namespace R2MEGA::Core
     }
 
     // Um acesso de 32 bits traz dois nomes. A Window ocupa os slots de A.
-    void VDP::fetchPlaneNames(PlanePair &pair, unsigned plane, unsigned group, bool h40)
+    unsigned VDP::fetchPlaneNames(PlanePair &pair, unsigned plane, unsigned group, bool h40) const
     {
-        static constexpr unsigned widths[4]{32, 64, 32, 128};
         static constexpr unsigned heights[4]{32, 64, 96, 128};
         const unsigned shift = 3 + interlaceMode2();
         const unsigned x = group * 16 - 16;
@@ -856,7 +865,7 @@ namespace R2MEGA::Core
                     scroll = h40 ? (vsram_.read(38) & vsram_.read(39)) : 0;
             }
             y += scroll & ((128u << shift) - 1);
-            const unsigned cellsWide = widths[registers_[16] & 3];
+            const unsigned cellsWide = planeWidths[registers_[16] & 3];
             const unsigned cellsHigh = heights[(registers_[16] >> 4) & 3];
             const unsigned row = y >> shift;
             const unsigned cellY = cellsHigh == 96 ? row % 96 : row & (cellsHigh - 1);
@@ -868,6 +877,7 @@ namespace R2MEGA::Core
         pair.sourceY = std::uint16_t(y & (verticalScrollRange - 1));
         pair.attribute[0] = vramWord(address);
         pair.attribute[1] = vramWord(address + 2);
+        return address;
     }
 
     std::uint32_t VDP::fetchPattern(unsigned attribute, unsigned y) const
@@ -876,7 +886,10 @@ namespace R2MEGA::Core
         const unsigned mask = (1u << shift) - 1;
         const unsigned row = (y ^ ((attribute & 0x1000) ? mask : 0)) & mask;
         const unsigned address = (attribute << (shift + 2)) + row * 4;
-        const std::uint32_t pattern = (std::uint32_t(vramWord(address)) << 16) | vramWord(address + 2);
+        // Uma linha de tile é alinhada a quatro bytes, mesmo no fim da VRAM.
+        const auto *bytes = vram_.data() + (address & 0xfffc);
+        const auto pattern = (std::uint32_t(bytes[0]) << 24) | (std::uint32_t(bytes[1]) << 16) |
+                             (std::uint32_t(bytes[2]) << 8) | bytes[3];
         if (!(attribute & 0x0800))
             return pattern;
         // Inverte os oito pixels uma vez durante a busca.
@@ -905,6 +918,54 @@ namespace R2MEGA::Core
         // apenas a rolagem horizontal precisa sobreviver à linha.
         if (!videoOutputEnabled_)
             return;
+        advancePlanePairs(until, h40);
+    }
+
+    void VDP::finishPlaneRows(bool h40) const
+    {
+        auto &p = planes_;
+        const unsigned groups = h40 ? 21 : 17;
+        // Uma escrita anterior pode ter separado os nomes dos padrões.
+        if (p.stage)
+        {
+            auto &pair = p.pairs[p.next & 1][p.next >> 1];
+            if (p.stage == 1)
+                pair.pattern[0] = fetchPattern(pair.attribute[0], pair.sourceY);
+            pair.pattern[1] = fetchPattern(pair.attribute[1], pair.sourceY);
+            ++p.next;
+            p.stage = 0;
+        }
+        // Sem Window ou rolagem vertical por coluna, a linha da tabela
+        // é fixa até o fim. Apenas a coluna dá a volta na largura do plano.
+        const unsigned mask = 2 * planeWidths[registers_[16] & 3] - 1;
+        for (unsigned plane = 0; plane < 2; ++plane)
+        {
+            const unsigned start = (p.next + 1 - plane) >> 1;
+            if (start >= groups)
+                continue;
+            auto &pairs = p.pairs[plane];
+            const unsigned first = fetchPlaneNames(pairs[start], plane, start, h40);
+            const auto y = pairs[start].sourceY;
+            for (unsigned group = start; group < groups; ++group)
+            {
+                auto &pair = pairs[group];
+                if (group != start)
+                {
+                    const unsigned address = (first & ~mask) | ((first + (group - start) * 4) & mask);
+                    pair.attribute = {vramWord(address), vramWord(address + 2)};
+                    pair.sourceY = y;
+                    pair.window = false;
+                }
+                pair.pattern[0] = fetchPattern(pair.attribute[0], y);
+                pair.pattern[1] = fetchPattern(pair.attribute[1], y);
+            }
+        }
+        p.next = groups * 2;
+    }
+
+    void VDP::advancePlanePairs(unsigned until, bool h40) const
+    {
+        auto &p = planes_;
         // Sequência de Kabuto: Hssss AsaaBsbb A~aaBSbb. Primeiro par
         // em H=$F9 para a coluna parcial. O par seguinte começa em H=$01.
         const unsigned slot = h40 ? 16 : 20;
@@ -2017,9 +2078,9 @@ namespace R2MEGA::Core
         case 3:
         {
             const auto index = (address >> 1) & 0x3f;
-            cram_.write(index, value & 0x0eee);
             if (captured_)
                 finishCapture();
+            cram_.write(index, value & 0x0eee);
             rgbPalette_[index] = cramRgb(value);
             break;
         }

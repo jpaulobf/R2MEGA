@@ -253,9 +253,12 @@ namespace R2MEGA::Core
         };
         template <unsigned plane, bool window = false>
         static PlanePixel planePixel(unsigned x, const VideoRaster::Pairs &tiles, const VideoRaster::Scroll &scrolls);
-        void fetchPlaneNames(PlanePair &pair, unsigned plane, unsigned group, bool h40);
+        static constexpr unsigned planeWidths[4]{32, 64, 32, 128};
+        unsigned fetchPlaneNames(PlanePair &pair, unsigned plane, unsigned group, bool h40) const;
         std::uint32_t fetchPattern(unsigned attribute, unsigned y) const;
         void advancePlanes(unsigned until);
+        void finishPlaneRows(bool h40) const;
+        void advancePlanePairs(unsigned until, bool h40) const;
         void updateWindowRange();
         void latchHorizontalScroll(unsigned y);
         unsigned spriteTableBase() const
@@ -364,7 +367,7 @@ namespace R2MEGA::Core
         std::uint16_t latchedHv_ = 0;
         std::array<std::uint16_t, 2> lineHorizontalScroll_{};
         std::array<std::uint16_t, 2> lineVerticalScroll_{};
-        PlanePipeline planes_;
+        mutable PlanePipeline planes_;
         unsigned windowStart_ = 0, windowWidth_ = 0;
         VRAM vram_;
         CRAM cram_;
@@ -374,14 +377,13 @@ namespace R2MEGA::Core
         std::unique_ptr<VideoRaster> raster_;
         mutable std::bitset<height> pendingLines_;
         mutable unsigned captureWidth_ = 0, captured_ = 0, captureY_ = 0;
-        mutable VideoRaster::Line working_{};
         void finishCapture() const;
         using PlaneRow = std::array<std::uint8_t, width + 16>;
         const std::uint8_t *decodePlaneRow(unsigned plane, unsigned count, PlaneRow &row) const;
         void composeCpuPrefix(unsigned y, unsigned count) const;
         void materialize() const;
         void materializeLine(unsigned y) const;
-        void capturePair(unsigned group);
+        void captureGpuLine(VideoRaster::Line &line, unsigned count) const;
         bool captureGroup(unsigned x, bool showDisplay);
         struct DitheringFrame
         {
@@ -396,7 +398,7 @@ namespace R2MEGA::Core
         std::array<SpritePixel, width> spriteLine_{};
         // Presentation only. The VDP still uses the first opaque dot for collisions.
         std::array<VideoRaster::SpriteOverlap, width> spriteOverlaps_{};
-        void captureOverlap(unsigned x, bool display);
+        void captureOverlap(unsigned x, bool display) const;
         bool spriteCollision_ = false;
         bool spriteOverflow_ = false;
         SpritePipeline sprites_;
