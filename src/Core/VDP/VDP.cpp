@@ -62,6 +62,14 @@ namespace R2MEGA::Core
     // O bit alto separa os pares das heurísticas de borda para xadrez de 1×1.
     static constexpr unsigned pairedCheckerFlag = 0x80;
 
+    static constexpr std::uint32_t cramRgb(std::uint16_t value)
+    {
+        const auto red = ((value >> 1) & 7) * 36u;
+        const auto green = ((value >> 5) & 7) * 36u;
+        const auto blue = ((value >> 9) & 7) * 36u;
+        return (red << 16) | (green << 8) | blue;
+    }
+
     static std::uint32_t blendTransparency(std::uint32_t foreground, std::uint32_t background)
     {
         const auto opacity = (foreground >> 24) & ~pairedCheckerFlag;
@@ -111,8 +119,9 @@ namespace R2MEGA::Core
         dithering_->visibleSprites.fill({});
         dithering_->outputPosition = {};
         if (transparency_)
-            beginTransparencyCapture();
+            beginTransparencyCapture(transparency_->filterPlanes, transparency_->filterSprites);
         spriteLine_.fill({});
+        spriteOverlaps_.fill({});
         spriteCache_.fill(0);
         sprites_ = {};
         spriteCollision_ = false;
@@ -218,8 +227,7 @@ namespace R2MEGA::Core
         {
             const unsigned nextLine = line_ + unsigned(verticalAdvanced_);
             unsigned target = nextLine + horizontalInterruptCounter_;
-            // No VBlank a recarga vem de R10 a cada linha. Reavaliar na borda
-            // que leva à linha zero ou na próxima se essa borda já passou.
+            // Reavaliar na entrada da linha zero, que já conta para o H-INT.
             if (target >= visibleLines)
                 target = std::max(nextLine, linesPerFrame - 1);
             const auto trigger = (registers_[12] & 1) ? horizontalInterruptCycleH40 : horizontalInterruptCycle;
@@ -231,10 +239,13 @@ namespace R2MEGA::Core
     void VDP::advanceVerticalCounter()
     {
         verticalAdvanced_ = true;
-        if (line_ >= visibleLines)
-            horizontalInterruptCounter_ = registers_[10];
+        // A última recarga do VBlank ocorre na entrada de V=$FF.
+        // Na entrada de V=$00 o contador já usa o valor capturado.
         if (counterLine() > visibleLines)
+        {
+            horizontalInterruptCounter_ = registers_[10];
             return;
+        }
         if (horizontalInterruptCounter_ == 0)
         {
             horizontalInterruptPending_ = true;
@@ -292,6 +303,8 @@ namespace R2MEGA::Core
             p.scanned = p.link = p.count = p.fetched = 0;
             p.index = p.column = p.tiles = 0;
             spriteLine_.fill({});
+            if (transparency_ && transparency_->filterSprites)
+                spriteOverlaps_.fill({});
         }
         planes_.next = planes_.stage = 0;
         planes_.scrollReady = false;
@@ -330,13 +343,31 @@ namespace R2MEGA::Core
                 std::copy_n(pixels_.data() + y * width, width, raster_->fallback[y].begin());
         }
         finishCapture();
-        raster_->transparencyReady = transparency_ && !interlaceMode2() && frame_ >= transparency_->firstCompleteFrame;
+        const bool ready = transparency_ && !interlaceMode2() && frame_ >= transparency_->firstCompleteFrame;
+        raster_->transparencyReady = ready && transparency_->filterPlanes;
+        raster_->spriteTransparencyReady = ready && transparency_->filterSprites;
+        if (raster_->spriteTransparencyReady)
+        {
+            auto &packed = raster_->overlaps;
+            packed.clear();
+            for (unsigned y = 0; y < height; ++y)
+            {
+                const auto span = transparency_->spans[y];
+                const unsigned start = span.start / 8;
+                const unsigned end = (span.end + 7) / 8;
+                raster_->overlapRows[y] = start | (end << 6) | (std::uint32_t(packed.size()) << 12);
+                if (start >= end)
+                    continue;
+                const auto row = transparency_->overlaps.data() + y * width;
+                packed.insert(packed.end(), row + start * 8, row + end * 8);
+            }
+        }
         // A rewind snapshot can contain the final filtered image without its layer history.
         const unsigned visible = visibleWidth();
-        if (transparency_ && !raster_->transparencyReady &&
+        if (transparency_ && !ready &&
             transparency_->outputPosition == std::array<std::uint64_t, 5>{frame_, line_, cycleInLine_, visible, smooth})
             return nullptr;
-        if (smooth || raster_->transparencyReady)
+        if (smooth || ready)
         {
             for (unsigned y = 0; y < height; ++y)
             {
@@ -354,7 +385,7 @@ namespace R2MEGA::Core
                     dst.flags = (unsigned(bg.sourceX) << 16) | (dithering_->visibleSprites[y][x] ? 32768u : 0u);
                     if (!row.count && bg.fromPlane())
                         row.scroll[bg.plane()] = (x - bg.sourceX) & 1023;
-                    if (!raster_->transparencyReady)
+                    if (!ready)
                         continue;
                     const auto &src = transparency_->samples[y][x];
                     for (unsigned p = 0; p < 2; ++p)
@@ -392,6 +423,19 @@ namespace R2MEGA::Core
         }
     }
 
+    void VDP::captureOverlap(unsigned x, bool display)
+    {
+        auto &dot = transparency_->overlaps[line_ * width + x];
+        dot = display && renderLayers_.sprites ? spriteOverlaps_[x] : VideoRaster::SpriteOverlap{};
+        if (!dot.order)
+            return;
+        auto &span = transparency_->spans[line_];
+        span.start = std::min(span.start, x ? x - 1 : 0);
+        span.end = std::max(span.end, std::min(width, x + 2));
+        if (dot.behind)
+            dot.cram = cramWord(dot.behind & 63);
+    }
+
     bool VDP::captureGroup(unsigned x, bool showDisplay)
     {
         if (x != captured_ || planes_.next < 4 + 2 * (x >> 4))
@@ -412,6 +456,9 @@ namespace R2MEGA::Core
         // conservar cópias depois que começar a próxima linha.
         if (!raster_)
         {
+            if (transparency_ && transparency_->filterSprites)
+                for (unsigned i = x; i < x + 16; ++i)
+                    captureOverlap(i, showDisplay);
             captured_ += 16;
             return true;
         }
@@ -427,6 +474,8 @@ namespace R2MEGA::Core
         // change within this group. A write trims the speculative suffix.
         for (unsigned i = x; i < x + 16; ++i)
         {
+            if (transparency_ && transparency_->filterSprites)
+                captureOverlap(i, showDisplay);
             const auto sprite = spriteLine_[i];
             working_.dots[i] = std::uint8_t(sprite.color | (sprite.priority << 6) | (showDisplay << 7));
         }
@@ -478,6 +527,34 @@ namespace R2MEGA::Core
         std::fill(samples.begin() + count, samples.end(), BackgroundSample{});
         auto *out = pixels_.data() + y * width;
         const unsigned backdrop = registers_[7] & 63;
+        if (transparency_)
+        {
+            auto &row = transparency_->samples[y];
+            const bool planes = transparency_->filterPlanes;
+            const auto span = transparency_->spans[y];
+            // Without plane filtering, retain the fast background path. Only sprites
+            // and their immediate neighbours can participate in a 2x2 checker.
+            const unsigned start = planes ? 0 : span.start;
+            const unsigned end = planes ? count : std::min(count, span.end);
+            if (planes)
+                std::fill(row.begin() + count, row.end(), TransparencySample{});
+            for (unsigned x = start; x < end; ++x)
+            {
+                if (!displayEnabled())
+                    row[x] = {};
+                const auto sample = renderSample<true>(x, displayEnabled(), &row[x], planes_.pairs, lineHorizontalScroll_,
+                                                       rgbPalette_, backdrop, registers_[12] & 8, spriteLine_[x], renderLayers_);
+                if (planes)
+                {
+                    samples[x] = sample.background;
+                    if (sample.spriteColor)
+                        sprites.set(x);
+                    out[x] = sample.spriteColor ? sample.spriteColor : sample.background.color | 0xff000000u;
+                }
+            }
+            if (planes)
+                return;
+        }
         if (!displayEnabled())
         {
             const auto color = rgbPalette_[backdrop] | 0xff000000u;
@@ -624,7 +701,9 @@ namespace R2MEGA::Core
         const auto x = h40 ? offset / h40MasterCyclesPerDot : offset / masterCyclesPerDot;
         if (planes_.next < 4 + 2 * (x >> 4))
             advancePlanes(activeStart + offset + 1);
-        if ((raster_ || !transparency_) && (!x || captured_) && captureGroup(x, showDisplay))
+        if (!x && transparency_ && transparency_->filterSprites)
+            transparency_->spans[line_] = {};
+        if ((!x || captured_) && captureGroup(x, showDisplay))
             return;
         if (raster_)
         {
@@ -639,6 +718,8 @@ namespace R2MEGA::Core
         }
         auto &samples = dithering_->samples[line_];
         auto &visibleSprites = dithering_->visibleSprites[line_];
+        if (transparency_ && transparency_->filterSprites)
+            captureOverlap(x, showDisplay);
         auto *transparencyRow = transparency_ ? &transparency_->samples[line_] : nullptr;
         if (x == 0)
         {
@@ -1056,11 +1137,35 @@ namespace R2MEGA::Core
             const unsigned color = (pattern >> ((flip ? i : 7 - i) * 4)) & 15;
             if (!color)
                 continue;
-            auto &pixel = spriteLine_[x + i - 128];
+            const auto screenX = x + i - 128;
+            auto &pixel = spriteLine_[screenX];
+            const SpritePixel dot{std::uint8_t(((row.attribute >> 9) & 0x30) | color), (row.attribute & 0x8000) != 0};
+            if (transparency_ && transparency_->filterSprites)
+            {
+                auto &overlap = spriteOverlaps_[screenX];
+                if (!pixel.color)
+                    overlap.order = std::uint8_t(sprites_.index + 1);
+                else if (!overlap.behind)
+                {
+                    // Metades espelhadas podem repetir a coluna da emenda.
+                    // Preserve a colisão, mas deixe o próximo sprite aparecer sob a malha.
+                    bool seam = false;
+                    if (overlap.order && pixel.color == dot.color)
+                    {
+                        const auto &front = sprites_.rows[overlap.order - 1];
+                        const unsigned last = 8 * ((row.size >> 2) + 1) - 1;
+                        seam = (front.attribute ^ row.attribute) == 0x0800 &&
+                               front.size == row.size && front.row == row.row &&
+                               (front.x + last == row.x || row.x + last == front.x);
+                    }
+                    if (!seam)
+                        overlap.behind = std::uint8_t(dot.color | (dot.priority << 6));
+                }
+            }
             if (pixel.color)
                 spriteCollision_ |= hardware;
             else
-                pixel = {std::uint8_t(((row.attribute >> 9) & 0x30) | color), (row.attribute & 0x8000) != 0};
+                pixel = dot;
         }
     }
 
@@ -1145,10 +1250,17 @@ namespace R2MEGA::Core
                 columns[row[x].plane()][row[x].sourceX] = static_cast<std::uint16_t>(x);
     }
 
-    void VDP::beginTransparencyCapture()
+    void VDP::beginTransparencyCapture(bool planes, bool sprites)
     {
         materialize();
         transparency_ = std::make_unique<TransparencyFrame>();
+        transparency_->filterPlanes = planes;
+        transparency_->filterSprites = sprites;
+        if (sprites)
+        {
+            spriteOverlaps_.fill({});
+            transparency_->overlaps.resize(width * height);
+        }
         transparency_->firstCompleteFrame = frame_ + ((line_ == 0 && cycleInLine_ == 0) ? 1 : 2);
     }
 
@@ -1429,6 +1541,39 @@ namespace R2MEGA::Core
         }
     }
 
+    const VDP::TransparencySample *VDP::TransparencyFrame::spriteMesh(unsigned x, unsigned y, unsigned visible) const
+    {
+        // A lista de sprites pode mudar a cada linha. Compare a ordem só
+        // na horizontal: um vão pode mostrar outro sprite mais atrás.
+        const auto before = [&](unsigned row, unsigned a, unsigned b)
+        {
+            const auto first = overlaps[row * width + a].order;
+            const auto second = overlaps[row * width + b].order;
+            return first && (!second || first < second);
+        };
+        for (const unsigned other : {y - 1, y + 1})
+        {
+            if (other >= height || x < spans[other].start || x >= spans[other].end ||
+                (!samples[y][x].sprite && !samples[other][x].sprite))
+                continue;
+            for (const unsigned col : {x - 1, x + 1})
+            {
+                if (col >= visible)
+                    continue;
+                const bool here = before(y, x, col) && before(other, col, x);
+                if (!here && !(before(y, col, x) && before(other, x, col)))
+                    continue;
+                const auto &ink = samples[here ? y : other][x];
+                const auto &dot = samples[here ? other : y][col];
+                if (ink.sprite && !(ink.shadowHighlight && ink.spriteIndex >= 0x3e) &&
+                    dot.sprite == ink.sprite && dot.spriteIndex == ink.spriteIndex &&
+                    dot.spritePriority == ink.spritePriority && dot.shadowHighlight == ink.shadowHighlight)
+                    return &ink;
+            }
+        }
+        return nullptr;
+    }
+
     const VDP::Pixels &VDP::transparencyPixels(bool smoothDithering) const
     {
         materialize();
@@ -1443,39 +1588,61 @@ namespace R2MEGA::Core
         if (frame_ < frame.firstCompleteFrame)
             return smoothDithering ? filteredPixels() : pixels_;
 
-        frame.detect(0, visible);
-        frame.detect(1, visible);
+        if (frame.filterPlanes)
+        {
+            frame.detect(0, visible);
+            frame.detect(1, visible);
+        }
         frame.output = smoothDithering ? filteredPixels() : pixels_;
         for (unsigned y = 0; y < height; ++y)
-            for (unsigned x = 0; x < visible; ++x)
+        {
+            const auto span = frame.spans[y];
+            const unsigned end = frame.filterPlanes ? visible : std::min(visible, span.end);
+            for (unsigned x = frame.filterPlanes ? 0 : span.start; x < end; ++x)
             {
                 const unsigned offset = y * width + x;
-                if (!frame.blends[0][offset] && !frame.blends[1][offset])
+                const auto *mesh = x >= span.start && x < span.end ? frame.spriteMesh(x, y, visible) : nullptr;
+                if (!mesh && !frame.blends[0][offset] && !frame.blends[1][offset])
                     continue;
 
                 const auto &sample = frame.samples[y][x];
                 const bool shadow = sample.shadowHighlight &&
                                     !sample.planes[0].pixel.priority && !sample.planes[1].pixel.priority;
-                auto color = shadow ? shadowColor(sample.backdrop) : sample.backdrop;
-                // Recompõe de baixo para cima: B, A/Janela e sprite em cada prioridade.
-                for (const bool priority : {false, true})
+                const auto compose = [&](SpritePixel sprite, std::uint32_t rgb)
                 {
-                    for (const unsigned plane : {1u, 0u})
+                    auto color = shadow ? shadowColor(sample.backdrop) : sample.backdrop;
+                    // Recompõe de baixo para cima: B, A/Janela e sprite em cada prioridade.
+                    for (const bool priority : {false, true})
                     {
-                        const auto &layer = sample.planes[plane];
-                        if (layer.pixel.priority != priority)
-                            continue;
-                        if (const auto blend = frame.blends[plane][offset])
-                            color = blendTransparency(shadow ? shadowColor(blend) : blend, color);
-                        else if (layer.color)
-                            color = shadow ? shadowColor(layer.color) : layer.color;
+                        for (const unsigned plane : {1u, 0u})
+                        {
+                            const auto &layer = sample.planes[plane];
+                            if (layer.pixel.priority != priority)
+                                continue;
+                            if (const auto blend = frame.blends[plane][offset])
+                                color = blendTransparency(shadow ? shadowColor(blend) : blend, color);
+                            else if (layer.color)
+                                color = shadow ? shadowColor(layer.color) : layer.color;
+                        }
+                        if (sprite.color && sprite.priority == priority)
+                            color = composeSprite(color, shadow, sample.shadowHighlight, sprite, rgb);
                     }
-                    if (sample.sprite && sample.spritePriority == priority)
-                        color = composeSprite(color, shadow, sample.shadowHighlight,
-                                              {sample.spriteIndex, priority}, sample.sprite);
+                    return color;
+                };
+                SpritePixel base{sample.spriteIndex, sample.spritePriority};
+                auto rgb = sample.sprite;
+                if (mesh == &sample)
+                {
+                    const auto &under = frame.overlaps[offset];
+                    base = {std::uint8_t(under.behind & 63), bool(under.behind & 64)};
+                    rgb = cramRgb(under.cram) | 0xff000000u;
                 }
+                auto color = compose(base, rgb);
+                if (mesh)
+                    color = 0xff000000u | averageRgb(color, compose({mesh->spriteIndex, mesh->spritePriority}, mesh->sprite));
                 frame.output[offset] = color;
             }
+        }
         frame.outputPosition = position;
         return frame.output;
     }
@@ -1851,12 +2018,9 @@ namespace R2MEGA::Core
         {
             const auto index = (address >> 1) & 0x3f;
             cram_.write(index, value & 0x0eee);
-            const auto red = ((value >> 1) & 7) * 36u;
-            const auto green = ((value >> 5) & 7) * 36u;
-            const auto blue = ((value >> 9) & 7) * 36u;
             if (captured_)
                 finishCapture();
-            rgbPalette_[index] = (red << 16) | (green << 8) | blue;
+            rgbPalette_[index] = cramRgb(value);
             break;
         }
         case 5:

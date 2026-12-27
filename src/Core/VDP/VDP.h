@@ -104,7 +104,7 @@ namespace R2MEGA::Core
         const VideoRaster *deferComposition(bool enable, bool smooth = false);
         const Pixels &filteredPixels() const;
         // A captura fica disponível após produzir um quadro completo.
-        void beginTransparencyCapture();
+        void beginTransparencyCapture(bool planes = true, bool sprites = false);
         void endTransparencyCapture() { transparency_.reset(); }
         const Pixels &transparencyPixels(bool smoothDithering = false) const;
 
@@ -221,10 +221,18 @@ namespace R2MEGA::Core
             std::array<TransparencyRow, height> samples{};
             std::array<Pixels, 2> blends{};
             Pixels output{};
+            bool filterPlanes = true, filterSprites = false;
+            std::vector<VideoRaster::SpriteOverlap> overlaps;
+            struct Span
+            {
+                unsigned start = width, end = 0;
+            };
+            std::array<Span, height> spans{};
             std::uint64_t firstCompleteFrame = 0;
             std::array<std::uint64_t, 5> outputPosition{};
 
             void detect(unsigned plane, unsigned visible);
+            const TransparencySample *spriteMesh(unsigned x, unsigned y, unsigned visible) const;
             void softenEdges(unsigned plane, unsigned visible);
             void softenSparseTop(unsigned plane, unsigned visible,
                                  const std::array<unsigned, height> &origins);
@@ -386,6 +394,9 @@ namespace R2MEGA::Core
         std::unique_ptr<DitheringFrame> dithering_ = std::make_unique<DitheringFrame>();
         std::unique_ptr<TransparencyFrame> transparency_;
         std::array<SpritePixel, width> spriteLine_{};
+        // Presentation only. The VDP still uses the first opaque dot for collisions.
+        std::array<VideoRaster::SpriteOverlap, width> spriteOverlaps_{};
+        void captureOverlap(unsigned x, bool display);
         bool spriteCollision_ = false;
         bool spriteOverflow_ = false;
         SpritePipeline sprites_;
