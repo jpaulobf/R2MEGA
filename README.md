@@ -130,7 +130,12 @@ original keys in the dialog.
   edges or **Bilinear Filter** for a smoother image.
 - **Dithering and transparency.** Toggle **Display > Smooth Dithering**
   and **Display > Enable Transparency** independently. Enable Transparency
-  blends patterns of opaque and transparent pixels, including horizontal pairs.
+  blends patterns of opaque and transparent pixels on background planes,
+  including horizontal pairs. **Display > Enable Sprites Transparency**
+  independently blends checkerboards as small as 2×2 on sprites, including
+  the health bars in Mortal Kombat 3. Where sprites overlap, the filter
+  blends the pattern with the next visible sprite, as with Sonic's shield.
+  It defaults to off.
 - **CRT look.** Turn on **Display > Scanlines** and adjust their strength
   under **Scanline Levels**.
 - **Shaders (Windows).** In **Display > Shaders**, choose **Gauss Scanlines**,
