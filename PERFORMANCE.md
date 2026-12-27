@@ -1,8 +1,23 @@
-# R2MEGA 0.6.5 · Referência de desempenho
+# R2MEGA · Referência de desempenho
 
 **Sonic The Hedgehog (USA, Europe).md**, 524.288 bytes, CRC32 `F9394E97`, FNV-1a 64 `7251c702939975bb`. Medição local em Windows x64, Intel Core Ultra 7 270K Plus e Radeon RX 6600M, com MinGW GCC em Release. Os resultados são específicos desta ROM, destas cenas e desta máquina.
 
-## Mapeamento de memória por páginas
+## Captura de linhas para a GPU · 0.6.7
+
+Em Green Hill, a composição pela GPU passou de **394,94 para 431,82 FPS** (+9,34%). Na mesma compilação, a GPU ficou 6,78% acima da composição pela CPU. A diferença entre os modos inclui a apresentação por APIs distintas.
+
+| Composição | Núcleo antes → depois (ms) | Quadro antes → depois (ms) | FPS antes → depois |
+|---|---:|---:|---:|
+| CPU · Direct3D 11 | 2,438 → 2,420 | 2,580 → 2,473 | 387,63 → 404,39 |
+| GPU · Direct3D 12 | 2,397 → 2,184 | 2,532 → 2,316 | 394,94 → 431,82 |
+
+Comparamos o commit `bb6c150` com a captura por linha usando `frame_benchmark <ROM> paired 5` em Release. Cada rodada repetiu 240 quadros após 960 de aquecimento. Usamos a mediana das médias de cada rodada com a janela já aberta (`steady.csv`), sem VSync. Os FPS medem a capacidade de processamento. As cinco médias da GPU variaram de 2,520 a 2,559 ms antes e de 2,296 a 2,328 ms depois.
+
+O [VDP](src/Core/VDP/VDP.cpp) prepara a linha diretamente no quadro da GPU. Escritas durante a linha continuam respeitando os ciclos das buscas. Quando a rolagem vertical é uniforme e a Window está inativa, cada plano reaproveita o endereço da linha da tabela de nomes. Pausas e savestates concluem só os grupos já alcançados. O formato do estado continua na versão 14.
+
+Os 58 testes passaram. O verificador comparou 168 combinações de filtros e cenas, além dos pixels e estados de Sonic e Mortal Kombat 3. No título e em Green Hill, os pixels, o áudio PCM e os estados finais coincidiram nos testes de 240 quadros por cena. O comando `peripheral_trace check` validou as três gravações de referência de Sonic.
+
+## Mapeamento de memória por páginas · 0.6.5
 
 A [Board](src/Core/Board.cpp) divide os 24 bits de endereço em 256 páginas de 64 KiB. O 68000, o DMA e a janela bancária do Z80 compartilham a tabela de leitura. As páginas completas de ROM e os 32 espelhos da Work RAM permitem leitura direta. O [cartucho](src/Core/Cartridge/Cartridge.cpp) mantém o tratamento das páginas parciais, dos espelhos menores que 64 KiB, do boot Realtec e das regiões com SRAM ou EEPROM. A placa continua verificando alinhamento e esperas do barramento. As escritas de palavras na Work RAM atualizam os dois bytes diretamente.
 
