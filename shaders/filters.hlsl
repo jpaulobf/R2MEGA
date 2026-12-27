@@ -62,7 +62,7 @@ void decode(uint3 id : SV_DispatchThreadID)
     put(Raw,i,enabled?compose(off,state.y,x,d):back);
     put(Background,i,(tag<<24)|bg);
     put(Flags,i,sp | (sh?16384:0) | (front?32768:0) | (sx(top)<<16));
-    if (effects & 2)
+    if (effects & 6)
     {
         put(Geometry,i,a);
         put(Geometry+1,i,b);
@@ -317,7 +317,46 @@ uint blend(uint fg, uint bg, bool shadow)
     return opacity==50 ? avg(fg,bg) : weighted;
 }
 
-uint recompose(uint i, uint flags, uint2 masks)
+// VideoRaster::overlapRows follows the six-word row descriptors.
+uint overlapAt(uint i)
+{
+    uint row=wordAt(224*6+i/320), x=i%320;
+    uint start=(row&63)*8, end=((row>>6)&63)*8;
+    uint value=0;
+    if (x>=start && x<end)
+        value=wordAt(224*7+(row>>12)+x-start);
+    return value;
+}
+bool beforeSprite(uint a, uint b)
+{
+    uint first=overlapAt(a)&255, second=overlapAt(b)&255;
+    return first && (!second || first<second);
+}
+
+// Mirror TransparencyFrame::spriteMesh. Return the opaque sample plus one.
+uint spriteMesh(uint i, uint x, uint y, uint flags)
+{
+    uint result=0;
+    [unroll] for (int dy=-1; dy<=1; dy+=2)
+    {
+        if (x>=visible || result || uint(int(y)+dy)>=224) continue;
+        uint j=i+dy*320, adjacent=get(Flags,j);
+        if (!((flags|adjacent)&63)) continue;
+        [unroll] for (int dx=-1; dx<=1; dx+=2)
+        {
+            if (result || uint(int(x)+dx)>=visible) continue;
+            bool here=beforeSprite(i,i+dx) && beforeSprite(j+dx,j);
+            if (!here && !(beforeSprite(i+dx,i) && beforeSprite(j,j+dx))) continue;
+            uint ink=here?i:j, dotIndex=(here?j:i)+dx, key=(here?flags:adjacent)&0x407f;
+            if (!(key&63) || ((key&16384) && (key&63)>=62)) continue;
+            if ((get(Flags,dotIndex)&0x407f)==key && get(Sprite,dotIndex)==get(Sprite,ink))
+                result=ink+1;
+        }
+    }
+    return result;
+}
+
+uint recompose(uint i, uint flags, uint2 masks, uint spriteColor)
 {
     bool sh=(flags&16384)!=0;
     bool shadow=sh && !((get(Geometry,i)|get(Geometry+1,i))&64);
@@ -339,8 +378,9 @@ uint recompose(uint i, uint flags, uint2 masks)
             else if (sh && sp==62) c=shadow?c*2:dim(c)+0x7e7e7e;
             else
             {
-                c=get(Sprite,i)&0xffffff;
-                if (shadow && !priority && (sp&15)!=14) c=dim(c);
+                uint ink=spriteColor&0xffffff;
+                if (shadow && !priority && (sp&15)!=14) ink=dim(ink);
+                c=ink;
             }
         }
     }
@@ -352,10 +392,28 @@ void resolve(uint3 id : SV_DispatchThreadID)
 {
     uint i=id.y*320+id.x, flags=get(Flags,i), c=get(Raw,i);
     if ((effects&1) && !(flags&32768) && get(Smooth,i)) c=get(Smooth,i);
-    if (effects&2)
+    if (effects&6)
     {
-        uint2 masks=uint2(get(Tint,i)|get(Gradient,i),get(Tint+1,i)|get(Gradient+1,i));
-        if (any(masks)) c=recompose(i,flags,masks);
+        uint2 masks=0;
+        if (effects&2) masks=uint2(get(Tint,i)|get(Gradient,i),get(Tint+1,i)|get(Gradient+1,i));
+        uint mesh=0;
+        if (effects&4) mesh=spriteMesh(i,id.x,id.y,flags);
+        if (any(masks) || mesh)
+        {
+            uint base=flags, color=get(Sprite,i);
+            if (mesh==i+1)
+            {
+                uint data=overlapAt(i);
+                base=(flags&~127u)|((data>>8)&127);
+                color=packRGB(((data>>uint3(17,21,25))&7)*36);
+            }
+            c=recompose(i,base,masks,color);
+            if (mesh)
+            {
+                uint fg=(flags&~127u)|(get(Flags,mesh-1)&127);
+                c=avg(c,recompose(i,fg,masks,get(Sprite,mesh-1)));
+            }
+        }
     }
     uint3 result=rgb(c);
     if (id.y&1) result=result*brightness/100;
