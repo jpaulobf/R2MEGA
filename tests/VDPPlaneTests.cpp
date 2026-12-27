@@ -261,6 +261,56 @@ static void testPlaneFetches(bool h40)
     require(vdp.pixels()[18] == red && vdp.pixels()[19] == blue);
 }
 
+static void testDeferredPlaneRows()
+{
+    auto cpu = std::make_unique<VDP>();
+    auto gpu = std::make_unique<VDP>();
+    for (unsigned mode : {0u, 1u})
+        for (unsigned size : {0u, 1u, 2u, 3u})
+        {
+            for (auto *vdp : {cpu.get(), gpu.get()})
+            {
+                vdp->reset();
+                setRegister(*vdp, 1, 0x44);
+                setRegister(*vdp, 2, 0x30);
+                setRegister(*vdp, 4, 7);
+                setRegister(*vdp, 12, mode);
+                setRegister(*vdp, 13, 0x3c);
+                setRegister(*vdp, 16, size);
+                writeVram(*vdp, 0xf000, 67); // Ambos os planos dão a volta em colunas distintas.
+                writeVram(*vdp, 0xf002, 99);
+                writeCram(*vdp, 1, 0x000e);
+                writeCram(*vdp, 2, 0x00e0);
+                for (unsigned i = 0; i < 128; ++i)
+                {
+                    writeVram(*vdp, 0xc000 + 2 * i, i % 3 ? 0x0801 : 0);
+                    writeVram(*vdp, 0xe000 + 2 * i, i % 5 ? 2 : 1);
+                }
+                for (unsigned row = 0; row < 8; ++row)
+                {
+                    writeVram(*vdp, 32 + row * 4, 0x1001);
+                    writeVram(*vdp, 64 + row * 4, 0x2222);
+                }
+                if (vdp == gpu.get())
+                    vdp->deferComposition(true);
+                // Interrompa a busca do par 12 após os nomes e após o primeiro padrão.
+                const unsigned slot = mode ? 16 : 20;
+                const unsigned names = (mode ? 540 : 480) + 12 * 4 * slot;
+                for (unsigned y = 0; y < 3; ++y)
+                {
+                    while (vdp->cycleInLine() < names + y * slot + 1)
+                        vdp->clock();
+                    writeVram(*vdp, 32 + y * 4, 0x2222);
+                    while (vdp->line() == y)
+                        vdp->clock();
+                }
+                clockFrame(*vdp);
+            }
+            require(gpu->pixels() == cpu->pixels());
+            require(gpu->filteredPixels() == cpu->filteredPixels());
+        }
+}
+
 static void testTileWritesDuringLine()
 {
     VDP vdp;
@@ -707,6 +757,7 @@ int main(int argc, char **argv)
     testH32DisplayBlanking(true);
     testPlaneFetches(false);
     testPlaneFetches(true);
+    testDeferredPlaneRows();
     testTileWritesDuringLine();
     testColumnScrollWithHorizontalOffset();
     testInterlaceMode2();
