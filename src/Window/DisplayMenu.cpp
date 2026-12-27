@@ -36,6 +36,7 @@ namespace R2MEGA::Window
                                          const std::function<void(Core::ConsoleRegion)> &setConsoleRegion,
                                          const std::function<void(bool)> &setDitheringFilter,
                                          const std::function<void(bool)> &setTransparencyFilter,
+                                         const std::function<void(bool)> &setSpriteTransparencyFilter,
                                          const std::function<void(const Common::RenderLayers &)> &setRenderLayers)
     {
         DisplayMenuSelection selection;
@@ -96,6 +97,8 @@ namespace R2MEGA::Window
             setDitheringFilter(settings.ditheringFilter);
         if (ImGui::MenuItem("Enable Transparency", nullptr, &settings.transparencyFilter, static_cast<bool>(setTransparencyFilter)))
             setTransparencyFilter(settings.transparencyFilter);
+        if (ImGui::MenuItem("Enable Sprites Transparency", nullptr, &settings.spriteTransparencyFilter, static_cast<bool>(setSpriteTransparencyFilter)))
+            setSpriteTransparencyFilter(settings.spriteTransparencyFilter);
         ImGui::Separator();
         ImGui::MenuItem("Scanlines", nullptr, &settings.scanlinesEnabled);
         if (ImGui::BeginMenu("Scanline Levels", settings.scanlinesEnabled))

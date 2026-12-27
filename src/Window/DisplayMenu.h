@@ -45,6 +45,7 @@ namespace R2MEGA::Window
         bool integerScaling = true;
         bool ditheringFilter = false;
         bool transparencyFilter = false;
+        bool spriteTransparencyFilter = false;
         SDL_ScaleMode scaleMode = SDL_SCALEMODE_PIXELART;
         bool scanlinesEnabled = false;
         unsigned scanlineLevel = 5;
@@ -73,5 +74,6 @@ namespace R2MEGA::Window
                                          const std::function<void(Core::ConsoleRegion)> &setConsoleRegion,
                                          const std::function<void(bool)> &setDitheringFilter,
                                          const std::function<void(bool)> &setTransparencyFilter,
+                                         const std::function<void(bool)> &setSpriteTransparencyFilter,
                                          const std::function<void(const Common::RenderLayers &)> &setRenderLayers);
 }
