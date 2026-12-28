@@ -187,15 +187,22 @@ This optional test uses synthetic frames and isolated preferences. It checks
 surface updates after each switch back from a GPU renderer. It also switches
 through the four renderers with each of the five shaders enabled.
 
-### Optional VDP diagnostics
+### Nemesis VDP diagnostics
 
-Pass `-DR2MEGA_VDP_PORT_ROM=/path/to/VDPFIFOTesting.bin` to CMake to enable
-`vdp_port_rom_tests`. The test runs the [Nemesis VDP Port Access Test](https://techdocs.exodusemulator.com/Console/SegaMegaDrive/Software.html)
-and compares all 122 groups with reference data in the ROM. Supply the ROM locally.
+Place either or both [Nemesis test ROMs](https://techdocs.exodusemulator.com/Console/SegaMegaDrive/Software.html)
+in `roms/nemesis/` at the project root. The next build adds each available
+diagnostic to the standard CTest run. CMake verifies the ROMs by SHA-256.
+The ROMs stay local. Builds without them skip these diagnostics.
 
-Use `-DR2MEGA_VDP_MASK_ROM=/path/to/SpriteMaskingTestRom.bin` to enable
-`vdp_mask_rom_tests` with the Nemesis VDP Sprite Masking Test from the same
-page. It checks all nine result rows in H32 and H40 with hardware sprite limits.
+| ROM | CTest name | Coverage |
+|---|---|---|
+| `VDPFIFOTesting.bin` | `vdp_port_rom_tests` | All 122 VDP port access groups against the ROM's reference data |
+| `SpriteMaskingTestRom.bin` | `vdp_mask_rom_tests` | Nine sprite masking rows in both H32 and H40 with hardware sprite limits |
+
+Explicit CMake paths (`-DR2MEGA_VDP_PORT_ROM=...` and
+`-DR2MEGA_VDP_MASK_ROM=...`) take precedence over automatic detection.
+To run just these diagnostics and see the group count, use
+`ctest --test-dir build -C Debug -L nemesis -V`.
 
 ### MC68000 audit
 
