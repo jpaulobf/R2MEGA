@@ -16,7 +16,7 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 
 **Triagem inicial** indica que a ROM chegou pelo menos à primeira fase ou ao primeiro trecho jogável, com áudio e vídeo funcionais e sem travamentos durante o trecho testado. Falhas observadas aparecem nos comentários.
 
-Triagem inicial concluída de A a L.
+Triagem inicial concluída de A a L e em andamento na letra M.
 
 | Nome do jogo | Região | Nota | Comentários |
 | --- | :---: | :---: | --- |
@@ -326,6 +326,22 @@ Triagem inicial concluída de A a L.
 | Lost World, The - Jurassic Park | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Lotus II | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial após a correção da escrita no registrador de modo de memória ($A11000). |
 | Lotus Turbo Challenge | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Madden NFL 95 | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Madden NFL 96 | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Madden NFL 97 | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Madden NFL 98 | USA | ⭐⭐⭐⭐⭐ | Triagem inicial após a correção do mapeamento da SRAM de 32 KiB. |
+| Magic School Bus, The - Space Exploration Game | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Marble Madness | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Mario Andretti Racing | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Mario Lemieux Hockey | USA, Europe | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Marko | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Marsupilami (En,Fr,De,Es,It) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Marvel Land | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Master of Monsters | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Math Blaster - Episode 1 | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Mazin Saga - Mutant Fighter | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Mega Bomberman | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
+| Mega Man - The Wily Wars (Genesis Mini) | USA | ⭐⭐⭐⭐⭐ | Triagem inicial. |
 | Sonic The Hedgehog | USA | ⭐⭐⭐⭐⭐ | SFI - rodado até o início do mundo 2 |
 | Sonic The Hedgehog 2 (Rev A) (Virtual Console) | USA, Europe | ⭐⭐⭐⭐⭐ | Testado até o mundo 2, sem falhas observadas. |
 | Street Fighter II - Special Champion Edition | USA | ⭐⭐⭐⭐⭐ | Teste manual. Rodou bem no trecho testado. |
