@@ -58,13 +58,22 @@ namespace R2MEGA::Core
         static constexpr std::uint32_t saveRamBase = 0x200000;
         std::uint32_t romOffset(std::uint32_t address) const;
         const std::uint8_t *readPage(unsigned page) const;
+        std::uint32_t saveRamAddress(std::uint32_t address) const;
         bool selectsSaveRam(std::uint32_t address) const;
         bool writeRealtecControl(std::uint32_t address, std::uint8_t value);
         std::filesystem::path path_;
         std::string romName_;
         std::vector<std::uint8_t> rom_;
         std::uint32_t romMask_ = 0;
+        // Offset do último MiB de ROM do Triple Play. Zero indica mapeamento normal.
+        std::uint32_t triplePlayUpper_ = 0;
         bool ssf2Mapper_ = false;
+        bool sf004Mapper_ = false;
+        enum Sf004Register
+        {
+            sf004Mode,
+            sf004Bank
+        };
         bool realtecMapper_ = false;
         enum RealtecRegister
         {
@@ -80,7 +89,13 @@ namespace R2MEGA::Core
         };
         std::array<std::uint8_t, 8> mapperRegisters_{};
         std::optional<EEPROM24Cxx> eeprom_;
-        bool segaEeprom_ = false;
+        enum class EepromWiring
+        {
+            Acclaim32,
+            Acclaim16,
+            Sega
+        };
+        EepromWiring eepromWiring_ = EepromWiring::Acclaim32;
         bool acclaimEepromSelected_ = false;
         CartridgeSRAM saveRam_;
         std::uint32_t saveRamStart_ = saveRamBase;

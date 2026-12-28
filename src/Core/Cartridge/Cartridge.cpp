@@ -15,12 +15,12 @@ namespace R2MEGA::Core
         constexpr std::uint32_t realtecBootOffset = 0x7e000;
         constexpr std::uint32_t realtecBootMask = 0x1fff;
 
-        constexpr bool acclaimEepromWindow(std::uint32_t address)
+        constexpr bool acclaim32EepromWindow(std::uint32_t address)
         {
             return address >= 0x200000 && address < 0x300000;
         }
 
-        constexpr bool segaEepromWindow(std::uint32_t address)
+        constexpr bool directEepromWindow(std::uint32_t address)
         {
             return address >= 0x200000 && address <= Cartridge::windowEnd;
         }
@@ -53,6 +53,15 @@ namespace R2MEGA::Core
             result.rom_ = std::move(decoded);
         }
 
+        // Algumas imagens armazenam cada palavra de 16 bits com os bytes invertidos.
+        // Normalize antes de interpretar os vetores, o cabeçalho e o mapa do cartucho.
+        if (result.rom_.size() >= 0x200 && result.rom_.size() % 2 == 0 &&
+            std::equal(result.rom_.begin() + Header::offset, result.rom_.begin() + Header::offset + 4, "ESAG"))
+        {
+            for (std::size_t i = 0; i < result.rom_.size(); i += 2)
+                std::swap(result.rom_[i], result.rom_[i + 1]);
+        }
+
         // Linhas de endereço sem conexão repetem o próximo espaço de endereçamento da ROM.
         while (result.romMask_ < windowEnd && result.romMask_ + 1 < result.rom_.size())
             result.romMask_ = (result.romMask_ << 1) | 1;
@@ -63,32 +72,56 @@ namespace R2MEGA::Core
                                            result.rom_.begin() + realtecBootOffset + Header::offset + 4, "SEGA");
         result.ssf2Mapper_ = header && result.rom_.size() == 10 * romBankSize &&
                              header->productCode.rfind("GM T-12056 ", 0) == 0;
+        if (header && (result.rom_.size() == 0x300000 || result.rom_.size() == 0x400000) &&
+            (header->productCode.rfind("GM T-172026-", 0) == 0 || header->productCode.rfind("GM T-172116-", 0) == 0))
+        {
+            // Triple Play 96 e Gold: a SRAM ocupa $200000-$2FFFFF. Algumas imagens
+            // concatenam os chips de ROM e completam o último MiB com $FF.
+            const bool packed = std::all_of(result.rom_.begin() + 0x300000, result.rom_.end(),
+                                            [](std::uint8_t byte)
+                                            { return byte == 0xff; });
+            result.triplePlayUpper_ = packed ? 0x200000 : 0x300000;
+            result.saveRam_ = CartridgeSRAM(0x8000, 0xff);
+        }
         if (header && result.rom_.size() == 0x400000)
         {
             if (header->productCode.rfind("GM T-81406 ", 0) == 0)
                 result.eeprom_.emplace(EEPROM24Cxx::Model::C04);
+            else if (header->productCode == "GM T-081586-00")
+                result.eeprom_.emplace(EEPROM24Cxx::Model::C16);
             else if (header->productCode.rfind("GM T-81576 ", 0) == 0 ||
                      header->productCode.rfind("GM T-81476 ", 0) == 0)
                 result.eeprom_.emplace(EEPROM24Cxx::Model::C65);
         }
         if (header && result.rom_.size() == saveRamBase)
         {
+            if (header->productCode == "SF-004")
+            {
+                result.sf004Mapper_ = true;
+                result.saveRam_ = CartridgeSRAM(0x8000, 0xff);
+            }
             // O Sonic 3 seleciona a FRAM de 512 bytes no byte baixo da janela $200000-$2003FF.
-            if (header->productCode == "GM MK-1079 -00")
+            else if (header->productCode == "GM MK-1079 -00")
             {
                 result.saveRam_ = CartridgeSRAM(0x200, 0xff);
                 result.saveRamControl_ = SaveRamControl::EnableOnly;
             }
-            // A placa do FIFA '97 tem SRAM de 8 KiB e o cabeçalho omite o campo RA.
-            else if (header->productCode == "GM T-172156-01")
+            // FIFA '97 e NBA Live '98 usam SRAM de 8 KiB sem declarar o campo RA.
+            else if (header->productCode == "GM T-172156-01" || header->productCode == "GM T-172186-00")
                 result.saveRam_ = CartridgeSRAM(0x2000, 0xff);
             // Madden NFL 98 também omite RA e testa 32 KiB nos endereços ímpares de $200001 a $20FFFF.
             else if (header->productCode == "GM T-172196-00")
                 result.saveRam_ = CartridgeSRAM(0x8000, 0xff);
+            // NBA Jam, revisões 00 e 01.
+            else if (header->productCode.rfind("GM T-081326 ", 0) == 0)
+            {
+                result.eeprom_.emplace(EEPROM24Cxx::Model::X24C02);
+                result.eepromWiring_ = EepromWiring::Acclaim16;
+            }
             else if (header->productCode == "GM MK-1228 -00")
             {
                 result.eeprom_.emplace(EEPROM24Cxx::Model::X24C01);
-                result.segaEeprom_ = true;
+                result.eepromWiring_ = EepromWiring::Sega;
             }
         }
         if (header && result.saveRam_.size() == 0 && result.rom_[0x1b0] == 'R' && result.rom_[0x1b1] == 'A' &&
@@ -119,6 +152,26 @@ namespace R2MEGA::Core
 
     bool Cartridge::writeControl(std::uint32_t address, std::uint8_t value)
     {
+        if (sf004Mapper_ && address < 0x10000)
+        {
+            // D controla a SRAM, E o modo e a trava, F o primeiro banco de 256 KiB.
+            if (mapperRegisters_[sf004Mode] & 0x80)
+            {
+                switch ((address >> 8) & 0xf)
+                {
+                case 0xd:
+                    saveRamEnabled_ = (value & 0x80) != 0;
+                    break;
+                case 0xe:
+                    mapperRegisters_[sf004Mode] = value & 0xe0;
+                    break;
+                case 0xf:
+                    mapperRegisters_[sf004Bank] = value & 0x70;
+                    break;
+                }
+            }
+            return true;
+        }
         if (address < controlStart || address > controlEnd)
             return realtecMapper_ && writeRealtecControl(address, value);
 
@@ -167,15 +220,28 @@ namespace R2MEGA::Core
         acclaimEepromSelected_ = false;
         if (eeprom_)
             eeprom_->resetBus();
-        saveRamEnabled_ = saveRamControl_ != SaveRamControl::EnableOnly && saveRamStart_ >= rom_.size();
+        saveRamEnabled_ = triplePlayUpper_ || (saveRamControl_ != SaveRamControl::EnableOnly && saveRamStart_ >= rom_.size());
         saveRamWriteProtected_ = false;
         for (unsigned slot = 0; slot < mapperRegisters_.size(); ++slot)
             mapperRegisters_[slot] = static_cast<std::uint8_t>(slot);
+        if (sf004Mapper_)
+        {
+            mapperRegisters_.fill(0);
+            mapperRegisters_[sf004Mode] = 0x80;
+            saveRamEnabled_ = false;
+        }
         if (realtecMapper_)
         {
             mapperRegisters_.fill(0);
             mapperRegisters_[realtecMode] = realtecBoot;
         }
+    }
+
+    std::uint32_t Cartridge::saveRamAddress(std::uint32_t address) const
+    {
+        if ((triplePlayUpper_ || sf004Mapper_) && address >= saveRamBase && address < 0x300000)
+            return saveRamBase | (address & 0xffff);
+        return address;
     }
 
     bool Cartridge::selectsSaveRam(std::uint32_t address) const
@@ -186,17 +252,35 @@ namespace R2MEGA::Core
 
     std::uint8_t Cartridge::readByte(std::uint32_t address, std::uint8_t openBus) const
     {
-        if ((segaEeprom_ && segaEepromWindow(address)) ||
-            (acclaimEepromSelected_ && acclaimEepromWindow(address)))
-            return (address & 1) ? eeprom_->data() : openBus;
+        if ((eepromWiring_ != EepromWiring::Acclaim32 && directEepromWindow(address)) ||
+            (acclaimEepromSelected_ && acclaim32EepromWindow(address)))
+        {
+            if (!(address & 1))
+                return openBus;
+            // A placa Acclaim de 16 Mbit devolve SDA em D1.
+            return std::uint8_t(eeprom_->data() << (eepromWiring_ == EepromWiring::Acclaim16));
+        }
+        address = saveRamAddress(address);
         if (selectsSaveRam(address))
             return address & 1 ? saveRam_.read((address - saveRamStart_) / 2) : 0xff;
         const auto offset = romOffset(address);
-        return offset < rom_.size() ? rom_[offset] : 0xff;
+        return offset < rom_.size() ? rom_[offset] : (sf004Mapper_ ? openBus : 0xff);
     }
 
     std::uint32_t Cartridge::romOffset(std::uint32_t address) const
     {
+        if (triplePlayUpper_ && address >= 0x300000 && address <= windowEnd)
+            return triplePlayUpper_ + (address & 0xfffff);
+        if (sf004Mapper_)
+        {
+            const auto mode = mapperRegisters_[sf004Mode];
+            // Espelho de um banco ou cinco bancos consecutivos com retorno ao banco zero.
+            const bool linear = (mode & 0x40) != 0;
+            if ((mode & 0x20) || address >= (linear ? 0x140000u : saveRamBase))
+                return windowEnd + 1;
+            const auto base = std::uint32_t(mapperRegisters_[sf004Bank]) << 14;
+            return (base + (linear ? address : address & 0x3ffff)) & romMask_;
+        }
         auto offset = address & romMask_;
         if (ssf2Mapper_)
             offset = mapperRegisters_[offset / romBankSize] * romBankSize + offset % romBankSize;
@@ -217,10 +301,10 @@ namespace R2MEGA::Core
     const std::uint8_t *Cartridge::readPage(unsigned page) const
     {
         constexpr unsigned size = 0x10000;
-        const auto start = page * size;
+        const auto start = saveRamAddress(page * size);
         // Reserve páginas com dispositivos mesmo quando o software seleciona ROM.
         // Assim a troca de SRAM/EEPROM nunca deixa um ponteiro direto obsoleto.
-        if ((eeprom_ && (segaEeprom_ ? segaEepromWindow(start) : acclaimEepromWindow(start))) ||
+        if ((eeprom_ && (eepromWiring_ != EepromWiring::Acclaim32 ? directEepromWindow(start) : acclaim32EepromWindow(start))) ||
             (saveRam_.size() && start < saveRamStart_ + 2 * saveRam_.size() && start + size > saveRamStart_))
             return nullptr;
 
@@ -235,7 +319,7 @@ namespace R2MEGA::Core
     std::uint16_t Cartridge::readWord(std::uint32_t address) const
     {
         // Em uma ROM linear, ambas as vias de uma palavra alinhada usam o mesmo espelho.
-        if (!(address & 1) && !ssf2Mapper_ && !realtecMapper_ && !segaEeprom_ &&
+        if (!(address & 1) && !ssf2Mapper_ && !sf004Mapper_ && !realtecMapper_ && eepromWiring_ == EepromWiring::Acclaim32 &&
             !acclaimEepromSelected_ && (!saveRamEnabled_ || address + 1 < saveRamStart_))
         {
             const auto offset = address & romMask_;
@@ -247,14 +331,14 @@ namespace R2MEGA::Core
 
     void Cartridge::writeByte(std::uint32_t address, std::uint8_t value)
     {
-        if (segaEeprom_ && segaEepromWindow(address))
+        if (eepromWiring_ != EepromWiring::Acclaim32 && directEepromWindow(address))
         {
-            // A via baixa controla SDA em D0 e SCL em D1.
-            if (address & 1)
+            // SDA em D0 e SCL em D1. A Acclaim de 16 Mbit aceita ambas as vias.
+            if ((address & 1) || eepromWiring_ == EepromWiring::Acclaim16)
                 eeprom_->setLines(value & 2, value & 1);
             return;
         }
-        if (eeprom_ && !segaEeprom_ && acclaimEepromWindow(address))
+        if (eeprom_ && eepromWiring_ == EepromWiring::Acclaim32 && acclaim32EepromWindow(address))
         {
             if (address & 1)
                 eeprom_->setData(value & 1);
@@ -262,14 +346,21 @@ namespace R2MEGA::Core
                 eeprom_->setClock(value & 1);
             return;
         }
+        address = saveRamAddress(address);
         if (!saveRamWriteProtected_ && (address & 1) && selectsSaveRam(address))
             saveRam_.write((address - saveRamStart_) / 2, value);
     }
 
     void Cartridge::writeWord(std::uint32_t address, std::uint16_t value)
     {
+        // Uma palavra gera apenas uma transição de SCL/SDA.
+        if (eepromWiring_ == EepromWiring::Acclaim16 && directEepromWindow(address))
+        {
+            eeprom_->setLines(value & 2, value & 1);
+            return;
+        }
         // Na placa Acclaim de 32 Mbit, a escrita com ambas as vias seleciona a fonte das leituras.
-        if (eeprom_ && !segaEeprom_ && acclaimEepromWindow(address))
+        if (eeprom_ && eepromWiring_ == EepromWiring::Acclaim32 && acclaim32EepromWindow(address))
         {
             acclaimEepromSelected_ = (value & 1) == 0;
             return;

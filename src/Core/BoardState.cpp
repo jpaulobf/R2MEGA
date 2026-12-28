@@ -140,7 +140,7 @@ namespace R2MEGA::Core
     void Cartridge::archiveState(StateArchive &ar)
     {
         ar(mapperRegisters_, acclaimEepromSelected_, saveRamEnabled_, saveRamWriteProtected_);
-        if (ar.reading() && acclaimEepromSelected_ && (!eeprom_ || segaEeprom_))
+        if (ar.reading() && acclaimEepromSelected_ && (!eeprom_ || eepromWiring_ != EepromWiring::Acclaim32))
             throw std::runtime_error("Invalid cartridge save state.");
         if (ar.reading() && realtecMapper_ &&
             (mapperRegisters_[realtecMode] > realtecGame || mapperRegisters_[realtecBankMask] > 3 ||

@@ -3,14 +3,17 @@
 namespace R2MEGA::Core
 {
     EEPROM24Cxx::EEPROM24Cxx(Model model)
-        : model_(model), bytes_(model == Model::X24C01 ? 128 : model == Model::C65 ? 8192
-                                                                                   : 512,
+        : model_(model), bytes_(model == Model::X24C01 ? 128 : model == Model::X24C02 ? 256
+                                                           : model == Model::C04      ? 512
+                                                           : model == Model::C16      ? 2048
+                                                                                      : 8192,
                                 0xff) {}
 
     unsigned EEPROM24Cxx::writeBufferSize() const
     {
-        return model_ == Model::X24C01 ? 4 : model_ == Model::C65 ? 64
-                                                                  : 16;
+        if (model_ == Model::X24C01 || model_ == Model::X24C02)
+            return 4;
+        return model_ == Model::C65 ? 64 : 16;
     }
 
     void EEPROM24Cxx::resetBus()
@@ -52,7 +55,7 @@ namespace R2MEGA::Core
 
     void EEPROM24Cxx::setLines(bool clock, bool data)
     {
-        // Uma escrita da placa Sega altera SCL e SDA juntas.
+        // Uma escrita nas placas Sega e Acclaim de 16 Mbit altera SCL e SDA juntas.
         // Com uma borda de SCL, SDA muda durante a fase baixa.
         if (!clock)
             setClock(false);
@@ -101,8 +104,12 @@ namespace R2MEGA::Core
                 phase_ = Phase::Idle;
                 return;
             }
-            if (!longAddress)
-                address_ = (address_ & 0xff) | ((input_ & 2) << 7);
+            if (!longAddress && model_ != Model::X24C02)
+            {
+                // O controle fornece A8 na 24C04 e A10-A8 na 24C16.
+                const unsigned block = input_ & (model_ == Model::C16 ? 0x0e : 0x02);
+                address_ = (address_ & 0xff) | (block << 7);
+            }
             afterAck_ = (input_ & 1) ? Phase::Read : longAddress ? Phase::AddressHigh
                                                                  : Phase::AddressLow;
         }

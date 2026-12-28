@@ -14,8 +14,10 @@ namespace R2MEGA::Core
         enum class Model
         {
             C04,
+            C16,
             C65,
-            X24C01
+            X24C01,
+            X24C02
         };
 
         explicit EEPROM24Cxx(Model model);

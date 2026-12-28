@@ -44,9 +44,9 @@ namespace R2MEGA::Core
             return (std::uint16_t(page[offset]) << 8) | page[offset + 1];
         }
 
-        constexpr std::uint16_t vdpDataByte(std::uint8_t value)
+        constexpr std::uint16_t vdpPortByte(std::uint8_t value)
         {
-            // Uma escrita de byte na porta de dados entrega o mesmo valor nas duas vias.
+            // Uma escrita de byte nas portas do VDP entrega o mesmo valor nas duas vias.
             return (std::uint16_t(value) << 8) | value;
         }
 
@@ -77,7 +77,7 @@ namespace R2MEGA::Core
     {
         const bool handled = word ? cartridge_.writeControlWord(address, value)
                                   : cartridge_.writeControl(address, std::uint8_t(value));
-        if (handled && (cartridge_.ssf2Mapper_ || cartridge_.realtecMapper_))
+        if (handled && (cartridge_.ssf2Mapper_ || cartridge_.realtecMapper_ || cartridge_.sf004Mapper_))
             mapCartridgePages();
         return handled;
     }
@@ -381,11 +381,16 @@ namespace R2MEGA::Core
             const auto word = cpu_.state().prefetch[1];
             return (address & 1) ? std::uint8_t(word) : std::uint8_t(word >> 8);
         }
+        if (cartridge_.sf004Mapper_ && (address & 0xffff00) == 0xa13000)
+            return (address & 1) ? cartridge_.mapperRegisters_[Cartridge::sf004Bank] : 0;
         // Estado inativo da janela do Edge 16 para jogos executados sem modem.
         if (edgeModemWindow(address))
             return 0;
         if (address <= Cartridge::windowEnd)
-            return cartridge_.readByte(address, std::uint8_t(cpu_.state().prefetch[1] >> 8));
+        {
+            const auto bus = cpu_.state().prefetch[1];
+            return cartridge_.readByte(address, std::uint8_t((address & 1) ? bus : bus >> 8));
+        }
         if (address >= 0xa10000 && address <= 0xa1001f)
             return controllers_.readByte(address - 0xa10000, scheduler_.masterCycles());
         if (address >= 0xa00000 && address <= 0xa03fff)
@@ -394,7 +399,10 @@ namespace R2MEGA::Core
             return ym2612_.readPort(address & 3);
         if (address == 0xa11100)
             return std::uint8_t(readWord(address) >> 8);
-        if (address == 0xa11101)
+        // RESET do Z80 é somente escrita. CLR.W também lê o barramento antes de escrever.
+        if (address == 0xa11200)
+            return std::uint8_t(m68kProgramBusWord_ >> 8);
+        if (address == 0xa11101 || address == 0xa11201)
             return std::uint8_t(m68kProgramBusWord_);
         if (address >= 0xc00000 && address <= 0xc00007)
         {
@@ -417,7 +425,11 @@ namespace R2MEGA::Core
             return pageWord(page, address);
         address = decodeVdpAddress(address);
         if (address <= Cartridge::windowEnd)
+        {
+            if (cartridge_.sf004Mapper_)
+                return (std::uint16_t(readByte(address)) << 8) | readByte(address + 1);
             return cartridge_.readWord(address);
+        }
         if (z80BusUnavailable(address))
             return cpu_.state().prefetch[1];
         if (address >= 0xa00000 && address < 0xa06000)
@@ -514,16 +526,21 @@ namespace R2MEGA::Core
         address = decodeVdpAddress(address);
         if (z80BusUnavailable(address) || unusedIoRegisters(address) || edgeModemWindow(address) || memoryModeRegister(address))
             return;
+        if (writeMapper(address, value, false))
+            return;
         if (address <= Cartridge::windowEnd)
         {
             cartridge_.writeByte(address, value);
             return;
         }
-        if (writeMapper(address, value, false))
-            return;
         if (address >= 0xc00000 && address <= 0xc00003)
         {
-            vdp_.writeData(vdpDataByte(value));
+            vdp_.writeData(vdpPortByte(value));
+            return;
+        }
+        if ((address & ~3u) == 0xc00004)
+        {
+            writeVdpControl(vdpPortByte(value));
             return;
         }
         if (address >= 0xa04000 && address < 0xa06000)
@@ -653,7 +670,9 @@ namespace R2MEGA::Core
             return true;
         address = decodeVdpAddress(address);
         if (address >= 0xc00000 && address <= 0xc00003)
-            return writeVdpData(vdpDataByte(value));
+            return writeVdpData(vdpPortByte(value));
+        if ((address & ~3u) == 0xc00004)
+            return tryWriteWord(address & ~1u, vdpPortByte(value));
         writeByte(address, value);
         return true;
     }
@@ -714,13 +733,13 @@ namespace R2MEGA::Core
         if (address >= 0x8000)
         {
             const auto mapped = (std::uint32_t(z80Bank_) << 15) | (address & 0x7fff);
+            if (writeMapper(mapped, value, false))
+                return;
             if (mapped <= Cartridge::windowEnd)
             {
                 cartridge_.writeByte(mapped, value);
                 return;
             }
-            if (writeMapper(mapped, value, false))
-                return;
             if (mapped >= 0xe00000)
             {
                 workRam_.write(mapped & 0xffff, value);
