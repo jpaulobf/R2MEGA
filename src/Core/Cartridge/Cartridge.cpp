@@ -82,6 +82,9 @@ namespace R2MEGA::Core
             // A placa do FIFA '97 tem SRAM de 8 KiB e o cabeçalho omite o campo RA.
             else if (header->productCode == "GM T-172156-01")
                 result.saveRam_ = CartridgeSRAM(0x2000, 0xff);
+            // Madden NFL 98 também omite RA e testa 32 KiB nos endereços ímpares de $200001 a $20FFFF.
+            else if (header->productCode == "GM T-172196-00")
+                result.saveRam_ = CartridgeSRAM(0x8000, 0xff);
             else if (header->productCode == "GM MK-1228 -00")
             {
                 result.eeprom_.emplace(EEPROM24Cxx::Model::X24C01);
