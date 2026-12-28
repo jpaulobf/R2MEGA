@@ -565,6 +565,47 @@ static void testMemoryPages(const std::filesystem::path &directory)
     require(rejected);
 }
 
+static void testSf004Mapper(const std::filesystem::path &directory)
+{
+    const auto path = directory / "sf004-test.md";
+    std::vector<std::uint8_t> rom(0x200000);
+    std::copy_n("SEGA", 4, rom.begin() + 0x100);
+    std::copy_n("SF-004", 6, rom.begin() + 0x180);
+    for (unsigned bank = 0; bank < 8; ++bank)
+        rom[bank * 0x40000] = 0x80 + bank;
+    {
+        std::ofstream file(path, std::ios::binary);
+        file.write(reinterpret_cast<const char *>(rom.data()), rom.size());
+        require(bool(file));
+    }
+    auto board = std::make_unique<Board>();
+    board->insertCartridge(Cartridge::load(path));
+    require(board->readByte(0xa13001) == 0 && board->readWord(0x1c0000) == 0x8000);
+    board->writeByte(0x200001, 0x11); // SRAM desabilitada no reset.
+    board->writeByte(0x0d01, 0x80);
+    require(board->readByte(0x200001) == 0xff);
+    board->writeByte(0x206001, 0x42);
+    require(board->readWord(0x2f6000) == 0xff42);
+    board->writeByte(0x0f01, 0x63);
+    require(board->readByte(0xa13005) == 0x60 && board->readWord(0x40000) == 0x8600);
+    board->writeByte(0x0e01, 0xc0);
+    require(board->readWord(0x40000) == 0x8700 && board->readWord(0x80000) == 0x8000);
+    require(board->readByte(0x100000) == 0x82 && board->readWord(0x140000) == board->m68k().state().prefetch[1]);
+    const auto state = board->saveState();
+    board->writeWord(0x0f00, 0x0010);
+    require(board->readWord(0xa13008) == 0x10 && board->readByte(0) == 0x81);
+    board->writeByte(0x0e01, 0xa0);
+    require(board->cartridge().readByte(0, 0x55) == 0x55);
+    board->writeByte(0x0e01, 0x40); // Trava o mapeador até o próximo reset.
+    board->writeByte(0x0f01, 0x30);
+    require(board->readByte(0) == 0x81);
+    board->reset();
+    require(board->readByte(0) == 0x80 && board->readByte(0x40000) == 0x80);
+    auto restored = board->restoredState(state);
+    require(restored->readByte(0) == 0x86 && restored->readByte(0x40000) == 0x87);
+    require(restored->readByte(0x206001) == 0x42);
+}
+
 static void testRealtecMapper(const std::filesystem::path &directory)
 {
     const auto path = directory / "realtec-test.bin";
@@ -780,6 +821,7 @@ int main(int argc, char **argv)
     testVdpPortMirrors();
     testPendingVdpInterrupts(directory);
     testMemoryPages(directory);
+    testSf004Mapper(directory);
     testRealtecMapper(directory);
 
     auto boardStorage = std::make_unique<Board>();
@@ -819,6 +861,12 @@ int main(int argc, char **argv)
         require(counterBoard->readWord(0xc00008) == 0x008d &&
                 counterBoard->readByte(0xc00008) == 0 &&
                 counterBoard->readByte(0xc00009) == 0x8d);
+        // Turrican inicializa a porta de controle com MOVE.B. O VDP recebe o byte nas duas vias.
+        require(counterBoard->tryWriteByte(0xc00004, 0x80));
+        require(counterBoard->vdp().registerValue(0) == 0x80);
+        counterBoard->writeByte(0xc00007, 0x81);
+        require(counterBoard->vdp().registerValue(1) == 0x81);
+        counterBoard->writeWord(0xc00004, 0x8000);
         counterBoard->writeWord(0xc00004, 0x8104);
         counterBoard->writeWord(0xc00004, 0x8f02);
         counterBoard->writeWord(0xc00004, 0x4000);
@@ -1227,6 +1275,8 @@ int main(int argc, char **argv)
     require(z80Board->m68k().resetComplete());
     z80Board->writeWord(0xa11100, 0);
     constexpr std::uint16_t openBus = 0x4e71;
+    require(z80Board->readWord(0xa11200) == openBus);
+    require(z80Board->readByte(0xa11200) == 0x4e && z80Board->readByte(0xa11201) == 0x71);
     require(z80Board->readWord(0xa11100) == (openBus | 0x0100));
     require(z80Board->readByte(0xa11100) == 0x4f && z80Board->readByte(0xa11101) == 0x71);
     require(z80Board->readWord(0xa00000) == openBus);
@@ -1239,6 +1289,7 @@ int main(int argc, char **argv)
     z80Board->writeMemory(0x5001, 0x08);
     require(z80Board->readMemory(0x5000) == 0x80 && z80Board->ym2612().registerValue(0, 0x22) == 8);
     z80Board->writeWord(0xa11200, 0); // RESET mantém o bit de status em 1.
+    require(z80Board->readWord(0xa11200) == openBus);
     require(z80Board->readWord(0xa11100) == (openBus | 0x0100) && z80Board->z80().state().cycles == 0);
     require(z80Board->readByte(0xa11100) == 0x4f && z80Board->readByte(0xa11101) == 0x71);
     require(z80Board->readMemory(0x4000) == 0 && z80Board->ym2612().registerValue(0, 0x22) == 0);
@@ -1381,6 +1432,34 @@ int main(int argc, char **argv)
         require(send(0xa3) && receive(false) == 0x42);
         stop();
 
+        // NFL Quarterback Club 96: os oito blocos da 24C16 devem ser independentes.
+        insertAcclaim("GM T-081586-00", "board-acclaim-c16.bin");
+        board.writeWord(0x200000, 0);
+        for (unsigned block = 0; block < 8; ++block)
+        {
+            start();
+            require(send(0xa0 | (block << 1)) && send(0xff) && send(0x40 + block) && send(0x50 + block));
+            stop();
+        }
+        board.reset();
+        require(board.readWord(0x200000) == 0x1234);
+        board.writeWord(0x200000, 0);
+        for (unsigned block = 0; block < 8; ++block)
+        {
+            const auto control = std::uint8_t(0xa0 | (block << 1));
+            start();
+            require(send(control) && send(0xff));
+            start();
+            require(send(control | 1) && receive(false) == 0x40 + block);
+            stop();
+            // A segunda escrita volta ao início da mesma página de 16 bytes.
+            start();
+            require(send(control) && send(0xf0));
+            start();
+            require(send(control | 1) && receive(false) == 0x50 + block);
+            stop();
+        }
+
         for (const auto *product : {"GM T-81576 -00", "GM T-81476 -00"})
         {
             insertAcclaim(product, "board-acclaim-c65.bin");
@@ -1449,13 +1528,13 @@ int main(int argc, char **argv)
             board.writeByte(0x200001, 2);
             board.writeByte(0x200001, 3);
         };
-        const auto receive = [&](bool acknowledge)
+        const auto receive = [&](bool acknowledge, unsigned dataBit = 0)
         {
             std::uint8_t value = 0;
             for (unsigned bit = 0; bit < 8; ++bit)
             {
                 board.writeByte(0x200001, 3);
-                value = std::uint8_t((value << 1) | board.readByte(0x200001));
+                value = std::uint8_t((value << 1) | (board.readByte(0x200001) >> dataBit));
                 board.writeByte(0x200001, 1);
             }
             const std::uint8_t sda = !acknowledge;
@@ -1484,6 +1563,37 @@ int main(int argc, char **argv)
         require(board.restoredState(snapshot)->saveState() == snapshot);
         require(receive(true) == 0x42 && receive(false) == 0xff); // Leitura sequencial de $7F para $00.
         stop();
+
+        for (const auto *revision : {"GM T-081326 00", "GM T-081326 01"})
+        {
+            std::copy_n(revision, 14, rom.begin() + 0x180);
+            const auto nba = directory / "board-nba-jam.bin";
+            std::ofstream out(nba, std::ios::binary);
+            out.write(reinterpret_cast<const char *>(rom.data()), rom.size());
+            out.close();
+            require(bool(out));
+            board.insertCartridge(Cartridge::load(nba));
+            require(board.readWord(0x200000) == 2);
+            board.writeByte(0x200000, 0); // As duas vias acionam o chip da Acclaim.
+            require(board.readByte(0x3fffff) == 0);
+            start();
+            send(0xa0);
+            send(0xff);
+            send(0x42);
+            send(0x73); // A página de quatro bytes retorna a $FC.
+            stop();
+            board.reset();
+            for (const auto address : {0xfc, 0xff})
+            {
+                start();
+                send(0xa0);
+                send(address);
+                start();
+                send(0xa1);
+                require(receive(false, 1) == (address == 0xfc ? 0x73 : 0x42));
+                stop();
+            }
+        }
     }
 
     {
@@ -1522,6 +1632,15 @@ int main(int argc, char **argv)
         board.reset();
         require(board.readWord(0x200000) == 0xff12 && board.readByte(0x204575) == 0x34);
         require(board.readWord(0x20fffe) == 0xff56 && board.readByte(1) == 0x19);
+
+        // NBA Live 98 testa o último byte da SRAM antes de carregar os dados dos jogadores.
+        board.insertCartridge(makeSaveRom(directory / "board-nba-live98-save.bin", "GM T-172186-00"));
+        require(board.readByte(0x203fff) == 0xff);
+        board.writeByte(0x203fff, 0);
+        board.writeWord(0x200000, 0x1234);
+        board.reset();
+        require(board.readWord(0x203ffe) == 0xff00 && board.readWord(0x200000) == 0xff34);
+        require(board.readByte(0x204001) == 0x27);
 
         const auto savePath = directory / "board-save-ram.bin";
         board.insertCartridge(makeSaveRom(savePath, "GM T-172156-01"));
@@ -1583,6 +1702,20 @@ int main(int argc, char **argv)
         saveRom[0x200000] = 0x12;
         saveRom[0x200001] = 0x34;
         saveRom[0x210001] = 0x56;
+        // Triple Play: ROM compactada com preenchimento ou já alinhada ao mapa do cartucho.
+        std::fill(saveRom.begin() + 0x300000, saveRom.end(), 0xff);
+        board.insertCartridge(makeSaveRom(directory / "board-triple-play.bin", "GM T-172026-04"));
+        require(board.readWord(0x300000) == 0x1234 && board.cartridge().readByte(0x310001) == 0x56);
+        require(board.readWord(0x200000) == 0xffff);
+        board.writeWord(0x2f0000, 0x9876);
+        board.writeByte(0x20ffff, 0x42);
+        board.reset();
+        require(board.readWord(0x200000) == 0xff76 && board.readByte(0x2fffff) == 0x42);
+        require(board.readWord(0x300000) == 0x1234);
+        std::fill(saveRom.begin() + 0x300000, saveRom.end(), 0);
+        board.insertCartridge(makeSaveRom(directory / "board-triple-gold.bin", "GM T-172116-00"));
+        require(board.readWord(0x300000) == 0 && board.readWord(0x210000) == 0xffff);
+
         board.insertCartridge(makeSaveRom(directory / "board-header-save.bin", "GM 00000000-00"));
         // Cartuchos sem o mapeador SSF2 ignoram escritas nos registradores de banco.
         require(board.tryWriteByte(0xa130f3, 0));

@@ -155,6 +155,15 @@ int main(int argc, char **argv)
         auto cartridge = Cartridge::load(dir / "game.bin");
         check(cartridge.rom() == raw && cartridge.romName() == "game.bin", "raw ROM loading");
         checkSegaHeader(cartridge);
+        auto swapped = raw;
+        for (size_t i = 0; i < swapped.size(); i += 2)
+            std::swap(swapped[i], swapped[i + 1]);
+        save(dir / "swapped.md", swapped);
+        check(Cartridge::load(dir / "swapped.md").rom() == raw, "byte-swapped raw ROM");
+        save(dir / "swapped.zip", archive(swapped, true, false, "game.md"));
+        const auto normalized = Cartridge::load(dir / "swapped.zip");
+        check(normalized.rom() == raw, "byte-swapped ROM in ZIP");
+        checkSegaHeader(normalized);
         save(dir / "no-header.bin", image());
         check(!Cartridge::load(dir / "no-header.bin").header(), "missing Sega header is optional");
         Bytes shortRom(raw.begin(), raw.begin() + 0x1ff);
