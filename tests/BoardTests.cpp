@@ -1514,6 +1514,15 @@ int main(int argc, char **argv)
 
         saveRom.resize(0x200000);
 
+        board.insertCartridge(makeSaveRom(directory / "board-madden98-save.bin", "GM T-172196-00"));
+        require(board.readWord(0x200000) == 0xffff && board.readByte(0x204575) == 0xff);
+        board.writeByte(0x200001, 0x12);
+        board.writeByte(0x204575, 0x34);
+        board.writeWord(0x20fffe, 0xab56);
+        board.reset();
+        require(board.readWord(0x200000) == 0xff12 && board.readByte(0x204575) == 0x34);
+        require(board.readWord(0x20fffe) == 0xff56 && board.readByte(1) == 0x19);
+
         const auto savePath = directory / "board-save-ram.bin";
         board.insertCartridge(makeSaveRom(savePath, "GM T-172156-01"));
         require(board.readWord(0x200000) == 0xffff && board.readByte(0x200001) == 0xff);
