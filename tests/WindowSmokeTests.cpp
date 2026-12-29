@@ -1001,6 +1001,9 @@ namespace
             return red == 0x12 && green == 0x34 && blue == 0x56;
         };
         window.render();
+        require(videoAt(143) && videoAt(656), "Fractional scaling must be the default");
+        activateMenu(window, "Integer Scaling", "Display");
+        window.render();
         require(!videoAt(143) && videoAt(144) && videoAt(655) && !videoAt(656),
                 "Integer scaling must center the 256-pixel image at exactly 2x");
         activateMenu(window, "Integer Scaling", "Display");
@@ -1173,8 +1176,8 @@ namespace
         auto *native = windows[0];
         SDL_free(windows);
         auto *renderer = SDL_GetRenderer(native);
-        require(SDL_SetWindowSize(native, 800, 600), "Could not resize the filter test window");
-        window.processEvents();
+        window.render();
+        activateMenu(window, "2X", "Display");
         window.render();
         const int menuHeight = static_cast<int>(std::ceil(ImGui::GetFrameHeight() * ImGui::GetIO().DisplayFramebufferScale.y));
         const auto checkWindowSize = [&](int expectedWidth)

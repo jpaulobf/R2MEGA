@@ -42,7 +42,7 @@ namespace R2MEGA::Window
     {
         DisplayShader shader = DisplayShader::None;
         bool vsyncEnabled = true;
-        bool integerScaling = true;
+        bool integerScaling = false;
         bool ditheringFilter = false;
         bool transparencyFilter = false;
         bool spriteTransparencyFilter = false;
