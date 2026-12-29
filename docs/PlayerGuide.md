@@ -93,7 +93,7 @@ Try **Hacks > Enable Unlimited Sprites** to reduce flicker. Under **Display**, y
 - **Fullscreen.** Use **Ctrl+F** or **Alt+Enter** to toggle fullscreen with
   the game's aspect ratio, or choose **Display > Fullscreen Stretched** to
   fill the screen. Press **Esc** to exit either mode.
-- **Sharpness.** **Display > Integer Scaling** is on by default and keeps
+- **Sharpness.** **Display > Integer Scaling** is off by default. Enable it to keep
   all pixels evenly sized when you scale up. Select **PixelArt** for sharp
   edges or **Bilinear Filter** for a smoother image.
 - **Dithering and transparency.** Toggle **Display > Smooth Dithering**
