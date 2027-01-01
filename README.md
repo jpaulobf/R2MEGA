@@ -23,8 +23,8 @@ Supported files include `.md`, `.gen`, `.bin` and `.smd`. You can also open a ga
 | X / Y / Z (six-button games) | U / I / O | V / B / N |
 | Start | Enter | 1 |
 
-To use a gamepad, open **Input > Player Controller**, select your player and choose **Joystick**.
-To change the keys, open **Input > Configure Keyboard**.
+To use a gamepad, open **Options > Input > Player Controller**, select your player and choose **Joystick**.
+To change the keys, open **Options > Input > Configure Keyboard**.
 
 ## Save and resume
 
@@ -44,7 +44,7 @@ Remember to press **F5** before you quit.
 | Fast-forward | Hold Tab or R2 |
 | Rewind | Hold Caps Lock or L2 |
 
-Enable fast-forward and rewind in **Hacks**.
+Enable fast-forward and rewind in **Options > Hacks**.
 
 ## More help
 
