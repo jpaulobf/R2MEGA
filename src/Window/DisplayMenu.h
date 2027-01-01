@@ -3,15 +3,9 @@
 #include "Common/RenderLayers.h"
 #include "Window/FullscreenController.h"
 #include <array>
-#include <cstdint>
 #include <functional>
 #include <optional>
 #include <string>
-
-namespace R2MEGA::Core
-{
-    enum class ConsoleRegion : std::uint8_t;
-}
 
 namespace R2MEGA::Window
 {
@@ -70,8 +64,6 @@ namespace R2MEGA::Window
 
     DisplayMenuSelection drawDisplayMenu(SDL_Window *window, DisplaySettings &settings, FullscreenController &fullscreen,
                                          float windowScale,
-                                         const std::function<Core::ConsoleRegion()> &consoleRegion,
-                                         const std::function<void(Core::ConsoleRegion)> &setConsoleRegion,
                                          const std::function<void(bool)> &setDitheringFilter,
                                          const std::function<void(bool)> &setTransparencyFilter,
                                          const std::function<void(bool)> &setSpriteTransparencyFilter,

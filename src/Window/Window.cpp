@@ -1,4 +1,5 @@
 #include "Window/Window.h"
+#include "Core/IO/ControllerPorts.h"
 #include "Systems/Input.h"
 #include "Systems/VDPGPU.h"
 #include "Window/DisplayMenu.h"
@@ -28,6 +29,23 @@ namespace R2MEGA::Window
     namespace
     {
         constexpr char rendererConfigPath[] = "resources/renderer.ini";
+
+        void drawSystemMenu(const Window::EmulationCallbacks &callbacks)
+        {
+            if (!ImGui::BeginMenu("System"))
+                return;
+            if (ImGui::BeginMenu("Console Region", callbacks.consoleRegion && callbacks.setConsoleRegion))
+            {
+                using Core::ConsoleRegion;
+                const auto region = callbacks.consoleRegion();
+                if (ImGui::MenuItem("USA (NTSC-U)", nullptr, region == ConsoleRegion::Usa))
+                    callbacks.setConsoleRegion(ConsoleRegion::Usa);
+                if (ImGui::MenuItem("Japan (NTSC-J)", nullptr, region == ConsoleRegion::Japan))
+                    callbacks.setConsoleRegion(ConsoleRegion::Japan);
+                ImGui::EndMenu();
+            }
+            ImGui::EndMenu();
+        }
 
         std::optional<std::size_t> rendererIndex(std::string_view driver)
         {
@@ -927,115 +945,123 @@ namespace R2MEGA::Window
                     s.running = false;
                 ImGui::EndMenu();
             }
-            const auto displaySelection = drawDisplayMenu(s.window, s.displaySettings, s.fullscreen,
-                                                          s.displayedWindowScale, s.emulationCallbacks.consoleRegion,
-                                                          s.emulationCallbacks.setConsoleRegion,
-                                                          s.emulationCallbacks.setDitheringFilter,
-                                                          s.emulationCallbacks.setTransparencyFilter,
-                                                          s.emulationCallbacks.setSpriteTransparencyFilter,
-                                                          s.emulationCallbacks.setRenderLayers);
-            if (displaySelection.windowScale)
-                s.requestWindowScale(displaySelection.windowScale);
-            if (displaySelection.toggleGPU)
+            if (ImGui::BeginMenu("Options"))
             {
-                s.pendingRenderer = !s.gpu ? gpuRenderer : s.displaySettings.activeRenderer ? static_cast<int>(*s.displaySettings.activeRenderer)
-                                                                                            : -1;
-                s.persistRenderer = false;
-            }
-            if (displaySelection.renderer)
-            {
-                s.pendingRenderer = static_cast<int>(*displaySelection.renderer);
-                s.persistRenderer = true;
-            }
-            requestedFullscreen = displaySelection.fullscreen;
-            if (ImGui::BeginMenu("Audio", s.emulationCallbacks.audioSettings && s.emulationCallbacks.setAudioSettings))
-            {
-                auto settings = s.emulationCallbacks.audioSettings();
-                bool changed = false;
-                const auto drawControl = [&changed](const char *label, Common::AudioControl &control)
+                drawSystemMenu(s.emulationCallbacks);
+                ImGui::Separator();
+                const auto displaySelection = drawDisplayMenu(s.window, s.displaySettings, s.fullscreen,
+                                                              s.displayedWindowScale,
+                                                              s.emulationCallbacks.setDitheringFilter,
+                                                              s.emulationCallbacks.setTransparencyFilter,
+                                                              s.emulationCallbacks.setSpriteTransparencyFilter,
+                                                              s.emulationCallbacks.setRenderLayers);
+                if (displaySelection.windowScale)
+                    s.requestWindowScale(displaySelection.windowScale);
+                if (displaySelection.toggleGPU)
                 {
-                    ImGui::PushID(label);
-                    ImGui::SeparatorText(label);
-                    changed |= ImGui::Checkbox("Mute", &control.muted);
-                    ImGui::SameLine();
-                    ImGui::SetNextItemWidth(160.0f);
-                    changed |= ImGui::SliderInt("Volume", &control.volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
-                    ImGui::PopID();
-                };
-                changed |= ImGui::Checkbox("Adaptive Audio Sync", &settings.adaptiveSync);
-                ImGui::SetItemTooltip("Adjust playback speed by up to 0.3%% to stabilize the audio queue.");
-                drawControl("Master", settings.master);
-                if (ImGui::BeginMenu("PSG (SN76489)"))
-                {
-                    constexpr const char *labels[] = {"Tone 1", "Tone 2", "Tone 3", "Noise"};
-                    for (unsigned channel = 0; channel < settings.psg.size(); ++channel)
-                        drawControl(labels[channel], settings.psg[channel]);
-                    ImGui::EndMenu();
+                    s.pendingRenderer = !s.gpu ? gpuRenderer : s.displaySettings.activeRenderer ? static_cast<int>(*s.displaySettings.activeRenderer)
+                                                                                                : -1;
+                    s.persistRenderer = false;
                 }
-                if (ImGui::BeginMenu("YM2612"))
+                if (displaySelection.renderer)
                 {
-                    constexpr const char *labels[] = {"FM 1", "FM 2", "FM 3", "FM 4", "FM 5", "FM 6"};
-                    for (unsigned channel = 0; channel < settings.fm.size(); ++channel)
-                        drawControl(labels[channel], settings.fm[channel]);
-                    drawControl("DAC", settings.dac);
-                    ImGui::EndMenu();
+                    s.pendingRenderer = static_cast<int>(*displaySelection.renderer);
+                    s.persistRenderer = true;
                 }
-                if (changed)
-                    s.emulationCallbacks.setAudioSettings(settings);
-                ImGui::EndMenu();
-            }
-            if (ImGui::BeginMenu("Input"))
-            {
-                if (ImGui::BeginMenu("Player Controller", s.inputCallbacks.controllerMode && s.inputCallbacks.setControllerMode))
+                requestedFullscreen = displaySelection.fullscreen;
+                ImGui::Separator();
+                if (ImGui::BeginMenu("Audio", s.emulationCallbacks.audioSettings && s.emulationCallbacks.setAudioSettings))
                 {
-                    for (unsigned player = 0; player < 2; ++player)
-                        if (ImGui::BeginMenu(player ? "Player 2" : "Player 1"))
-                        {
-                            using Systems::ControllerMode;
-                            const auto mode = s.inputCallbacks.controllerMode(player);
-                            if (ImGui::MenuItem("Keyboard 3 buttons", nullptr, mode == ControllerMode::Keyboard3))
-                                s.inputCallbacks.setControllerMode(player, ControllerMode::Keyboard3);
-                            if (ImGui::MenuItem("Keyboard 6 buttons", nullptr, mode == ControllerMode::Keyboard6))
-                                s.inputCallbacks.setControllerMode(player, ControllerMode::Keyboard6);
-                            if (ImGui::MenuItem("Joystick", nullptr, mode == ControllerMode::Joystick))
-                                s.inputCallbacks.setControllerMode(player, ControllerMode::Joystick);
-                            ImGui::EndMenu();
-                        }
+                    auto settings = s.emulationCallbacks.audioSettings();
+                    bool changed = false;
+                    const auto drawControl = [&changed](const char *label, Common::AudioControl &control)
+                    {
+                        ImGui::PushID(label);
+                        ImGui::SeparatorText(label);
+                        changed |= ImGui::Checkbox("Mute", &control.muted);
+                        ImGui::SameLine();
+                        ImGui::SetNextItemWidth(160.0f);
+                        changed |= ImGui::SliderInt("Volume", &control.volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+                        ImGui::PopID();
+                    };
+                    changed |= ImGui::Checkbox("Adaptive Audio Sync", &settings.adaptiveSync);
+                    ImGui::SetItemTooltip("Adjust playback speed by up to 0.3%% to stabilize the audio queue.");
+                    drawControl("Master", settings.master);
+                    if (ImGui::BeginMenu("PSG (SN76489)"))
+                    {
+                        constexpr const char *labels[] = {"Tone 1", "Tone 2", "Tone 3", "Noise"};
+                        for (unsigned channel = 0; channel < settings.psg.size(); ++channel)
+                            drawControl(labels[channel], settings.psg[channel]);
+                        ImGui::EndMenu();
+                    }
+                    if (ImGui::BeginMenu("YM2612"))
+                    {
+                        constexpr const char *labels[] = {"FM 1", "FM 2", "FM 3", "FM 4", "FM 5", "FM 6"};
+                        for (unsigned channel = 0; channel < settings.fm.size(); ++channel)
+                            drawControl(labels[channel], settings.fm[channel]);
+                        drawControl("DAC", settings.dac);
+                        ImGui::EndMenu();
+                    }
+                    if (changed)
+                        s.emulationCallbacks.setAudioSettings(settings);
                     ImGui::EndMenu();
                 }
                 ImGui::Separator();
-                if (ImGui::MenuItem("Configure Keyboard..."))
-                    s.keyboardDialog.open();
-                ImGui::EndMenu();
-            }
-            if (ImGui::BeginMenu("Hacks"))
-            {
-                auto &rewind = s.rewindSettings;
-                ImGui::MenuItem("Enable Fast-Forward", "Tab / R2 (hold)", &s.fastForwardEnabled);
-                ImGui::MenuItem("Enable Rewind", "Caps Lock / L2 (hold)", &rewind.enabled);
-                if (ImGui::BeginMenu("Rewind Level", rewind.enabled))
+                if (ImGui::BeginMenu("Input"))
                 {
-                    using Common::RewindLevel;
-                    constexpr std::pair<const char *, RewindLevel> levels[] = {
-                        {"Light", RewindLevel::Light},
-                        {"Normal", RewindLevel::Normal},
-                        {"Precise", RewindLevel::Precise}};
-                    for (const auto &level : levels)
-                        if (ImGui::MenuItem(level.first, nullptr, rewind.level == level.second))
-                            rewind.level = level.second;
+                    if (ImGui::BeginMenu("Player Controller", s.inputCallbacks.controllerMode && s.inputCallbacks.setControllerMode))
+                    {
+                        for (unsigned player = 0; player < 2; ++player)
+                            if (ImGui::BeginMenu(player ? "Player 2" : "Player 1"))
+                            {
+                                using Systems::ControllerMode;
+                                const auto mode = s.inputCallbacks.controllerMode(player);
+                                if (ImGui::MenuItem("Keyboard 3 buttons", nullptr, mode == ControllerMode::Keyboard3))
+                                    s.inputCallbacks.setControllerMode(player, ControllerMode::Keyboard3);
+                                if (ImGui::MenuItem("Keyboard 6 buttons", nullptr, mode == ControllerMode::Keyboard6))
+                                    s.inputCallbacks.setControllerMode(player, ControllerMode::Keyboard6);
+                                if (ImGui::MenuItem("Joystick", nullptr, mode == ControllerMode::Joystick))
+                                    s.inputCallbacks.setControllerMode(player, ControllerMode::Joystick);
+                                ImGui::EndMenu();
+                            }
+                        ImGui::EndMenu();
+                    }
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("Configure Keyboard..."))
+                        s.keyboardDialog.open();
                     ImGui::EndMenu();
                 }
                 ImGui::Separator();
-                if (ImGui::MenuItem("Enable Unlimited Sprites", nullptr, &s.unlimitedSpritesEnabled) && s.emulationCallbacks.setSpriteUnlimited)
-                    s.emulationCallbacks.setSpriteUnlimited(s.unlimitedSpritesEnabled);
-                ImGui::Separator();
-                bool clockChanged = ImGui::MenuItem("Enable CPU Overclock", nullptr, &s.cpuOverclockEnabled);
-                ImGui::BeginDisabled(!s.cpuOverclockEnabled);
-                clockChanged |= ImGui::SliderInt("CPU Clock", &s.cpuClockPercent, 100, 200, "%d%%",
-                                                 ImGuiSliderFlags_AlwaysClamp);
-                ImGui::EndDisabled();
-                if (clockChanged && s.emulationCallbacks.setM68KClockPercent)
-                    s.emulationCallbacks.setM68KClockPercent(s.cpuOverclockEnabled ? s.cpuClockPercent : 100);
+                if (ImGui::BeginMenu("Hacks"))
+                {
+                    auto &rewind = s.rewindSettings;
+                    ImGui::MenuItem("Enable Fast-Forward", "Tab / R2 (hold)", &s.fastForwardEnabled);
+                    ImGui::MenuItem("Enable Rewind", "Caps Lock / L2 (hold)", &rewind.enabled);
+                    if (ImGui::BeginMenu("Rewind Level", rewind.enabled))
+                    {
+                        using Common::RewindLevel;
+                        constexpr std::pair<const char *, RewindLevel> levels[] = {
+                            {"Light", RewindLevel::Light},
+                            {"Normal", RewindLevel::Normal},
+                            {"Precise", RewindLevel::Precise}};
+                        for (const auto &level : levels)
+                            if (ImGui::MenuItem(level.first, nullptr, rewind.level == level.second))
+                                rewind.level = level.second;
+                        ImGui::EndMenu();
+                    }
+                    ImGui::Separator();
+                    if (ImGui::MenuItem("Enable Unlimited Sprites", nullptr, &s.unlimitedSpritesEnabled) && s.emulationCallbacks.setSpriteUnlimited)
+                        s.emulationCallbacks.setSpriteUnlimited(s.unlimitedSpritesEnabled);
+                    ImGui::Separator();
+                    bool clockChanged = ImGui::MenuItem("Enable CPU Overclock", nullptr, &s.cpuOverclockEnabled);
+                    ImGui::BeginDisabled(!s.cpuOverclockEnabled);
+                    clockChanged |= ImGui::SliderInt("CPU Clock", &s.cpuClockPercent, 100, 200, "%d%%",
+                                                     ImGuiSliderFlags_AlwaysClamp);
+                    ImGui::EndDisabled();
+                    if (clockChanged && s.emulationCallbacks.setM68KClockPercent)
+                        s.emulationCallbacks.setM68KClockPercent(s.cpuOverclockEnabled ? s.cpuClockPercent : 100);
+                    ImGui::EndMenu();
+                }
                 ImGui::EndMenu();
             }
             if (s.profiles)
