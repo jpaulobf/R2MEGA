@@ -5,7 +5,7 @@
 #include "Systems/VDPGPU.h"
 #include "Systems/EmulationWorker.h"
 #include "Window/Window.h"
-#include <imgui_internal.h>
+#include "OptionsMenu.h"
 #include <windows.h>
 #include <atomic>
 #include <chrono>
@@ -176,12 +176,7 @@ namespace
         window.render();
         if (gpu)
         {
-            auto *bar = ImGui::FindWindowByName("##MainMenuBar");
-            require(bar, "missing menu bar");
-            ImGui::ActivateItemByID(ImHashStr("Display", 0, ImHashStr("##MenuBar", 0, bar->ID)));
-            window.render();
-            auto *menu = ImGui::FindWindowByName("###Menu_00");
-            require(menu && menu->Active, "missing Display menu");
+            auto *menu = R2MEGA::Tests::openOption(window, "Display");
             ImGui::ActivateItemByID(menu->GetID("Render with GPU"));
             window.render();
         }

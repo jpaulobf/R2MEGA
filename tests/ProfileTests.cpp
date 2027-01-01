@@ -255,7 +255,7 @@ namespace
             menu("File", nullptr, current);
             check(!loads, "Toggle loaded state immediately");
             active.audio.master.volume = 42;
-            menu("Hacks", nullptr, "Enable Rewind");
+            menu("Options", "Hacks", "Enable Rewind");
             shortcut(SDLK_G);
             open("other.bin");
             active.audio.master.volume = 27;

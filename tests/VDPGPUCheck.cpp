@@ -3,7 +3,7 @@
 #include "Systems/VDPGPU.h"
 #include "Systems/EmulationWorker.h"
 #include "Window/Window.h"
-#include <imgui_internal.h>
+#include "OptionsMenu.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <array>
@@ -336,14 +336,7 @@ static void windowBenchmark(const char *path, bool compareModes)
     };
     const auto toggle = [&]
     {
-        auto *bar = ImGui::FindWindowByName("##MainMenuBar");
-        if (!bar)
-            throw std::runtime_error("Missing menu bar");
-        ImGui::ActivateItemByID(ImHashStr("Display", 0, ImHashStr("##MenuBar", 0, bar->ID)));
-        window.render();
-        auto *menu = ImGui::FindWindowByName("###Menu_00");
-        if (!menu || !menu->Active)
-            throw std::runtime_error("Missing Display menu");
+        auto *menu = R2MEGA::Tests::openOption(window, "Display");
         ImGui::ActivateItemByID(menu->GetID("Render with GPU"));
         window.render();
         pump();
