@@ -4,7 +4,7 @@ Primeiro protótipo em `feature/VDPGPU`, 21/12/2026. A referência foi a impleme
 
 ## Uso
 
-No Windows com Direct3D 12, ativar **Display > Render with GPU**. A janela é recriada com o jogo em andamento. Desativar a opção recupera o renderizador anterior. A opção começa desligada. O perfil do emulador ou do jogo pode registrar a escolha como renderer 4. A preferência manual em `resources/renderer.ini` continua sendo a do renderer convencional.
+No Windows com Direct3D 12, ativar **Options > Display > Render with GPU**. A janela é recriada com o jogo em andamento. Desativar a opção recupera o renderizador anterior. A opção começa desligada. O perfil do emulador ou do jogo pode registrar a escolha como renderer 4. A preferência manual em `resources/renderer.ini` continua sendo a do renderer convencional.
 
 Scanlines, escala, máscaras de camadas e os cinco presets funcionam na composição direta. **Smooth Dithering** e **Enable Transparency** podem ficar ligados juntos ou separadamente. A troca dos filtros mantém a janela e a composição direta.
 
