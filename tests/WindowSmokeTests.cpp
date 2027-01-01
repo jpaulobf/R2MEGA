@@ -6,7 +6,7 @@
 #include "Systems/Input.h"
 #include <SDL3/SDL.h>
 #include <imgui.h>
-#include <imgui_internal.h>
+#include "OptionsMenu.h"
 #include <cmath>
 #include <filesystem>
 #include <array>
@@ -27,6 +27,9 @@ namespace
     ImGuiWindow *openMenu(R2MEGA::Window::Window &window, const char *menuName)
     {
         window.render();
+        const std::string_view name(menuName);
+        if (name == "System" || name == "Display" || name == "Audio" || name == "Input" || name == "Hacks")
+            return R2MEGA::Tests::openOption(window, menuName);
         auto *bar = ImGui::FindWindowByName("##MainMenuBar");
         require(bar != nullptr, "Menu bar is missing");
         const auto menuBar = ImHashStr("##MenuBar", 0, bar->ID);
@@ -190,13 +193,13 @@ namespace
         auto *menu = openMenu(window, "Hacks");
         ImGui::ActivateItemByID(menu->GetID("Rewind Level"));
         window.render();
-        auto *levels = ImGui::FindWindowByName("###Menu_01");
+        auto *levels = ImGui::FindWindowByName("###Menu_02");
         require(!levels || !levels->Active, "Rewind Level must be disabled until Rewind is enabled");
         ImGui::ActivateItemByID(menu->GetID("Enable Rewind"));
         window.render();
         require(window.rewindSettings().enabled, "Enable Rewind must toggle the setting");
         activateMenu(window, "Rewind Level", "Hacks");
-        levels = ImGui::FindWindowByName("###Menu_01");
+        levels = ImGui::FindWindowByName("###Menu_02");
         require(levels && levels->Active, "Rewind Level must open when Rewind is enabled");
         ImGui::ActivateItemByID(levels->GetID("Precise"));
         window.render();
@@ -215,12 +218,17 @@ namespace
         { region = selected; };
         Window window({}, {}, {}, {}, {}, std::move(emulation));
         window.open();
-        activateMenu(window, "Console Region", "Display");
-        auto *submenu = ImGui::FindWindowByName("###Menu_01");
-        require(submenu && submenu->Active, "Console Region submenu did not open");
-        ImGui::ActivateItemByID(ImHashStr("Japan (NTSC-J)", 0, submenu->ID));
-        window.render();
-        require(region == ConsoleRegion::Japan, "Console Region menu did not select Japan");
+        const auto selectRegion = [&](const char *label, ConsoleRegion expected)
+        {
+            activateMenu(window, "Console Region", "System");
+            auto *submenu = ImGui::FindWindowByName("###Menu_02");
+            require(submenu && submenu->Active, "Console Region submenu did not open");
+            ImGui::ActivateItemByID(submenu->GetID(label));
+            window.render();
+            require(region == expected, label);
+        };
+        selectRegion("Japan (NTSC-J)", ConsoleRegion::Japan);
+        selectRegion("USA (NTSC-U)", ConsoleRegion::Usa);
     }
 
 #ifdef _WIN32
@@ -230,7 +238,7 @@ namespace
         const auto select = [&](const char *menu, const char *label)
         {
             activateMenu(window, menu, "Display");
-            auto *sub = ImGui::FindWindowByName("###Menu_01");
+            auto *sub = ImGui::FindWindowByName("###Menu_02");
             require(sub && sub->Active, "Display submenu missing");
             ImGui::ActivateItemByID(sub->GetID(label));
             window.render();
@@ -326,7 +334,7 @@ namespace
             const auto openRenderMenu = [&]
             {
                 activateMenu(window, "Render", "Display");
-                auto *submenu = ImGui::FindWindowByName("###Menu_01");
+                auto *submenu = ImGui::FindWindowByName("###Menu_02");
                 require(submenu && submenu->Active, "Render submenu did not open");
                 return submenu;
             };
@@ -361,7 +369,7 @@ namespace
                 window.render();
                 require(direct, "GPU composition did not start");
                 activateMenu(window, "Render", "Display");
-                const auto *render = ImGui::FindWindowByName("###Menu_01");
+                const auto *render = ImGui::FindWindowByName("###Menu_02");
                 require(!render || !render->Active, "Render must stay disabled during GPU composition");
                 ImGui::ClosePopupToLevel(0, true);
                 window.render();
@@ -398,7 +406,7 @@ namespace
                     for (auto *name : {"Gauss Scanlines", "HQ2", "CRT", "CRT 3D", "ScaleFX"})
                     {
                         activateMenu(window, "Shaders", "Display");
-                        auto *menu = ImGui::FindWindowByName("###Menu_01");
+                        auto *menu = ImGui::FindWindowByName("###Menu_02");
                         require(menu && menu->Active, "Shaders submenu missing");
                         ImGui::ActivateItemByID(menu->GetID(name));
                         window.render();
@@ -415,7 +423,7 @@ namespace
                 require(!direct && std::string_view(SDL_GetRendererName(SDL_GetRenderer(mainWindow()))) == "software",
                         "Previous renderer was not restored");
                 activateMenu(window, "Shaders", "Display");
-                auto *menu = ImGui::FindWindowByName("###Menu_01");
+                auto *menu = ImGui::FindWindowByName("###Menu_02");
                 require(menu && menu->Active, "Missing shader menu");
                 ImGui::ActivateItemByID(menu->GetID("None"));
                 window.render();
@@ -555,7 +563,7 @@ namespace
 
         ImGui::ActivateItemByID(ImHashStr("YM2612", 0, menu->ID));
         window.render();
-        auto *subMenu = ImGui::FindWindowByName("###Menu_01");
+        auto *subMenu = ImGui::FindWindowByName("###Menu_02");
         require(subMenu && subMenu->Active, "YM2612 submenu must open");
         toggleMute(subMenu, "DAC");
         require(settings.dac.muted && !settings.fm[5].muted && subMenu->Active,
@@ -1129,7 +1137,7 @@ namespace
         auto *menu = openMenu(window, "Display");
         ImGui::ActivateItemByID(ImHashStr("Fullscreen Resolution", 0, menu->ID));
         window.render();
-        auto *resolution = ImGui::FindWindowByName("###Menu_01");
+        auto *resolution = ImGui::FindWindowByName("###Menu_02");
         require(resolution && resolution->Active, "Fullscreen resolution submenu did not open");
         ImGui::ActivateItemByID(ImHashStr("Desktop Resolution", 0, resolution->ID));
         window.render();
@@ -1241,7 +1249,7 @@ namespace
         auto *menu = openMenu(window, "Display");
         ImGui::ActivateItemByID(ImHashStr("Scanline Levels", 0, menu->ID));
         window.render();
-        auto *levels = ImGui::FindWindowByName("###Menu_01");
+        auto *levels = ImGui::FindWindowByName("###Menu_02");
         require(levels && levels->Active, "Scanline Levels did not open");
         ImGui::ActivateItemByID(ImHashStr("25%", 0, levels->ID));
         window.render();
@@ -1269,11 +1277,11 @@ namespace
         auto *menu = openMenu(window, "Input");
         ImGui::ActivateItemByID(menu->GetID("Player Controller"));
         window.render();
-        auto *controllers = ImGui::FindWindowByName("###Menu_01");
+        auto *controllers = ImGui::FindWindowByName("###Menu_02");
         require(controllers && controllers->Active, "Player Controller submenu must open");
         ImGui::ActivateItemByID(controllers->GetID("Player 2"));
         window.render();
-        auto *player = ImGui::FindWindowByName("###Menu_02");
+        auto *player = ImGui::FindWindowByName("###Menu_03");
         require(player && player->Active, "Player 2 submenu must open");
         ImGui::ActivateItemByID(player->GetID("Keyboard 6 buttons"));
         window.render();
